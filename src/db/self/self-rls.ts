@@ -22,6 +22,7 @@
 //     (`pg_temp` 임시테이블도 검토했으나 **정책 생성 자체가 불가**하다 — 마이그레이션 시점엔 그 테이블이 없다.)
 //  4) **fail-closed**: 정책은 `ready` 센티넬 행을 요구한다. 스코프를 안 심었거나 심다 실패하면 아무것도 안 보인다.
 //     (RLS 를 켜고 정책이 0개여도 전부 차단된다 — 실측 확인.)
+import { dataStores } from "../data-stores.js";
 import type pg from "pg";
 import { itemsPool } from "../client.js";
 import { logger } from "../../log.js";
@@ -214,7 +215,7 @@ async function hiddenSets(viewer: Viewer): Promise<Array<{ kind: ScopeKind; key:
  * @throws 상한을 넘거나 심기에 실패하면 — 호출부는 self 조회를 거절해야 한다(열어 두면 그게 유출이다).
  */
 export async function plantScope(client: Pick<pg.PoolClient, "query">, viewer: Viewer): Promise<void> {
-  await client.query(`DELETE FROM ${SCOPE_TABLE} WHERE pid = pg_backend_pid()`);
+  await dataStores.auth(client).query(`DELETE FROM ${SCOPE_TABLE} WHERE pid = pg_backend_pid()`);
   const rows = await hiddenSets(viewer);
   if (rows.length > MAX_SCOPE_ROWS) {
     throw new Error(
@@ -223,17 +224,17 @@ export async function plantScope(client: Pick<pg.PoolClient, "query">, viewer: V
   }
   if (rows.length) {
     // 한 방에 심는다 — 행마다 왕복하면 잠금이 늘수록 느려진다.
-    await client.query(
+    await dataStores.auth(client).query(
       `INSERT INTO ${SCOPE_TABLE}(pid, kind, key)
        SELECT pg_backend_pid(), k, v FROM unnest($1::text[], $2::text[]) AS t(k, v)`,
       [rows.map((r) => r.kind), rows.map((r) => r.key)]);
   }
   // ready 센티넬은 **맨 마지막**에 — 중간에 실패하면 센티넬이 없어 정책이 전부 차단한다(fail-closed).
-  await client.query(`INSERT INTO ${SCOPE_TABLE}(pid, kind, key) VALUES (pg_backend_pid(), 'ready', '1')`);
+  await dataStores.auth(client).query(`INSERT INTO ${SCOPE_TABLE}(pid, kind, key) VALUES (pg_backend_pid(), 'ready', '1')`);
 }
 
 /** 백엔드 pid 에 심긴 스코프를 지운다 — 버린 커넥션의 것은 다른 커넥션으로. 실패해도 다음 사용의 plantScope 가 DELETE 로 덮는다. */
 export async function clearScope(db: Pick<pg.Pool, "query">, pid: number): Promise<void> {
-  await db.query(`DELETE FROM ${SCOPE_TABLE} WHERE pid = $1`, [pid])
+  await dataStores.auth(db).query(`DELETE FROM ${SCOPE_TABLE} WHERE pid = $1`, [pid])
     .catch(() => { /* 다음 plantScope 가 정리한다 */ });
 }

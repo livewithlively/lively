@@ -9,7 +9,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { BOOT_SOURCE, RUNNER_SOURCE, MCP_CONFIG_PLACEHOLDER, CONFIG_DIR_PLACEHOLDER, WORK_DIR_PLACEHOLDER, PLUGIN_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, JOB_DIR_ENV, JOB_BOOT_ENV, JOB_ID_ENV, claudeJobArgv, codexScheduleArgv } from "./runner.js";
 import { finalOutcome, parseRunnerReport, PLAN_STOPPED } from "./plan.js";
-import { HEADLESS } from "../node/tasks.js";
+import { HEADLESS } from "../node/headless.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => {
@@ -19,6 +19,8 @@ const t = async (name: string, fn: () => Promise<void> | void): Promise<void> =>
 };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-job-test-"));
 const count = (a: string[], flag: string): number => a.filter((x) => x === flag).length;
+/** 위탁이 그 하네스에 주는 승인 우회 플래그. */
+const bypass = (harness: string): string => HEADLESS[harness]!.argv([], "", "").find((x) => x.startsWith("--dangerously-"))!;
 
 //  가짜 하네스 둘째 — 물려받은 환경 · 파일 번호로 온 토큰 · 작업 폴더 · 설정 폴더 · MCP 설정을 적고, 에이전트가 셸로 켜 둔 서버처럼 프로그램 하나를 남긴다.
 const FAKE2 = path.join(tmp, "fake-computer.cjs");
@@ -89,6 +91,31 @@ await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대
   assert.ok(!JSON.stringify(x.result).includes("dummy"));
 });
 
+await t("★ 코덱스 실행의 모델은 그 자리의 코덱스가 답한 목록에서 고르고, 고른 이름을 기록한다(#6830)", async () => {
+  //  진짜처럼 이름으로 부르는 실행 파일이다. 묻는 말에는 목록을, 시킨 일에는 답을 준다.
+  const fake = path.join(tmp, "fake-codex-model");
+  fs.writeFileSync(fake, [`#!${process.execPath}`,
+    'const fs = require("fs"), e = process.env, a = process.argv.slice(2), auth = fs.readFileSync(e.CODEX_HOME + "/auth.json", "utf8");',
+    'if (a[0] === "debug") { fs.writeFileSync(e.FAKE_RECORD + ".ask", JSON.stringify({ a, auth, cwd: process.cwd(), login: !!e.LVLY_JOB_CODEX_AUTH })); if (!e.FAKE_MODELS) process.exit(1); process.stdout.write(e.FAKE_MODELS); process.exit(0); }',
+    'fs.writeFileSync(e.FAKE_RECORD, JSON.stringify({ a, cwd: process.cwd(), ask: JSON.parse(fs.readFileSync(e.FAKE_RECORD + ".ask", "utf8")) }));',
+    'const emit = (v) => console.log(JSON.stringify(v)); emit({ type:"item.completed", item:{type:"agent_message",text:"완료"} }); emit({ type:"turn.completed", usage:{} });'].join("\n"), { mode: 0o755 });
+  const list = JSON.stringify({ models: ["gpt-6.2-sol", "gpt-6-sol", "gpt-6.1-terra"].map((slug) => ({ slug, visibility: "list" })) });
+  const go = async (name: string, model: string | null, models: string): Promise<{ argv: string[]; ask: Record<string, any>; cwd: string; model: unknown }> => {
+    const x = await computerRun(name, { boot: { [JOB_DIR_ENV]: tmp }, extra: { codex: true, argv: [fake, ...codexScheduleArgv(model, "high").slice(1)], mcp: { mcpServers: { lively: { url: "https://example.invalid/mcp", headers: { Authorization: "Bearer dummy" } } } },
+      env: { FAKE_RECORD: path.join(tmp, `${name}.json`), FAKE_MODELS: models, CODEX_HOME: CONFIG_DIR_PLACEHOLDER, LVLY_JOB_CODEX_AUTH: '{"t":1}' } } });
+    assert.equal(x.result.result.text, "완료", name); return { argv: x.rec.a, ask: x.rec.ask, cwd: x.rec.cwd, model: x.result.model };
+  };
+  const named = (a: string[]): string | null => (a.includes("--model") ? a[a.indexOf("--model") + 1]! : null);
+  for (const [name, model, models, expected] of [
+    ["정하지 않으면 기본 계열의 가장 새 것", null, list, "gpt-6.2-sol"], ["없어진 모델", "gpt-5.6-terra", list, "gpt-6.1-terra"], ["목록에 있는 모델", "gpt-6-sol", list, "gpt-6-sol"],
+    ["목록을 못 읽으면 정하지 않은 채로 돈다", null, "", null], ["목록을 못 읽어도 버전이 든 이름은 그대로", "gpt-5.6-sol", "", "gpt-5.6-sol"],
+  ] as const) {
+    const r = await go(`model-${name}`, model, models);
+    assert.equal(named(r.argv), expected, name); assert.equal(r.model, expected, `${name} — 기록`); assert.equal(r.argv.at(-1), "-", name); assert.ok(r.argv.includes('model_reasoning_effort="high"'), name);
+    assert.deepEqual([r.ask.a, r.ask.auth, r.ask.login], [["debug", "models"], '{"t":1}', false], `${name} — 이 실행의 로그인으로 묻고, 그 값을 환경에 남기지 않는다`); assert.equal(r.ask.cwd, r.cwd, name);
+  }
+});
+
 await t("★ 코덱스가 구독이 없다고 말하고 끝나면 그 말이 게이트웨이까지 간다 — 로그인이 풀린 것과 가른다(#6830)", async () => {
   const fake = path.join(tmp, "fake-codex-fail.cjs");
   fs.writeFileSync(fake, [
@@ -104,11 +131,11 @@ await t("★ 코덱스가 구독이 없다고 말하고 끝나면 그 말이 게
 await t("컴퓨터 C0 ChatGPT 계정의 실행도 Claude 계정의 실행 · 위탁과 같은 범위로 일한다 — 승인할 사람이 없으니 샌드박스와 승인에 맡기지 않는다", () => {
   //  ★ 맡기면 중앙에서는 셸 명령이, 어느 컴퓨터에서든 «읽기만» 표시가 없는 라이블리 도구가 모두 거절되는데도 실행은 성공으로 끝난다(codexScheduleArgv 머리말의 실측).
   for (const a of [codexScheduleArgv(null, null), codexScheduleArgv("gpt-6.2-sol", "max")]) {
-    assert.equal(count(a, HEADLESS.codex!.bypassFlag!), 1, "위탁의 Codex 와 같은 인자");
+    assert.equal(count(a, bypass("codex")), 1, "위탁의 Codex 와 같은 인자");
     for (const x of ["--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me"]) assert.equal(count(a, x), 0, x);
     assert.equal(a.at(-1), "-", "지시는 stdin 으로 받는다");
   }
-  assert.equal(count(claudeJobArgv({ mcp: true, computer: { hooks: null } }), HEADLESS.claude!.bypassFlag!), 1);
+  assert.equal(count(claudeJobArgv({ mcp: true, computer: { hooks: null } }), bypass("claude")), 1);
 });
 
 await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 하네스가 설정 파일을 하나도 읽지 않는다 · 배정된 훅만 돌고, 도는 중에 끄지 못한다", () => {

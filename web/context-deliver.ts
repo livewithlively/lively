@@ -22,6 +22,7 @@ import { visibilityAxesPanel } from './visibility-axes.js';
 import { sourceVisPolicyPanel } from './source-vis-policy.js';
 import { loadAdmin } from './admin-rerender.js';
 import { dlvBox, dlvHead } from './lib/dlv.js';
+import { EMBEDDED } from './v2/embed.js';
 
 export type DeliverPage = InjectionMoment | ToolPage | 'search' | 'access';
 
@@ -33,7 +34,7 @@ const GROUPS: Array<{ label: string; admin?: boolean; runtime?: boolean; items: 
     items: [
       { key: 'start', label: '세션 시작', flow: true },
       { key: 'work', label: '작업 중', flow: true },
-      { key: 'stop', label: '세션 종료', flow: true },
+      { key: 'stop', label: '응답을 마칠 때', flow: true },
       { key: 'kit', label: '키트 자동 업데이트' },
       { key: 'events', label: '기타 이벤트' },
     ],
@@ -68,7 +69,8 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
   const data = await loadAdmin().catch(() => ({} as any));
   const isAdmin = hasScope('admin');
   const isRuntime = !!data.canRuntime;
-  const allowed = (i: NavItem) => (!i.admin || isAdmin) && (!i.runtime || isRuntime);
+  //  키트 자동 업데이트는 전체 설정의 [일반]에서 정한다(#6933). 클래식 화면에는 그 칸이 없어 여기 남는다.
+  const allowed = (i: NavItem) => (!i.admin || isAdmin) && (!i.runtime || isRuntime) && !(EMBEDDED && i.key === 'kit');
   let cur: DeliverPage = DELIVER_PAGES.some((i) => i.key === first && allowed(i)) ? first : 'start';
   //  「기타 이벤트」는 세 시점 밖의 훅이 있을 때만 선다 — 지금 그 페이지에 있으면(주소로 들어왔으면) 그대로 둔다.
   const visible = (i: NavItem) => allowed(i) && (i.key !== 'events' || otherHookCount(data) > 0 || i.key === cur);
@@ -78,6 +80,8 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
   const fillInjection = () => Object.assign(status, injectionStatus(data), toolsStatus(data));
   fillInjection();
 
+  const fromSettings = new URLSearchParams(location.hash.split('?')[1]).get('from') === 'settings';
+  const hrefFor = (key: DeliverPage) => '#/context/deliver/' + key + (fromSettings ? '?from=settings' : '');
   const nav = el('nav', { class: 'dlv-nav', 'aria-label': 'AI 주입기 설정' });
   const panel = el('div', { class: 'dlv-panel' });
   //  휴대폰에서는 목차가 세 줄로 갈라져 저마다 옆으로 밀렸다 — 접어 두고 지금 화면의 이름을 단 단추로 연다(#6920, 모양은 전체 설정과 같은 .admin-pick).
@@ -95,7 +99,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
         const meta = [word, s ? s.meta : ''].filter(Boolean).join(' · ');
         const a = el('a', {
           class: 'dlv-nav-i' + (i.key === cur ? ' on' : '') + (i.flow ? ' flow' : ''),
-          href: '#/context/deliver/' + i.key, 'data-page': i.key,
+          href: hrefFor(i.key), 'data-page': i.key,
           'aria-current': i.key === cur ? 'page' : null,
         },
           el('span', { class: 'dlv-dot' + (s && s.on === true ? ' on' : s && s.on === false ? ' off' : ''), 'aria-hidden': 'true' }),
@@ -110,6 +114,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
         });
         return a;
       }))));
+    if (fromSettings) nav.prepend(el('a', { class: 'dlv-nav-i', href: '#/system/inject', text: '전체 설정으로 돌아가기' }));
   }
 
   async function refreshAdminStatus() {
@@ -162,7 +167,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
 
   function go(key: DeliverPage) {
     cur = key;
-    try { history.replaceState(history.state, '', '#/context/deliver/' + key); } catch { /* 액자 안 등 — 주소 동기화는 덤 */ }
+    try { history.replaceState(history.state, '', hrefFor(key)); } catch { /* 액자 안 등 — 주소 동기화는 덤 */ }
     paintNav();
     paintPanel();
   }

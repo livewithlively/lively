@@ -8,7 +8,6 @@ import { agentFolder, isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX 
 import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
-import { movedModel } from "../terminal/catalog.js";
 import { NODE_OFF, NODE_OLD } from "../agent-jobs/launch-node.js";
 import { providerOf } from "../ai-accounts/choose.js";
 import { seatKey, troubleOf } from "./account-plan.js";
@@ -82,7 +81,11 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       const had = await d.jobOfSegment(segment);
       if (had !== null) return { ref: String(had) };
       const jobs = await d.jobs();
-      if (!(await jobs.available())) throw new SegmentStartError("이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", false, "executor_off");
+      const setup = s.policy.setup ?? PLAIN_SETUP;
+      const remote = jobs.autoDocker && setup.builtin && (setup.node || s.at?.node);
+      const central = remote ? null : await jobs.available();
+      const noSeat = () => new SegmentStartError("이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", false, "executor_off");
+      if (central === false) throw noSeat();
       const own = s.account.kind === "workspace_key" ? null : s.account.memberId;
       const harness = s.account.provider === "openai" ? "codex" : "claude";
       if (harness === "codex") {
@@ -98,13 +101,16 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
         if (lease === "none") throw new SegmentStartError("AI 계정의 로그인이 풀렸어요. 환경설정의 AI 계정에서 다시 로그인해 주세요.", false, "login_required", seatKey(s.account));
       }
       const prev = s.resumeRef ? await jobs.store.getAgentJob(jobIdOf(s.resumeRef)) : null;
-      const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model && movedModel(harness, setup.model), setup.effort);
+      const p = await jobs.policy(), use = modelOf(setup.model, setup.effort);
       //  다른 컴퓨터에서 도는 것은 셸을 쓰는 실행뿐이다 — 라이블리 도구만 쓰는 실행은 어디서 돌아도 같아 이 배포의 자리에서 돈다.
       //  옮긴 실행은 옮긴 자리에서 이어진다. 같은 대화의 다음 실행은 파일이 있는 그 자리를 먼저 찾고, 쓸 수 없으면 정해 둔 자리에서 돈다(#6704).
       const check = (n: string | null) => (n ? d.nodeCheck(n, { sponsor: s.policy.agent.sponsor, account: s.account }) : null), at = setup.builtin && harness === "claude" ? s.at : null;
       const home = setup.builtin && setup.node ? await d.nodeSeat(setup.node, s.policy.agent.sponsor) : null;
       let node = at ? at.node : home, no = await check(node);
       if (no && at && !at.attempt) no = await check(node = home);
+      if (setup.memoryMb && node) throw new SegmentStartError("옮긴 컴퓨터에서는 업무에 정한 메모리 상한을 지킬 수 없습니다.", false, "executor_off");
+      // 이어갈 컴퓨터가 사라져 중앙으로 돌아온 경우에도 도커가 준비돼 있어야 한다.
+      if (!node && central === null && !(await jobs.available())) throw noSeat();
       //  한참 꺼져 있던 컴퓨터는 더 두드리지 않는다 — 기다리는 사람이 있다. 정해 둔 업무는 그 시각에 막 깨어나는 컴퓨터가 있어 기다린다.
       const waits = s.requester.trigger === "schedule";
       if (no) throw new SegmentStartError(no.why, no.transient && (waits || !no.long), "executor_off", null, waits ? NODE_WAIT_ATTEMPTS : null);

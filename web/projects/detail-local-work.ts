@@ -4,6 +4,7 @@
 //  본문은 원문 그대로 옮겼다(verbatim) — 바뀐 건 파일 경계와 import/export 뿐.
 import { api, el, toast } from '../core.js';
 import { overlayBox } from '../learn.js';
+import { modelDefault } from '../lib/last-used-model.js';
 
 // ── '내 컴퓨터에서 작업' 모달 — 담당자가 본인 PC에서 이 프로젝트를 작업하도록 시작 명령을 만들어 준다. ──
 //  웹은 원격 PC 터미널을 보지 않는다(스트리밍 X). 각자 자기 PC에서 터미널을 열어 쓰고, 웹은 '어떻게 시작하는지'만
@@ -103,11 +104,19 @@ function openLocalWorkModal(id, p, opts?) {
     try {
       const cfg = await api('/api/ui/terminal/config');
       const hs = ((cfg && cfg.harnesses) || []).filter((h) => h && h.key !== 'shell');   // 셸은 '내 PC에서 AI 실행'의 선택지가 아니다
-      hs.forEach((h) => { const mf = (h.flags || []).find((f) => f.name === '--model'); harnessCat[h.key] = { models: (mf && mf.choices) || [], hasAuto: !!h.hasAutoApprove, autoFlag: h.autoApproveFlag || '', bin: h.bin || h.key }; });
+      //  이 명령은 모델 이름을 그 컴퓨터의 AI 에 그대로 넘긴다. 카탈로그의 이름에는 버전이 없어 Claude 만 알아듣는다(#6830). 다른 AI 는 내 컴퓨터가
+      //   알려 준 목록에서 고르고, 목록이 없으면 «기본» 만 남는다. 함께 쓰는 남의 컴퓨터는 다른 계정이라 보지 않는다.
+      const mine = ((cfg && cfg.nodes) || []).filter((n) => n && (typeof n.mine === 'boolean' ? n.mine : !n.shared));
+      const menus = [...mine, cfg && cfg.central].map((c) => c && c.models).filter(Boolean);
+      hs.forEach((h) => {
+        const mf = (h.flags || []).find((f) => f.name === '--model'), menu = menus.map((m) => m[h.key]).find(Boolean);
+        harnessCat[h.key] = { models: (h.key === 'claude' ? mf && mf.choices : menu && menu.models) || [], hasAuto: !!h.hasAutoApprove, autoFlag: h.autoApproveFlag || '', bin: h.bin || h.key };
+      });
       if (hs.length) fillHarness(hs.map((h) => ({ key: h.key, label: h.label || h.key })));
     } catch (_) { /* graceful — 위 폴백 목록(claude·codex) 유지 */ }
     updateModels();
-    if (opts && opts.model && (harnessCat[harnessSel.value] || { models: [] }).models.includes(opts.model)) { modelSel.value = opts.model; regen(); }   // '클로드로 실행' 기본값 선주입
+    const model = modelDefault((harnessCat[harnessSel.value] || { models: [] }).models, '', '--model', undefined, { '--model': (opts && opts.model) || '' });
+    if (model) { modelSel.value = model; regen(); }   // '클로드로 실행' 기본값 선주입
   })();
   // 레포 목록(git 주소 포함) 로드 → 행 셀렉트 채움 + 기본 1행.
   (async () => {
@@ -191,7 +200,7 @@ function renderLocalWorkCommand(wrap, argStr, info) {
         el('pre', { style: 'flex:1;margin:0;padding:8px 10px;background:rgba(127,127,127,.1);border-radius:6px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;line-height:1.5;user-select:all' },
           el('code', { text: cmd })),
         copyBtn),
-      ...notes.map((n) => el('p', { class: 'ps-block-hint', text: n }))));
+      ...notes.map((n) => el('p', { class: 'ps-block-hint', say: n }))));
 }
 
 export { copyText, openLocalWorkModal };

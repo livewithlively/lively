@@ -5,6 +5,7 @@
 //
 //  왜 '닫힘'과 '열림' 두 배열인가 — 기본값이 항목마다 다르기 때문(일반 폴더=펼침, 아카이브=접힘).
 //  '명시적으로 접은 것'과 '명시적으로 편 것'을 따로 담아야 프론트의 3상태 Map(미설정/false/true)이 그대로 복원된다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 
@@ -55,7 +56,7 @@ export async function getSidePrefs(memberId: string): Promise<SidePrefs> {
 export async function setSidePrefs(memberId: string, prefs: Partial<SidePrefs>): Promise<SidePrefs> {
   if (!memberId) throw new Error("no member");
   const clean = normalize(prefs);
-  await q(itemsPool,
+  await q(dataStores.shell(itemsPool),
     `INSERT INTO member_side_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
     [memberId, JSON.stringify(clean)]);

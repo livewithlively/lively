@@ -12,7 +12,7 @@
 //  · 배달은 라우트와 같은 함수(deliverPrompt) — 박스면 아웃박스(입력창 확인·에코), codex app-server 면 프로토콜, 노드면 릴레이.
 //  · 실패는 삼키지 않는다: 쏘지 못한 이유는 로그에, 포기는 distill_gave_up_at + distill_note 로 프로필에 남는다.
 import { logger } from "../../log.js";
-import { buildSecondTurnPrompt, decideSecondTurn, secondTurnTenant, sweepSlot, turnGroupInputs, type TenantRef } from "./second-turn.js";
+import { buildSecondTurnPrompt, decideSecondTurn, secondTurnTenant, sentMark, sweepSlot, turnGroupInputs, type TenantRef } from "./second-turn.js";
 import { onceAtATime } from "../../util/once-at-a-time.js";
 import { managedMode } from "../tenancy/state.js";
 import { currentTenant } from "../tenant-context.js";
@@ -100,6 +100,20 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
       //  매니지드인데 welcome 칸이 이 틱의 워크스페이스가 아니다 — 덮어 쓰면 표식이 다른 칸에 찍혀 후보가 안 빠진다. 건너뛰고 남긴다(secondTurnTenant 머리말).
       logger.warn({ member: c.id, session: kickSid, welcomeWs, ws: current?.slug ?? null }, "리브 2턴 — welcome 칸이 이 워크스페이스가 아니다(건너뜀)");
       out.failed++; continue;
+    }
+    //  (#6933) 이미 넣은 지시 — 리브가 받았는지만 본다. 다시 넣지 않는다.
+    const { distill_sent: sent } = c.welcome;
+    if (c.welcome.distill_at && sent) {
+      const { ownReceipt } = await import("../../agent-runtime/dispatched-turn.js");
+      const mark = sentMark(await withTenant(tenant, () => ownReceipt(sent)).catch(() => "waiting" as const), new Date(now).toISOString());
+      if (!mark) { out.waited++; continue; }
+      await withTenant(tenant, async () => {
+        const cur = await getLivProfile(c.id).catch(() => null);
+        await appendLivProfile(c.id, { welcome: { ...(cur?.welcome ?? c.welcome), ...mark } });
+      }).catch((err) => logger.warn({ err, member: c.id }, "리브 2턴 — 받았는지 확인한 기록 실패(다음 tick 재시도)"));
+      if (mark.distill_note) logger.warn({ member: c.id, ws: tenant.slug, reason: mark.distill_note }, "리브 2턴 — 넣은 지시를 받았는지 확인하지 못했다");
+      if (mark.distill_gave_up_at) out.gaveUp++;
+      continue;
     }
     //  (#4032) 2턴은 **지금의 리브 세션**에 넣는다 — 리브 탭이 킥오프 세션을 되살렸으면 새 id 다(복원 이정표).
     //   옛 id 만 보면 «사라졌다» 로 읽고 새 세션을 또 열어, 사람이 이어 가던 대화를 두고 2턴이 딴 세션에 간다.
@@ -204,7 +218,8 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
     }
     //  fire 는 살아 있는 세션이 있을 때만 나온다(판정) — 세션 id 가 없으면 넣을 자리가 없다(#5060 파일 갈래의 방어선).
     if (!sid) { out.failed++; continue; }
-    // fire — 프롬프트를 조립해 그 세션에 넣는다. 배달 성공(큐 등록 포함)이면 distill_at 을 찍는다(멱등: 다음 tick 엔 후보에서 빠진다).
+    // fire — 프롬프트를 조립해 그 세션에 넣는다. 배달 성공(큐 등록 포함)이면 distill_at 을 찍는다(멱등: 다음 tick 엔 다시 넣지 않는다).
+    //  리브가 받았는지는 distill_sent 로 이어서 확인한다(위).
     const done = Date.parse(String(c.welcome.done_at));
     const prompt = buildSecondTurnPrompt({
       displayName: c.display_name,
@@ -220,7 +235,7 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
       //   새 세션 화면 기본(opus/high)으로 돈다. 못 올려도 2턴은 넣는다 — 낮은 등급의 2턴이 2턴 없음보다 낫다.
       await withTenant(tenant, () => raiseLivForDistill(sid, c.id))
         .catch((err) => logger.warn({ err, member: c.id, session: sid }, "리브 2턴 — 증류 등급으로 올리기 실패(그대로 넣는다)"));
-      await withTenant(tenant, () => deliverPrompt(sid, prompt));
+      const at = await withTenant(tenant, () => deliverPrompt(sid, prompt, { source: "collect" }));
       //  (상민 2026-12-17) 가져오기 칸은 끝났다 — 그 세션에 남은 «지금 칸» 을 걷는다(턴 끝 훅이 정리 지시의 턴을 지난 칸으로 붙들지 않게 — sessions/connect-step.ts).
       try {
         const { dropStep, stepKey } = await import("../../sessions/connect-step.js");
@@ -230,7 +245,8 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
       //  컨텍스트 밖에서 쓰면 옛 최상위 자리에 남아 후보에서 안 빠진다(= 2턴이 매 tick 반복 발사된다).
       await withTenant(tenant, async () => {
         const cur = await getLivProfile(c.id).catch(() => null);
-        await appendLivProfile(c.id, { welcome: { ...(cur?.welcome ?? c.welcome), distill_at: new Date(now).toISOString(), distill_note: d.partial ? "partial" : null } });
+        await appendLivProfile(c.id, { welcome: { ...(cur?.welcome ?? c.welcome), distill_at: new Date(now).toISOString(), distill_note: d.partial ? "partial" : null,
+          distill_sent: at.run || "queued" in at ? { run: at.run ?? null, outbox: "queued" in at ? at.outbox_id : null } : null } });
       });
       logger.info({ member: c.id, session: sid, ws: tenant.slug, partial: d.partial, waitedMin: d.waitedMin }, "리브 2턴 — 증류 지시 주입");
       out.fired++;
@@ -266,7 +282,10 @@ export async function raiseLivForDistill(sid: string, owner: string): Promise<st
   const key = (nodeId ? nodeSessionHarness(nodeId, sid) : "") || st?.harness || await sessionHarnessKey(sid);
   const h = HARNESSES.find((x) => x.key === key);
   if (!h) return [];
-  const { cmds, set } = livDistillCommands(h.key, st?.flags ?? null);
+  const { sessionModelMenu } = await import("../../terminal/session-model-menu.js");
+  const { exactModel } = await import("../../terminal/harness-models.js");
+  const menu = await sessionModelMenu(h, nodeId, owner, "", sid).catch(() => null);
+  const { cmds, set } = livDistillCommands(h.key, st?.flags ?? null, (m) => exactModel(h.key, m, menu));
   if (!cmds.length) return [];
   if (h.key === "codex") {
     const { codexSessionCliVersion, codexSwitchPlan } = await import("../../terminal/codex-runtime-switch.js");

@@ -18,6 +18,7 @@ import { wkBoardHeader, wkSurfaceTabs } from './wiki-table.js';   // #1841 — �
 import { openWikiPeek, setWikiPeekList } from './wiki-doc.js';
 import { wkColHead, wkDocCols, wkTableRow } from './wiki-table.js';   // #1841 프로젝트 표 문법
 import { confirmDialog } from './ui-primitives.js';
+import { confirmDeletion } from './deletion-preview.js';
 import { showRowMenu } from './v2/ctx-menu.js';
 import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 분류 정의는 분류체계 앱에서 고친다
 import { setGlyph } from './lib/glyph-icon.js';
@@ -233,9 +234,13 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
         } }) }) : null;
     const delBtn = hasMemoryScope() ? el('button', { class: 'btn btn-ghost btn-sm wk-bulk-del', text: '휴지통으로',
       onclick: async () => {
-        if (!n || !(await confirmDialog({ title: `고른 문서 ${n}개를 휴지통으로 보낼까요?`, note: '휴지통에서 복원할 수 있습니다. 연결해 둔 분류와 프로젝트는 복원되지 않아 다시 연결해야 합니다.', confirmText: '휴지통으로', danger: true }))) return;
+        const names = Array.from(sel.names);
+        if (!names.length || !await confirmDeletion('knowledge', names, {
+          title: `고른 문서 ${names.length}개를 휴지통으로 보낼까요?`, confirmText: '휴지통으로',
+        })) return;
+        if (names.length !== sel.names.size || names.some(name => !sel.names.has(name))) return;
         try {
-          await Promise.all(Array.from(sel.names).map((nm) => api('/api/ui/knowledge/' + encodeURIComponent(nm) + '/delete', { method: 'POST' })));
+          await Promise.all(names.map((nm) => api('/api/ui/knowledge/' + encodeURIComponent(nm) + '/delete', { method: 'POST' })));
           toast('문서 ' + n + '개를 휴지통으로 보냈습니다.');
           sel.mode = false; sel.names.clear();
           refresh();
@@ -671,7 +676,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   // #1841 — ① 오로라 커버 폐지(카테고리마다 다른 그라디언트가 표면을 제각각으로 만들었다. 아이콘·제목·설명은 그대로)
   //  ② 머리 3층을 인다 — 좌측 사이드바가 없어졌으니 여기서 나가는 길(WIKI › 스페이스 › 이 카테고리 · 표면 탭)이 화면 안에 있어야 한다.
   const catHeader = wkBoardHeader({
-    crumbs: [{ label: '위키', href: '#/knowledge' }, { label: '카테고리', href: '#/knowledge?cats=1' }, { label: cat.name || cat.key }],
+    crumbs: [{ label: '지식', href: '#/knowledge' }, { label: '카테고리', href: '#/knowledge?cats=1' }, { label: cat.name || cat.key }],
     sub: Number.isFinite(Number(cat.knowledge_count)) ? '문서 ' + Number(cat.knowledge_count) + '건' : '',
     tabs: wkSurfaceTabs('cats'),
   });

@@ -676,7 +676,7 @@ test("★ §4 확정된 토폴로지는 **같은 객체**를 돌려준다(미확
   } finally { unfreezeExecTopology(); }
 });
 
-test("★ §7 설정이 아무것도 없는 배포의 값 한 벌 — 종전과 100% 같다(골든)", () => {
+test("★ §7 설정이 없는 배포의 기본값", () => {
   assert.deepEqual(computeExecTopology(E()), {
     sessionHost: "local",
     tmux: { kind: "socket", socket: null },
@@ -702,13 +702,13 @@ test("★ §7 설정이 아무것도 없는 배포의 값 한 벌 — 종전과 
     //  #4931 — 노드 tmux 세대 스위치. 설정 없음 = 기본값 auto(2단계 — MUX_PIN_DEFAULT · 쓰는 자리는 노드뿐).
     muxPin: "auto",
     //  #5082 — 브로커 없는 박스의 에이전트 작업 실행면. 설정 없음 = 꺼짐(종전 — 접수 501) · 판이 부를 루프백 포트는 고정 진입점 8080.
-    agentJobs: "off",
+    agentJobs: "auto",
     agentJobsPort: 8080,
   });
 });
 
 test("§7 에이전트 작업 실행면 스위치(#5082 A1·A2) — 정확히 `host` · `docker` 만 켠다(앞뒤 공백만 벗긴다)", () => {
-  for (const [raw, want] of [["host", "host"], [" host ", "host"], ["\thost\n", "host"], ["Host", "off"], ["HOST", "off"], ["hosts", "off"], ["host1", "off"], ["on", "off"], ["1", "off"], ["true", "off"], ["", "off"], ["   ", "off"], [undefined, "off"],
+  for (const [raw, want] of [["host", "host"], [" host ", "host"], ["\thost\n", "host"], ["Host", "off"], ["HOST", "off"], ["hosts", "off"], ["host1", "off"], ["on", "off"], ["1", "off"], ["true", "off"], ["", "off"], ["   ", "off"], [undefined, "auto"], ["off", "off"], ["auto", "off"],
     ["docker", "docker"], [" docker\t", "docker"], ["Docker", "off"], ["dockerd", "off"], ["host,docker", "off"]] as const) {
     assert.equal(parseAgentJobs(raw), want, JSON.stringify(raw));
     assert.equal(computeExecTopology(E(raw === undefined ? {} : { LIVELY_AGENT_JOBS: raw })).agentJobs, want, `토폴로지 ${JSON.stringify(raw)}`);

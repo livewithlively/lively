@@ -38,6 +38,7 @@ import { phoneDock, type DockPage } from './phone-dock.js';
 import { routeKey } from './tabs.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
 import { closeWorkspacePopover, setRailSection, type RailSection } from './rail.js';
+import { productLocation } from '../lib/product-routes.js';
 
 export const MOBILE_MQ = '(max-width: 900px)';   // = 40-v2.css 모바일 블록의 문턱(종전 우패널 숨김 문턱과 같다 — 태블릿 세로 포함)
 import { PHONE_MQ } from '../lib/phone-layout.js';
@@ -142,7 +143,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const bellBtn = notifyBell();
   bellBtn.classList.add('v2-mbar-bell');
   //  #5820 [모든 앱] — 옛 아래 탭 바의 다섯 칸은 앱 찾기 맨 위 「바로가기」 줄로 갔다. 그 문을 어느 화면에서든 닿게 맨 윗줄에 둔다.
-  const appsBtn = el('button', { class: 'v2-mbar-btn v2-mbar-apps', type: 'button', 'aria-label': '모든 앱', title: '모든 앱 · 홈 · 세션 목록 · 프로젝트 · 위키 · 나', 'aria-haspopup': 'dialog' },
+  const appsBtn = el('button', { class: 'v2-mbar-btn v2-mbar-apps', type: 'button', 'aria-label': '모든 앱', title: '모든 앱 · 홈 · 세션 목록 · 프로젝트 · 지식 · 나', 'aria-haspopup': 'dialog' },
     icon('apps', 'v2-mbar-ic')) as HTMLButtonElement;
   appsBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); closeAll(); openLaunchpad(); });
   const profileBtn = el('button', { class: 'v2-mbar-btn v2-mbar-profile', type: 'button', 'aria-label': '내 프로필과 설정', 'aria-haspopup': 'menu' }) as HTMLButtonElement;
@@ -473,11 +474,12 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       dockReady = true;
       onSession = key.startsWith('s:');
       paintFoldSide();
-      if (key === 'home') dockPage = 'home';
-      else if (key === 'app:sessions' || key === 'app:terminal' || key === 'raw:sessions') dockPage = 'sessions';
-      else if (key === 'app:projects2' || key.startsWith('raw:projects2') || key.startsWith('p:')) dockPage = 'projects';
-      else if (key === 'sources' || key === 'app:sources' || /^#?\/sources(?:\/|$)/.test(route)) dockPage = 'sources';
-      else dockPage = 'home'; // Apps opened from home remain in the home section.
+      //  통합한 앱의 화면은 그 앱의 칸에 둔다(#6933) — 계획 · 스크럼은 프로젝트, 지난 세션은 세션. 그 밖에 홈에서 연 앱은 홈에 남는다.
+      const at = productLocation(route);
+      const screen = at?.section.screen || '';
+      if (key.startsWith('p:') || at?.view.id === 'projects') dockPage = 'projects';
+      else if (['terminal', 'sessions', 'archive'].includes(screen)) dockPage = 'sessions';
+      else dockPage = screen === 'sources' ? 'sources' : 'home';
       paintTabs();
       paintProfile();
       paintWs();   // 워크스페이스 이름 · 얼굴은 설정 모달에서 바뀔 수 있다 — 화면을 옮길 때마다 다시 칠한다(싸다)

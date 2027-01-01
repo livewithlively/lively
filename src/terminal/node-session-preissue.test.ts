@@ -470,3 +470,13 @@ test("C5-7 두 번 감싸면 relay 에 실리는 id 가 다르다 — 각각 제
   assert.notEqual(a, b);
   assert.deepEqual(k.revokeCalls, [a, b], "각 호출이 제 id 로 회수해야 한다");
 });
+
+test("앱이 연 대화에는 구성원의 도구 자격 대신 동의한 앱의 자격만 보낸다", async () => {
+  const k = fakeDeps(), app = { ...minimalInput(), kind: "app" as const, appId: "crm" };
+  const appSession = { appId: "crm", token: "앱 자격", gatewayUrl: "http://127.0.0.1", assets: [] };
+  const remote = await preissueNodeSession(wonjoon, { ...app, appSession }, k.deps);
+  assert.equal(remote.preissued?.mcpToken, "앱 자격", "예전 노드도 이 값을 그대로 쓴다");
+  assert.equal((await preissueNodeSession(wonjoon, app, k.deps)).preissued?.mcpToken, null, "이 서버에서 여는 대화는 시작할 때 앱 자격을 받는다");
+  assert.equal(k.mcpCalls().length, 0);
+  assert.equal(k.hookCalls().length, 2, "훅은 대화를 연 사람의 자격을 쓴다");
+});

@@ -75,8 +75,19 @@ function codeWorkSection(repos: string[]): string[] {
     "공유 base 레포(여러 워크트리의 pristine 부모 — 남의 작업이 체크아웃돼 있을 수 있다)에서 직접 작업·커밋·빌드 금지.", ""];
 }
 
-function buildProjectDigest(p: any): string {
+//  길이를 맞출 때 빼는 목록. `project_get_v6` 로 다시 읽을 수 있다. 앞에 적은 것부터 뺀다.
+const LISTS = ["tasks", "knowledge", "prior"] as const;
+//  목록을 빼고 개요를 줄여도 길 때 빼는 절. 폴더의 AGENTS.md 에 늘 같은 글이 있으므로 사람이 적은 규칙보다 먼저 뺀다.
+const METHODS = ["마무리", "세션 = 태스크", "결과물 파일"] as const;
+type Part = typeof LISTS[number] | typeof METHODS[number];
+/** 빼는 절이 생기기 전까지 남겨 두는 개요의 글자 수. */
+const ABOUT_LEAST = 800;
+
+function buildProjectDigest(p: any, dropped: ReadonlySet<Part> = new Set()): string {
   const L: string[] = [];
+  const list = (name: Part, heading: string, items: string[]) => {
+    if (items.length) L.push(heading, ...(dropped.has(name) ? [`- 글이 길어 목록을 뺐다. \`project_get_v6(${p.id})\` 로 조회한다.`] : items), "");
+  };
   L.push(agentsMdHeader(p), "");
   L.push("> 이 파일은 lively 가 자동 생성합니다(아래 '규칙'만 사람이 편집). 상세·최신은 lively MCP 로 조회하세요.", "");
   L.push("## 메타데이터");
@@ -89,30 +100,55 @@ function buildProjectDigest(p: any): string {
   // 선행 프로젝트(edges.outgoing — 이 프로젝트가 follow_up 하는 대상, #4876) — «이어받는 일» 을 세션이 처음부터 알고 시작한다.
   //  남긴 지식 전문은 싣지 않는다(드리프트 최소) — 이름·상태만 적고, 산출 지식은 project_get_v6 로 읽게 한다.
   const prior = ((p.edges && p.edges.outgoing) || []).filter((e: any) => e && (e.relation === "follow_up" || e.relation === "supersedes") && e.project_id);
-  if (prior.length) {
-    L.push("## 선행 프로젝트 (이 프로젝트가 이어받는 일 — 남긴 지식은 `project_get_v6(<id>)` 의 knowledge.produced)");
-    for (const e of prior) L.push(`- #${e.project_id} ${e.project_name || ""}${e.status ? ` (${e.status})` : ""}`);
-    L.push("");
-  }
+  list("prior", "## 선행 프로젝트 (이 프로젝트가 이어받는 일 — 남긴 지식은 `project_get_v6(<id>)` 의 knowledge.produced)",
+    prior.map((e: any) => `- #${e.project_id} ${e.project_name || ""}${e.status ? ` (${e.status})` : ""}`));
   // 필요지식(required) — 이 프로젝트를 진행하기 전에 알아야 할 배경. AI 가 처음부터 무엇을 알아야 하는지 보고 시작한다(전문 X·드리프트 최소 → knowledge_get 포인터). 산출(produced)은 결과물이라 넣지 않는다.
   const reqK = ((p.knowledge && p.knowledge.required) || []) as any[];
-  if (reqK.length) {
-    L.push("## 필요지식 (이 프로젝트를 진행하기 전에 알아야 할 것 — 전문은 knowledge_get)");
-    for (const k of reqK) L.push(`- ${k.title || k.name} \`knowledge_get('${k.name}')\``);
-    L.push("");
-  }
-  if (Array.isArray(p.tasks) && p.tasks.length) {
-    L.push("## 태스크 인덱스");
-    for (const t of p.tasks) {
-      L.push(`- [#${t.id}] ${t.name}${t.status ? ` (${t.status})` : ""}`);
-      for (const s of (t.subtasks || [])) L.push(`  - [#${s.id}] ${s.name}${s.status ? ` (${s.status})` : ""}`);
-    }
-    L.push("- 각 항목 상세: `project_get_v6` 의 tasks 로 id 조회.", "");
-  }
-  L.push(OUTPUTS_RULE, "");
-  L.push(SESSION_TASK_RULE, "");
-  L.push(CLOSEOUT_SECTION, "");
+  list("knowledge", "## 필요지식 (이 프로젝트를 진행하기 전에 알아야 할 것 — 전문은 knowledge_get)",
+    reqK.map((k) => `- ${k.title || k.name} \`knowledge_get('${k.name}')\``));
+  const taskLines = (Array.isArray(p.tasks) ? p.tasks : []).flatMap((t: any) => [
+    `- [#${t.id}] ${t.name}${t.status ? ` (${t.status})` : ""}`,
+    ...(t.subtasks || []).map((c: any) => `  - [#${c.id}] ${c.name}${c.status ? ` (${c.status})` : ""}`)]);
+  list("tasks", "## 태스크 인덱스", taskLines.length ? [...taskLines, "- 각 항목 상세: `project_get_v6` 의 tasks 로 id 조회."] : []);
+  if (!dropped.has("결과물 파일")) L.push(OUTPUTS_RULE, "");
+  if (!dropped.has("세션 = 태스크")) L.push(SESSION_TASK_RULE, "");
+  if (!dropped.has("마무리")) L.push(CLOSEOUT_SECTION, "");
+  const gone = METHODS.filter((name) => dropped.has(name));
+  if (gone.length) L.push(`> 글이 길어 뺀 절: ${gone.join(", ")}. 프로젝트 폴더의 AGENTS.md 에서 읽는다.`, "");
   return L.join("\n").trim();
+}
+
+/** 앞과 뒤를 남기고 가운데를 줄인다. 개요의 앞은 처음 지시이고 뒤는 가장 최근에 덧붙인 내용이다. */
+function shortenMiddle(text: string, room: number, note: string): string {
+  if (text.length <= Math.max(room, note.length)) return text;
+  const half = Math.floor((room - note.length - 4) / 2);
+  if (half <= 0) return note;
+  const head = text.slice(0, half), tail = text.slice(-half);
+  return `${head.slice(0, head.lastIndexOf("\n") + 1 || half).trimEnd()}\n\n${note}\n\n${tail.slice(tail.indexOf("\n") + 1).trimStart()}`;
+}
+
+/**
+ * 훅이 한 번에 실을 수 있는 길이(room)에 맞춘 글. 하네스는 한도를 넘은 글의 앞부분만 전달하므로 뒤에 있는 규칙이 빠진다.
+ *  다시 조회할 수 있는 목록, 개요의 가운데, 폴더에 늘 있는 작업 방법의 차례로 줄인다. 사람이 적은 규칙은 끝까지 남긴다. 폴더의 파일은 바꾸지 않는다.
+ */
+export async function fitAgentsMd(projectId: number, text: string, room: number): Promise<string> {
+  if (text.length <= room) return text;
+  const rulesAt = text.indexOf(RULES_MARK);
+  const p: any = rulesAt < 0 ? null : await deps.getProject(projectId).catch(() => null);
+  let short = text;
+  if (p) {
+    const dropped = new Set<Part>(), about = String(p.description ?? "");
+    let kept = about;
+    const fits = () => (short = `${buildProjectDigest({ ...p, description: kept }, dropped)}\n\n${text.slice(rulesAt)}`).length <= room;
+    const drop = (names: readonly Part[]) => names.some((name) => { dropped.add(name); return fits(); });
+    const shorten = (least: number) => {
+      kept = shortenMiddle(about, Math.max(least, kept.length - (short.length - room)), `…(가운데 생략 — 전문은 \`project_get_v6(${projectId})\` 로 조회)`);
+      return fits();
+    };
+    if (drop(LISTS) || shorten(ABOUT_LEAST) || drop(METHODS) || shorten(0)) return short;
+  }
+  const note = `\n\n…(이하 생략 — 전문은 프로젝트 폴더의 AGENTS.md 와 \`project_get_v6(${projectId})\` 에서 읽는다)`;
+  return short.slice(0, Math.max(0, room - note.length)) + note;
 }
 
 /**

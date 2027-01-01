@@ -71,7 +71,7 @@ function assertGivable(user: LivelyUser, giving: Grants): void {
 /** 팀의 권한을 바꾼다(준 것만 · 나머지는 그대로). 바뀐 팀 행을 돌려준다. 준 것이 없으면 null. */
 async function applyAccess(id: number, input: AccessInput, user: LivelyUser, ctx?: CapabilityCtx): Promise<TeamRow | null> {
   if (input.role === undefined && input.grants === undefined) return null;
-  if (!permits(user, "admin", { perm: "admin", level: "write" })) throw new HttpError(403, "팀에 권한을 싣는 것은 관리자만 할 수 있습니다 — 그 팀의 구성원 전원이 그 권한을 받습니다");
+  if (!permits(user, "admin", { perm: "admin", level: "write" })) throw new HttpError(403, "팀에 권한을 주는 것은 관리자만 할 수 있습니다. 팀에 준 권한은 그 팀의 구성원 모두에게 적용됩니다.");
   const now = accessOf(await getTeam(id));
   const next = { role: input.role === undefined ? now.role : input.role, grants: input.grants === undefined ? now.grants : input.grants };
   assertGivable(user, teamGrants(next));
@@ -104,8 +104,7 @@ async function requireTeamWrite(user: LivelyUser): Promise<void> {
   if ((user?.scopes ?? []).includes("admin")) return;
   if (!(await anyTeamGrantCached())) return;   // 팀이 아직 권한 주체가 아니면 종전대로(context 로 충분)
   throw new HttpError(403,
-    "팀 편집은 관리자만 가능합니다 — 이 조직에는 팀을 대상으로 지정한 공개범위가 있어, "
-    + "팀 멤버 변경이 곧 접근권한 변경입니다(자기를 넣어 잠긴 맥락을 여는 것을 막습니다).");
+    "팀은 관리자만 고칠 수 있습니다. 이 워크스페이스에는 팀에만 공개한 내용이 있어, 팀원을 바꾸면 볼 수 있는 내용도 바뀝니다.");
 }
 
 function writeCtxOf(user: LivelyUser, ctx?: CapabilityCtx) {
@@ -185,7 +184,7 @@ const teamCreate: Capability = {
     const a = accessInputOf(input);
     //  권한을 실어 만드는 팀이면 만들기 전에 자격을 본다(팀만 생기고 권한 저장이 거절되는 반쪽 상태를 만들지 않는다).
     if (a.role !== undefined || a.grants !== undefined) {
-      if (!permits(user, "admin", { perm: "admin", level: "write" })) throw new HttpError(403, "팀에 권한을 싣는 것은 관리자만 할 수 있습니다 — 그 팀의 구성원 전원이 그 권한을 받습니다");
+      if (!permits(user, "admin", { perm: "admin", level: "write" })) throw new HttpError(403, "팀에 권한을 주는 것은 관리자만 할 수 있습니다. 팀에 준 권한은 그 팀의 구성원 모두에게 적용됩니다.");
       assertGivable(user, teamGrants({ role: a.role ?? null, grants: a.grants ?? {} }));
     }
     const team = await createTeam(rest, writeCtxOf(user, ctx));
@@ -236,7 +235,7 @@ const teamUpdate: Capability = {
     const a = accessInputOf(input);
     //  권한을 바꾸는 저장이면 다른 칸을 쓰기 전에 자격을 본다(이름만 바뀌고 권한 저장이 거절되는 반쪽 저장을 만들지 않는다).
     if (a.role !== undefined || a.grants !== undefined) {
-      if (!permits(user, "admin", { perm: "admin", level: "write" })) throw new HttpError(403, "팀에 권한을 싣는 것은 관리자만 할 수 있습니다 — 그 팀의 구성원 전원이 그 권한을 받습니다");
+      if (!permits(user, "admin", { perm: "admin", level: "write" })) throw new HttpError(403, "팀에 권한을 주는 것은 관리자만 할 수 있습니다. 팀에 준 권한은 그 팀의 구성원 모두에게 적용됩니다.");
       const cur = accessOf(await getTeam(id));
       assertGivable(user, teamGrants({ role: a.role === undefined ? cur.role : a.role, grants: a.grants === undefined ? cur.grants : a.grants }));
     }

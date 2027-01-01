@@ -101,7 +101,7 @@ export const knowledgeRevisionReview: Capability = {
     if (await knowledgeGoneInAppContext(String(got.revision.name), ctx?.viewer ?? null)
       || !(await canSeeKnowledge(String(got.revision.name), ctx?.viewer ?? null))) throw new HttpError(404, "수정 제안 없음");
     await assertKnowledgeWritable(got.revision.name, ctx?.viewer ?? null, user);
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     return input.decision === "approve"
       ? await approveRevision(Number(input.id), writeCtx)
       : await rejectRevision(Number(input.id), writeCtx);

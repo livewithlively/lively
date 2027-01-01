@@ -31,12 +31,26 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     ALTER TABLE session_run ADD COLUMN IF NOT EXISTS settings JSONB;
     CREATE INDEX IF NOT EXISTS session_run_owner_idx ON session_run(owner,started_at DESC,id DESC);
     CREATE INDEX IF NOT EXISTS session_run_session_idx ON session_run(session_id,id DESC);
-    CREATE UNIQUE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id) WHERE ended_at IS NULL;
+    ALTER TABLE session_run ADD COLUMN IF NOT EXISTS request_ref TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS session_run_request_idx ON session_run(session_id,request_ref)
+      WHERE request_ref IS NOT NULL;
+    -- 접수의 유일성은 요청 번호가 맡는다. 열린 실행을 찾는 인덱스 이름은 그대로 두어
+    -- 구판으로 복귀해도 같은 세션의 두 요청을 한 건으로 강제하거나 지우지 않는다.
+    DO $active_runs$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_index WHERE indrelid='session_run'::regclass
+        AND indexrelid=to_regclass('session_run_active_idx') AND indisunique) THEN
+        DROP INDEX IF EXISTS session_run_active_idx;
+      END IF;
+    END $active_runs$;
+    CREATE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id,id DESC) WHERE ended_at IS NULL;
+    CREATE INDEX IF NOT EXISTS session_run_ended_idx ON session_run(ended_at) WHERE ended_at IS NOT NULL;
     CREATE TABLE IF NOT EXISTS session_run_segment(
       id BIGSERIAL PRIMARY KEY, run_id BIGINT NOT NULL, session_id TEXT NOT NULL, n INT NOT NULL,
       harness TEXT NOT NULL, node_id TEXT, reason TEXT NOT NULL, events TEXT[] NOT NULL,
       started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ, UNIQUE(run_id,n));
     ALTER TABLE session_run_segment ADD COLUMN IF NOT EXISTS attempt_ref TEXT;
+    ALTER TABLE session_run_segment ADD COLUMN IF NOT EXISTS applied_settings JSONB;
     CREATE INDEX IF NOT EXISTS session_run_segment_session_idx ON session_run_segment(session_id,run_id);
     CREATE INDEX IF NOT EXISTS session_run_segment_events_idx ON session_run_segment USING gin(events);
 
@@ -52,6 +66,11 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_work_trigger_source_idx
       ON agent_work_trigger((spec->>'app'),(spec->>'name'),(spec->>'kind')) WHERE NOT archived;
 
+    -- 원본을 저장한 거래와 구독별 접수 사이에만 남는 발행 기록. 처리 뒤에는 사건 번호가 실행 대기열에 남는다.
+    CREATE TABLE IF NOT EXISTS agent_event_outbox(
+      event_id TEXT PRIMARY KEY, app_id TEXT NOT NULL, signal JSONB NOT NULL, cause JSONB NOT NULL,
+      recipients JSONB NOT NULL, attempts INT NOT NULL DEFAULT 0, available_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS agent_event_outbox_ready_idx ON agent_event_outbox(available_at,event_id);
     CREATE TABLE IF NOT EXISTS agent_event_queue(
       id TEXT PRIMARY KEY, app_id TEXT NOT NULL, app_install TEXT NOT NULL, app_version TEXT NOT NULL, sender TEXT NOT NULL,
       agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, trigger_revision INT NOT NULL, duty_key TEXT NOT NULL,
@@ -62,16 +81,31 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_event_queue_ready_idx ON agent_event_queue(available_at) WHERE state IN ('queued','starting');
     CREATE INDEX IF NOT EXISTS agent_event_queue_source_idx ON agent_event_queue(app_id,source_ref);
     CREATE INDEX IF NOT EXISTS agent_event_queue_trigger_idx ON agent_event_queue(agent_key,trigger_key,created_at);
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS origin JSONB;
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS chain_root TEXT;
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS priority INT NOT NULL DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS agent_event_queue_chain_idx ON agent_event_queue(chain_root,agent_key,duty_key)
+      WHERE chain_root IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS agent_event_queue_repeat_idx ON agent_event_queue(dedupe_key,created_at)
+      WHERE dedupe_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS agent_event_queue_request_idx ON agent_event_queue(sender,created_at)
+      WHERE signal->>'kind'='request';
+    -- 상한이나 순환으로 시작하지 못한 호출. 규칙·이유·날짜마다 한 줄이고, events 에는 같은 사건을 다시 세지 않을 표식만 둔다.
+    CREATE TABLE IF NOT EXISTS agent_event_blocked(
+      agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, reason TEXT NOT NULL, day DATE NOT NULL,
+      events TEXT[] NOT NULL, last_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(agent_key,trigger_key,reason,day));
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_default(
       id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       agent_id BIGINT NOT NULL REFERENCES agent(id),
-      source TEXT NOT NULL,                  -- created = 기본 에이전트로 새로 만들었다 · onboarding = 팀 온보딩이 만든 에이전트를 그대로 쓴다
+      source TEXT NOT NULL,                  -- created = 기본 에이전트로 새로 만들었다 · onboarding = 팀 온보딩이 만든 에이전트를 그대로 쓴다 · chosen = 관리자가 골랐다
       change_request_id BIGINT,              -- 만들어진 변경안(누가 · 왜)
       set_by TEXT NOT NULL,
       set_at TIMESTAMPTZ NOT NULL DEFAULT now());
-    ${ensureCheck("agent_default", { agent_default_source_chk: "source IN ('created','onboarding')" })}
+    ${redefineCheck("agent_default", "agent_default_source_chk", "source IN ('created','onboarding','chosen')")}
     -- 일반 구성원과 같은 기본 도구를 쓰는지는 모든 에이전트의 설정이 됐다(#6818 — agent.like_member). 이 칸은 앞 판의 게이트웨이가 읽는 자리라 함께 맞춰 둔다(service agent_change).
     ALTER TABLE agent_default ADD COLUMN IF NOT EXISTS like_member BOOLEAN NOT NULL DEFAULT true;
     -- 기본 에이전트에게 꺼 둔 것을 옮긴다. 새 칸을 아직 정하지 않았을 때만이라 다시 돌아도 바뀌는 것이 없다.
@@ -209,4 +243,28 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
   //   tool_ceiling 과 같은 규율). 읽는 쪽은 org/store/tokens.verifyDbToken 이 행에서 꺼낸다.
   await pool.query(`ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS run_ref JSONB;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS auth_token_run_idx ON auth_token((run_ref->>'run')) WHERE run_ref IS NOT NULL;`);
+}
+
+/** 위탁 하나가 업무 실행과 대화 실행에 한 번씩 적힌 옛 기록을 정리한다. 노드가 알려 온 위탁의 대화를 보통 대화로 보고 적은 것이다.
+ *  지우지 않는다. 대화 실행에 업무 실행의 번호(settings.delegated)를 적어 조회에서 빼고, 열린 채 남은 것은 마지막 보고 시각으로 닫는다.
+ *  위탁의 대화는 node/task-origin 과 같은 규칙으로 찾는다. 접수 기록이 있는 대화와 위탁이 끝난 뒤에 받은 요청은 사람이 이어서 한 것이라 그대로 둔다. 여러 번 돌아도 같다. */
+export async function settleDelegatedRuns(pool: Pick<Pool, "query">): Promise<void> {
+  // 위탁이 끝나고 1분이 지난 뒤에 받은 요청은 사람이 그 대화에서 이어서 한 것이다(saidByTask).
+  const said = "(t.status NOT IN ('done','failed','canceled') OR t.finished_at IS NULL OR r.started_at<=t.finished_at+interval '1 minute')";
+  await pool.query(`WITH twice AS (
+      SELECT r.id,t.agent_run FROM org_task t JOIN session_run r ON r.tenant_id=t.tenant_id AND r.session_id=t.session_id AND r.owner=t.requester
+        WHERE t.agent_run IS NOT NULL AND ${said}
+      UNION
+      SELECT r.id,t.agent_run FROM org_session_state o
+        JOIN org_task t ON t.tenant_id=o.tenant_id AND t.requester=o.owner AND t.agent_run IS NOT NULL
+          AND t.id=substring(o.dir from '(?:^|[\\\\/])delegated[\\\\/]task-([0-9]{1,15})(?:[\\\\/]|$)')::bigint
+        JOIN session_run r ON r.tenant_id=o.tenant_id AND r.session_id=o.id AND r.owner=o.owner
+        WHERE ${said}
+    ), marked AS (
+      UPDATE session_run r SET settings=COALESCE(r.settings,'{}'::jsonb)||jsonb_build_object('delegated',w.agent_run),
+          state=CASE WHEN r.ended_at IS NULL THEN 'interrupted' ELSE r.state END,ended_at=COALESCE(r.ended_at,r.updated_at)
+        FROM twice w WHERE r.id=w.id AND NOT COALESCE(r.settings,'{}'::jsonb) ? 'delegated'
+          AND NOT EXISTS (SELECT 1 FROM session_entry e WHERE e.tenant_id=r.tenant_id AND e.session_id=r.session_id)
+        RETURNING r.tenant_id,r.id,r.ended_at)
+    UPDATE session_run_segment s SET ended_at=m.ended_at FROM marked m WHERE s.tenant_id=m.tenant_id AND s.run_id=m.id AND s.ended_at IS NULL`);
 }

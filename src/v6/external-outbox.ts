@@ -3,6 +3,7 @@
 //  ⚠ 루프 차단: 커넥터(인바운드)는 connector-mirror 가 project 테이블에 직접 INSERT 하므로 project-store 를
 //     거치지 않는다 → 여기 적재 안 됨. 추가 방어로 source='connector' 면 enqueue skip.
 //  coalesce: pending(done_at NULL)은 (system, entity_id)당 1행 — 여러 편집이 한 번의 푸시로 수렴(드레인이 현재 행 재읽기).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import type { WriteCtx } from "./content-audit.js";
 import { logger } from "../log.js";
@@ -52,7 +53,7 @@ export async function enqueueExternalPush(
 ): Promise<void> {
   if (ctx?.source === "connector") return; // 인바운드 미러 쓰기는 푸시 안 함(루프 차단).
   try {
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       // close_note 는 COALESCE — 닫은 뒤 이름만 고친 편집이 합쳐져도 닫힘 근거가 지워지지 않는다.
       //  닫았다 다시 연 경우는 노트가 남지만 드레인이 현재 상태(닫힘인가)를 다시 보고 코멘트를 건너뛴다.
       `INSERT INTO external_outbox(entity_id, system, op, ext_id_snapshot, close_note)

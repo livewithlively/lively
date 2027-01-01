@@ -63,12 +63,12 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "slack",
     label: "Slack",
     guide: {
-      intro: "가장 쉬운 길: [가져오기 ▸ Slack] 에서 계정을 연결한 뒤 '자료 가져오기'를 켜면 이 수집기가 자동으로 만들어집니다(토큰 칸 비움, '토큰 출처'가 그 연결을 가리킴). 아래는 토큰을 직접 넣는 경우입니다. 토큰 종류가 수집 방식을 결정합니다. **유저 토큰(xoxp-)** 은 공개 채널 기록을 읽어 봇 초대 없이 전 공개채널을 모읍니다(비공개는 가져오지 않습니다). **봇 토큰(xoxb-)** 은 봇이 초대된 채널만 읽는 대신 **비공개 채널을 수집할 수 있습니다**. 둘 다 필요하면 수집기를 두 개 만드세요 — 각자 커서를 가지므로 서로 간섭하지 않습니다.",
+      intro: "가장 쉬운 길: [가져오기 ▸ Slack] 에서 계정을 연결한 뒤 '자료 가져오기'를 켜면 이 수집기가 자동으로 만들어집니다(토큰 칸 비움, '토큰 출처'가 그 연결을 가리킴). 아래는 토큰을 직접 넣는 경우입니다. 토큰 종류가 수집 방식을 결정합니다. 유저 토큰(xoxp-) 은 공개 채널 기록을 읽어 봇 초대 없이 전 공개채널을 모읍니다(비공개는 가져오지 않습니다). 봇 토큰(xoxb-) 은 봇이 초대된 채널만 읽는 대신 비공개 채널을 수집할 수 있습니다. 둘 다 필요하면 수집기를 두 개 만드세요 — 각자 커서를 가지므로 서로 간섭하지 않습니다.",
       steps: [
         "api.slack.com/apps ▸ 앱 선택(없으면 [Create New App] ▸ From scratch — 워크스페이스 선택)",
         "[공개채널 전체를 훑을 때] OAuth & Permissions ▸ 'User Token Scopes': channels:history, channels:read, users:read, users:read.email(파일까지 받으려면 files:read) → [Install to Workspace] → 'User OAuth Token'(xoxp-…) 을 아래 User Token 에 저장. 채널 초대 불필요.",
         "[비공개 채널을 수집할 때] 같은 화면 'Bot Token Scopes': groups:history, groups:read, channels:history, channels:read, users:read (+첨부까지 받으려면 files:read) → 재설치 → 'Bot User OAuth Token'(xoxb-…) 을 아래 Bot Token 에 저장",
-        "봇 토큰은 **초대된 채널만** 읽습니다 — 대상 채널에서 /invite @봇이름 으로 초대하세요(초대 안 된 채널은 조용히 빠집니다)",
+        "봇 토큰은 초대된 채널만 읽습니다 — 대상 채널에서 /invite @봇이름 으로 초대하세요(초대 안 된 채널은 조용히 빠집니다)",
         "모니터링·알람 등 노이즈 채널은 '제외 채널'에, 봇이 초대된 채널 중 일부만 원하면 '대상 채널'에 적으세요.",
       ],
       url: "https://api.slack.com/apps",
@@ -77,10 +77,10 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       // ⚠ required 를 뗀 이유: 봇 전용 수집기는 유저 토큰이 **없는 것이 정상**이다. 대신 커넥터가 부팅 때
       //  "둘 중 하나는 있어야 한다"를 검사하고 어느 쪽을 넣어야 하는지 알려준다(빈 값 = 조용한 무수집 방지).
       { key: "user_token", env: "SLACK_USER_TOKEN", secret: true, label: "User Token", hint: "xoxp-... — 초대 없이 전 공개채널(channels:history·channels:read). 비공개 채널을 원하면 아래 Bot Token 을 쓰세요" },
-      { key: "bot_token", env: "SLACK_BOT_TOKEN", secret: true, label: "Bot Token", hint: "xoxb-... — 봇이 초대된 채널만 수집(**비공개 채널 포함**). User Token 을 함께 넣으면 그쪽이 우선합니다" },
+      { key: "bot_token", env: "SLACK_BOT_TOKEN", secret: true, label: "Bot Token", hint: "xoxb-... — 봇이 초대된 채널만 수집(비공개 채널 포함). User Token 을 함께 넣으면 그쪽이 우선합니다" },
       // #1881 — 붙여넣기 대신 금고에서: [Slack 연결]로 저장된 토큰을 그대로 쓴다. 값이 있으면 위 두 칸·env 를 덮어쓴다.
       { key: "token_source", env: "SLACK_TOKEN_SOURCE", secret: false, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [Slack 연결]로 저장한 계정(초대 없이 공개채널 수집) · bot = Lively 봇(초대된 채널·비공개 포함, 워크스페이스가 둘이면 bot:<team_id>) · 비우면 위 토큰 칸을 씁니다" },
-      { key: "channels", env: "SLACK_CHANNELS", secret: false, label: "대상 채널", hint: "모을 채널 — 채널명·id 를 공백·쉼표로 구분(비우면 전체). 개인 연결(공개 채널)·봇 모드 **둘 다** 적용됩니다(#2243)" },
+      { key: "channels", env: "SLACK_CHANNELS", secret: false, label: "대상 채널", hint: "모을 채널 — 채널명·id 를 공백·쉼표로 구분(비우면 전체). 개인 연결(공개 채널)·봇 모드 둘 다 적용됩니다" },
       { key: "noise_exclude", env: "SLACK_NOISE_EXCLUDE", secret: false, label: "제외 채널", hint: "수집에서 제외할 채널명을 공백·쉼표로 구분해 입력 (예: alerts monitoring) — 모니터링·알람 등 메시지가 많은 봇 채널에 사용합니다." },
       { key: "backfill_since", env: "SLACK_BACKFILL_SINCE", secret: false, label: "최초 수집 시작일", hint: "이 날짜 이후의 자료만 수집합니다 (YYYY-MM-DD, 비우면 활동이 있는 과거 전체를 자동 수집)" },
     ],
@@ -230,10 +230,10 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       intro:
         "★ 보통은 이 칸을 채울 일이 없습니다 — [가져오기 ▸ Google] 에서 [자료 가져오기]를 켜면 " +
         "그 연결로 수집이 돌고(token_source=member:<켠 사람>), 토큰을 복사할 일이 없습니다(#1881 G3). " +
-        "아래 3칸은 **셀프호스팅·기존 배포용 수동 경로**입니다.",
+        "아래 3칸은 셀프호스팅·기존 배포용 수동 경로입니다.",
       steps: [
         "console.cloud.google.com ▸ API 및 서비스 ▸ 사용자 인증 정보 ▸ [사용자 인증 정보 만들기 ▸ OAuth 클라이언트 ID]",
-        "OAuth 동의 화면을 **게시(In production)** — Testing 상태면 refresh token 이 7일 만에 만료돼 수집이 멈춥니다",
+        "OAuth 동의 화면을 게시(In production) — Testing 상태면 refresh token 이 7일 만에 만료돼 수집이 멈춥니다",
         "gmail.readonly scope 로 승인해 refresh token 발급(설치 키트의 google-oauth 헬퍼)",
         "세 값을 아래에 저장 — 또는 '토큰 출처'에 member:<구성원 id> 를 넣어 금고 연결을 가리키게 하세요",
       ],
@@ -324,7 +324,7 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "figma",
     label: "Figma",
     guide: {
-      intro: "피그마는 '어느 파일을 볼지'를 사람이 정해 줘야 합니다 — 피그마엔 채널 목록 같은 게 없습니다. 가장 쉬운 길은 **파일 링크를 그대로 붙여넣는 것**입니다(주소창에서 복사). 팀 전체를 훑으려면 '팀 id' 를 한 번 넣으세요. 토큰은 개인 액세스 토큰(figd_…)을 씁니다 — 발급할 때 허용범위를 고르는 화면이 나옵니다.",
+      intro: "피그마는 '어느 파일을 볼지'를 사람이 정해 줘야 합니다 — 피그마엔 채널 목록 같은 게 없습니다. 가장 쉬운 길은 파일 링크를 그대로 붙여넣는 것입니다(주소창에서 복사). 팀 전체를 훑으려면 '팀 id' 를 한 번 넣으세요. 토큰은 개인 액세스 토큰(figd_…)을 씁니다 — 발급할 때 허용범위를 고르는 화면이 나옵니다.",
       steps: [
         "Figma ▸ 오른쪽 위 계정 ▸ Settings ▸ Security ▸ Personal access tokens ▸ [Generate new token]",
         "허용범위(scopes)에서 file_comments:read · file_content:read · file_metadata:read · folders:read · current_user:read 를 켭니다 — folders:read 가 없으면 팀 전체 훑기가 안 됩니다",

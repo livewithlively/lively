@@ -142,7 +142,7 @@ export interface CloseChanMsg { t: "close"; chan: number }
 //  lease(#6704) = 이 서버는 임대를 갱신해 준다. 없으면 옛 서버다(되돌린 배포) — 노드는 맡은 임대를 내려놓는다. 그대로 두면 60초 뒤 세션이 멈추고 풀 쪽이 없다.
 export interface HelloOkMsg { t: "helloOk"; agentVerLatest?: string | null; lease?: true }
 
-// runTask = 위탁 태스크 실행(P2) · watchTask = 노드 재연결 시 진행중 태스크 감시 재장전(에이전트 재시작 복구)
+// watchTask = 노드 재연결 시 노드 작업(과 앞 버전이 띄워 아직 도는 위탁)의 감시 재장전(에이전트 재시작 복구)
 //  · tailTask = 진행 로그(stream.jsonl) 오프셋 tail 릴레이(§11 CLI 미러링).
 // fs* = 노드 세션 파일 릴레이(#875) — 세션 작업폴더(@box_dir) 기준. 바이트는 base64 청크(maxPayload 1MB 회피),
 //  게이트웨이가 nodeCanAttach 로 인가 후 위임(정책=게이트웨이, 실행=노드 F7). fsRead(len=0)=stat.
@@ -152,7 +152,8 @@ export interface HelloOkMsg { t: "helloOk"; agentVerLatest?: string | null; leas
 //  물으면 답할 근거가 이 목록뿐이다 — "ver=1 로 붙은 노드는 최소한 이건 다 한다"는 사실. 여기에 새 op 를 끼워넣으면
 //  **구 노드가 못 하는 걸 한다고 주장하게 되고**, 게이트웨이는 그걸 믿고 디스패치해 정체불명의 문자열 에러를 받는다
 //  (그게 정확히 이 과업이 없애려는 상태다). 새 op 는 반드시 NODE_OPS_NEW 로만 들어간다.
-const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask", "watchTask", "tailTask",
+//  runTask(위탁을 노드가 직접 돌리고 지켜보던 op)는 없앴다(#6830) — 이제 보내는 곳도 듣는 곳도 없다. 위탁은 runWork 를 선언한 노드에만 간다.
+const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "watchTask", "tailTask",
   "fsLs", "fsRead", "fsWrite", "fsMkdir", "prompts"] as const;
 // v1 이후 추가된 op — 이걸 지원하는 노드는 hello.caps 로 **스스로 선언한다**. 선언 없으면 게이트웨이가 안 보낸다.
 //  provision = 프로젝트 레포를 노드에 clone→worktree(#905 C4, 비동기 — clone 이 RPC 15s 를 넘겨 백그라운드로 돈다).
@@ -202,7 +203,8 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  resources(#6705) = 그 세션의 CPU·메모리를 조회하고 바꾼다(terminal/local-resources). 선언하지 않은 옛 번들엔 보내지 않는다 —
 //   게이트웨이가 «그 컴퓨터의 라이블리를 갱신해야 한다» 고 답한다.
 // 대화별 자산은 서버가 실행 번호·설정 판을 붙여 처음부터 보낸다. 구 노드는 명시 선택을 받지 않는다.
-const NODE_OPS_NEW = ["runWork", "stopWork", "provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "sessionAssets", "sessionAssetsV2", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
+//  sessionAssetsV3 = 고른 것 없이 꼭 실행할 훅만 있는 대화를 설정 폴더를 바꾸지 않고 연다. 선언하지 않은 노드에는 그런 대화의 범위를 보내지 않는다.
+const NODE_OPS_NEW = ["runWork", "stopWork", "provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "sessionAssets", "sessionAssetsV2", "sessionAssetsV3", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
@@ -302,13 +304,13 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
 export type NodeToGwMsg = LeaseMsg | { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
 
 /**
- * 빌린 Codex 로그인(위탁의 env 리스 CODEX_AUTH_JSON)을 그 판만의 폴더에 두고 돌릴 줄 안다(#6830 · tasks.ts). op 가 아니라 runTask 의 인자라 caps 로 따로 알린다 —
- *  모르는 옛 번들은 그 로그인을 env 에만 올리고 그 컴퓨터의 로그인으로 돈다. 게이트웨이는 선언한 노드에만 싣는다(ai-accounts/delegate-live).
+ * 빌린 Codex 로그인으로 위탁을 그 판만의 폴더에서 돌릴 수 있다(#6830 · codex-run-home). op 가 아니라 caps 로 따로 알린다 — 위탁(runWork)은 하지만 이것은 못 하는 컴퓨터가 있다(윈도우).
+ *  게이트웨이는 선언한 노드에만 그 계정으로 맡긴다(ai-accounts/delegate-live).
  */
 export const CODEX_LEASE_CAP = "codexLease";
 /** (순수) 노드가 알리는 능력 — hello 와 capsUpdate 가 같은 식을 쓴다(한쪽만 고치면 10분 뒤 능력이 사라진다). 위탁을 받지 않는 게스트와, 판의 셸이 sh 가 아닌 윈도우는 빼고 알린다. */
 export function declaredCaps(ops: readonly string[], actions: readonly string[], platform: string): string[] {
-  return [...ops, ...actions, ...(ops.includes("runTask") && platform !== "win32" ? [CODEX_LEASE_CAP] : [])];
+  return [...ops, ...actions, ...(ops.includes("runWork") && platform !== "win32" ? [CODEX_LEASE_CAP] : [])];
 }
 
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.

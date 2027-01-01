@@ -19,6 +19,6 @@ export async function agentForOwner(input: { agent?: unknown }, user: LivelyUser
   if (!isAdmin(user) && a.sponsor_member !== user.userId) throw new HttpError(403, `${what}은 이 에이전트의 책임자나 관리자가 다룹니다`, { body: { code: "not_sponsor" } });
   return a;
 }
-export const retiredRefusal = (a: OwnedAgent, what: string): HttpError => new HttpError(409, `«${a.name}» 는 물러난 에이전트라 ${what}을 넣지 않습니다`, { body: { code: "retired" } });
+export const retiredRefusal = (a: OwnedAgent, what: string): HttpError => new HttpError(409, `${a.name} 에이전트는 물러난 상태라 계정을 추가할 수 없습니다.`, { body: { code: "retired" } });
 /** 넣는 사이에 물러났나 — 물러나는 트랜잭션이 이 줄을 쥐고 있으면 끝날 때까지 기다렸다가 본다(FOR SHARE). 그보다 늦게 물러나면 그쪽이 지운다(v6/record/service). */
 export const retiredMeanwhile = async (a: OwnedAgent): Promise<boolean> => (await itemsPool.query(`SELECT stage FROM agent WHERE id = $1 FOR SHARE`, [a.id])).rows[0]?.stage === "retired";

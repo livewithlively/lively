@@ -66,7 +66,7 @@ const one = async (sql, args = []) => (await itemsPool.query(sql, args)).rows[0]
 const all = async (sql, args = []) => (await itemsPool.query(sql, args)).rows;
 const OWNER = "na-owner", OTHER = "na-other", ADMIN = "na-admin";
 const U = (id, admin = false) => ({ userId: id, scopes: ["memory", ...(admin ? ["admin"] : [])] });
-const CAPS = ["runTask", "runAction", "actionArtifact", "action:storage.evict@1", "action:storage.report@1"];
+const CAPS = ["runWork", "runAction", "actionArtifact", "action:storage.evict@1", "action:storage.report@1"];
 /** 던지면 { ok:false, status } 로 접는다(HttpError 의 status 를 본다). */
 const tryit = async (fn) => { try { return { ok: true, out: await fn() }; } catch (e) { return { ok: false, status: e?.status ?? e?.statusCode ?? 500, message: e?.message }; } };
 const cap = (name) => cronCapabilities.find((c) => c.name === name);
@@ -110,7 +110,7 @@ try {
   await itemsPool.query(`UPDATE org_task SET status='done', finished_at=now() WHERE status IN ('queued','running')`);
 
   // ── I1~I4 ──────────────────────────────────────────────────────────────────
-  const i1 = await ensureNodeActionDefaults("pc-old", ["runTask"]);
+  const i1 = await ensureNodeActionDefaults("pc-old", ["runWork"]);
   const old = await one(`SELECT action_defaults_at FROM org_node WHERE id='pc-old'`);
   chk("I1 정리 모르는 노드 → unsupported · 잡 없음 · 표시 없음", i1 === "unsupported" && !(await job(evictJobId("pc-old"))) && old.action_defaults_at === null, { i1, old });
   const i2 = await ensureNodeActionDefaults("pc-owner", CAPS);

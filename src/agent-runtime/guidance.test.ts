@@ -45,3 +45,26 @@ test("검증은 API와 내부 호출에서 같은 범위와 글자 제한을 적
   assert.throws(() => applyGuidePatch(base, { revision: "1", common: "가" }));
   assert.equal(applyGuidePatch(base, { revision: "0", common: base.common }).revision, base.revision);
 });
+
+test("빈 안내·동일 문구의 생략과 적용한 판을 최종 전달문과 일치시킨다", async () => {
+  const { explainGuide } = await import("./guidance.js");
+  const g = { ...defaultGuide(false), common:"원문", revision:"9" };
+  const parts = [{ id:"문구",body:"원문 " },{ id:"업무",body:"검증한다", version:"4"}];
+  const out = explainGuide(g,"manual",parts);
+  assert.deepEqual(out.excluded.map(row => row.reason),["empty","duplicate"]);
+  assert.equal(out.text,joinGuide(guideFor(g,"manual",parts)));
+  assert.equal(out.parts[1].version,"4");
+});
+
+test("앞에 전달하는 담당 역할과 같은 문구는 다시 넣지 않고 한도 초과 이유도 남긴다",async()=>{
+  const {explainGuide}=await import("./guidance.js");
+  const {openingsSection}=await import("../v6/record/run-instructions.js");
+  const guide={...defaultGuide(false),common:"맡은 역할"};
+  const added=explainGuide(guide,"manual",[{id:"긴 문구",body:"텍스트".repeat(300)}],["맡은 역할"]);
+  assert.equal(added.parts.length,1);
+  assert.equal(added.excluded.find(r=>r.id==="공통 안내")?.reason,"duplicate");
+  const missed:string[]=[];
+  const text=openingsSection(added.parts,{chars:80,excluded:part=>missed.push(part.id)});
+  assert.deepEqual(missed,["긴 문구"]);
+  assert.doesNotMatch(text,/텍스트/);
+});

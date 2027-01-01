@@ -1,11 +1,14 @@
 // 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
+import { dataStores } from "../db/data-stores.js";
+import { logger } from "../log.js";
+import { runnerMeasurements } from "./execution-evidence.js";
 import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { preparedSettings, type PreparedSettings } from "../agent-jobs/prepared.js";
 import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import { CONFIG_DIR_PLACEHOLDER, TOKEN_UNTIL_ENV, type RunnerJob } from "../agent-jobs/runner.js";
-import { itemsPool } from "../db/client.js";
+import { itemsPool, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
@@ -71,19 +74,40 @@ export async function mintConversationToken(runId: string, ttlSec: number, sessi
 /** 중복 통지와 종료 뒤에 늦게 온 응답으로 앞서 기록한 구간을 바꾸지 않는다. */
 export async function recordPreparedJob(jobId: number, report: PreparedSettings): Promise<void> {
   const data = preparedSettings.parse(report);
-  await itemsPool.query(`UPDATE org_agent_run_segment s SET applied_settings=$2::jsonb
+  await dataStores.agents(itemsPool).query(`UPDATE org_agent_run_segment s SET applied_settings=$2::jsonb
+    || jsonb_strip_nulls(jsonb_build_object('configuredModel',j.model, 'effort',j.effort,
+         'location',CASE WHEN j.node_id IS NULL THEN 'workspace' ELSE 'node' END))
     FROM org_agent_job j WHERE j.id=$1 AND j.run_segment=s.id AND j.tenant_id=s.tenant_id
       AND j.status='running' AND s.state IN ('starting','running') AND s.applied_settings IS NULL`,
     [jobId, JSON.stringify(data)]);
 }
 
+/** 이미 인증한 구간에 한해, 청구액과 구분되는 실행기 보고 수치를 보존한다. */
+export async function recordJobMeasurements(job:Pick<AgentJobRow,"id"|"result">,db:Db=itemsPool):Promise<void> {
+  if (!job.result) return;
+  const measurements = runnerMeasurements(job.result);
+  if (!Object.keys(measurements).length) return;
+  await dataStores.agents(db).query(`UPDATE org_agent_run_segment s
+    SET applied_settings=s.applied_settings || $2::jsonb
+    FROM org_agent_job j WHERE j.id=$1 AND j.run_segment=s.id AND j.tenant_id=s.tenant_id
+      AND j.status IN ('done','failed','canceled','timeout') AND j.result IS NOT NULL
+      AND s.applied_settings->'received'='true'::jsonb AND NOT (s.applied_settings ? 'measured')`,
+    [job.id,JSON.stringify({ ...measurements, measured:true })]);
+}
+
 /** 준비만 마치고 응답이 유실된 경우와 구분한다. 여러 콜백이 겹쳐도 한 번만 확정한다. */
-export async function confirmPreparedJob(jobId: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_agent_run_segment s
+export async function confirmPreparedJob(jobId: number, db: Db = itemsPool): Promise<void> {
+  const changed = await dataStores.agents(db).query(`UPDATE org_agent_run_segment s
     SET applied_settings = s.applied_settings || '{"received":true}'::jsonb
     FROM org_agent_job j WHERE j.id=$1 AND j.run_segment=s.id AND j.tenant_id=s.tenant_id
       AND j.status='running' AND s.state IN ('starting','running')
       AND s.applied_settings IS NOT NULL AND NOT (s.applied_settings ? 'received')`,[jobId]);
+  if (!changed.rowCount) {
+    await dataStores.agents(db).query(`UPDATE org_agent_job
+      SET standalone_settings=standalone_settings || '{"received":true}'::jsonb
+      WHERE id=$1 AND run_segment IS NULL AND status='running'
+        AND standalone_settings IS NOT NULL AND NOT (standalone_settings ? 'received')`, [jobId]);
+  }
 }
 /**
  * 스킬의 설명을 모두 합쳐 이만큼까지 싣는다 — 설명은 모든 요청에 실리고 본문은 부를 때만 온다. 고르게 나눠 자른다(하네스에 맡기면 뒤의 스킬은 이름만 남는다).
@@ -130,6 +154,8 @@ export async function tickConversation(jobId: number, t: { read: number[]; tool:
 
 /** 판의 마지막 보고를 받았다 — 에이전트 작업이면 계정의 막힘을 적고(지우고), 대화 실행이면 곧바로 답을 내보낸다. */
 export async function jobReported(job: AgentJobRow, rt: Pick<Runtime, "segmentEnded">, accounts: Pick<AgentAccounts, "note">): Promise<void> {
+  try { await recordJobMeasurements(job); }
+  catch { logger.warn({ job: job.id }, "[agent-job] 구간의 모델과 사용량을 기록하지 못했습니다"); }
   if (await agentJobRecordAgent(job.id)) await accounts.note(await accountOf(job), { ok: job.status === "done", text: failureText(job) });
   await rt.segmentEnded(String(job.id));
 }

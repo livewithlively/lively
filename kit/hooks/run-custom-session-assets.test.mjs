@@ -7,8 +7,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ENV, HOME, PRE_PAYLOAD, RUNNER, SANDBOX, sha256 } from "../testlib/run-custom-harness.mjs";
 
+const ends = join(SANDBOX, "ends.log"); // 턴이나 대화가 끝날 때 돈 훅의 이름. 그 이벤트의 출력은 하네스가 읽지 않아 파일로 센다
 const seed = (event, id, required = false) => {
-  const source = event === "PreToolUse" ? "process.exitCode = 0;" : 'process.stdout.write(' + JSON.stringify(id) + ');';
+  const source = event === "PreToolUse" ? "process.exitCode = 0;"
+    : event === "Stop" || event === "SessionEnd" ? 'await (await import("node:fs/promises")).appendFile(' + JSON.stringify(ends) + ', ' + JSON.stringify(event + " " + id + "\n") + ');'
+    : 'process.stdout.write(' + JSON.stringify(id) + ');';
   return { id, event, content_hash: sha256(source), source_code: source, timeout_sec: 5, required };
 };
 const shared = join(HOME, ".lively", "custom-hooks-UserPromptSubmit.json");
@@ -39,7 +42,7 @@ const server = createServer((req, res) => {
   if (failure === "other") hook.id = "other";
   if (failure === "wrong-event") hook.event = "SessionStart";
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ scope: failure === "past" ? { ...entry.scope, revision: "old" } : { ...entry.scope, skills: off ? [] : [entry.label, "../bad"] }, hooks: off ? [] : [hook] }));
+  res.end(JSON.stringify({ scope: failure === "past" ? { ...entry.scope, revision: "old" } : { ...entry.scope, skills: off ? [] : [entry.label, "../bad"] }, hooks: off || entry.off ? [] : [hook] }));
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const local = "http://127.0.0.1:" + server.address().port;
@@ -144,9 +147,23 @@ try {
       if (!(await run(two, harness)).includes("old-shared")) missed.push("구형 자격만 있는 세션");
     } finally { writeFileSync(file, saved); }
     assert.deepEqual(missed, [], "필수 훅과 자격 파일 " + harness);
+    // 같은 홈의 두 대화 중 하나만 훅을 바꾸거나 껐다. 턴이 끝날 때와 대화가 닫힐 때 바꾼 대화만 달라지고, 다른 대화는 쓰던 훅을 그대로 돌린다.
+    const kept = person("box-one-3333" + harness.length + "abc", "kept", false), moved = person("box-one-4444" + harness.length + "abc", "before", false);
+    const ended = async () => {
+      rmSync(ends, { force: true });
+      for (const event of ["Stop", "SessionEnd"]) await Promise.all([run(kept, harness, event), run(moved, harness, event)]);
+      return readFileSync(ends, "utf8").trim().split("\n").sort();
+    };
+    const both = name => ["SessionEnd " + name, "SessionEnd kept", "Stop " + name, "Stop kept"].sort();
+    assert.deepEqual(await ended(), both("before"), harness + " 바꾸기 전");
+    const change = sessions.get(moved.LIVELY_SESSION_ID);
+    change.label = "after";
+    assert.deepEqual(await ended(), both("after"), harness + " 하나만 바꾼 뒤");
+    change.off = true;
+    assert.deepEqual(await ended(), ["SessionEnd kept", "Stop kept"], harness + " 하나만 끈 뒤");
     assert.equal(readFileSync(shared, "utf8"), old);
     assert.ok(seen.some(([id, h]) => id === one.LIVELY_SESSION_ID && h === harness));
-    console.log("ok  " + harness + " 같은 홈·두 자격·재조회·통신 실패·설정 판·필수 검사·공용 파일 보존");
+    console.log("ok  " + harness + " 같은 홈·두 자격·재조회·통신 실패·설정 판·필수 검사·공용 파일 보존·한쪽만 바꾼 뒤의 종료 훅");
   }
 } finally {
   await new Promise(resolve => server.close(resolve));

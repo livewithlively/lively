@@ -19,6 +19,7 @@
 //   대기열이 빈 것(running=false)은 «다 올렸다» 가 아니다 — 실패만 남아도 빈다. 처음 설정이 서버에 «올리기 끝» 을 알릴 때는
 //   uploadVerdict 로 «실패 0 · 고른 것이 전부 올라갔다(또는 이미 올린 것)» 를 잰다(격리 리뷰 2026-10-27).
 import { TOKEN_KEY, apiUrl, wsKey } from '../lib/net.js';
+import { sayInto } from '../lib/say.js';
 import { state } from '../lib/state.js';
 
 export interface BgUploadItem { file: File; rel: string }
@@ -318,7 +319,7 @@ function paintBar(s: BgUploadState): void {
   }
   if (showSetup && setup) {
     const line = document.createElement('div'); line.className = 'bgup-line bgup-setup';
-    const t = document.createElement('span'); t.className = 'bgup-text'; t.textContent = setup.text; line.append(t);
+    const t = document.createElement('span'); t.className = 'bgup-text'; sayInto(t, setup.text); line.append(t);
     if (setup.href && setup.label) {
       const a = document.createElement('a'); a.className = 'bgup-btn'; a.href = setup.href; a.textContent = setup.label; line.append(a);
     }

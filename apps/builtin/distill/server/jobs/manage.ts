@@ -5,7 +5,7 @@
 //   · contradiction·code_drift — 후보를 좁혀 헤드리스 배치로 접수. 판정은 AI 가 하고
 //     org_manager_finding_report 로 되돌려 적는다.
 import { enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, resolveJobRunner } from "../core.js";
-import { agentKeyInCharge, pausedAgent } from "../agent/in-charge.js";
+import { agentForRun, pausedAgent } from "../agent/in-charge.js";
 import { listManagers, getManager, needsLlm } from "../store/managers.js";
 import { runManager, statusForManagerResults, type ManagerRunResult } from "../manage/run-manager.js";
 
@@ -33,7 +33,7 @@ export async function runManagers(
   const requester = await resolveJobRunner(params.requester, createdBy);
   if (!requester && targets.some((m) => needsLlm(m.kind) && !explicitRunner(m.requester))) return HEADLESS_REQUESTER_MISSING;
 
-  const out: ManagerRunResult[] = [], agentKey = await agentKeyInCharge();
+  const out: ManagerRunResult[] = [], agentKey = await agentForRun();
   for (const m of targets) {
     const runner = explicitRunner(m.requester) ?? requester;
     const enqueue = runner

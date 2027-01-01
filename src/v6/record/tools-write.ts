@@ -1,23 +1,28 @@
 // =====================================================================
 // 쓰기 도구 — «행위 하나 = 호출 하나 = 트랜잭션 하나»
-//  · 에이전트는 표를 직접 고치지 않는다. 결정 · 결과 · 근거 · 열린 질문은 바로 적고, 다스려지는 상태
-//    (목적 · 목표치 · 계산법 · 경계 · 결정권 · 믿음의 판 · 원칙)는 변경안으로만 낸다. 반영은 판정이 한다(service.ts applyChange).
+//  · 에이전트는 표를 직접 고치지 않는다. 결정 · 결과 · 질문은 바로 적고, 다스려지는 상태
+//    (목적 · 목표치 · 계산법 · 경계 · 결정권 · 에이전트의 설정)는 변경안으로만 낸다. 반영은 판정이 한다(service.ts applyChange).
+//  · 배운 것 · 판단 기준 · 일하는 원칙은 여기 적지 않는다 — 에이전트의 기억(knowledge_save)에 둔다(#6933). 옛 믿음과 원칙은 읽기만 한다.
 //  · 빠진 것은 한 번에 전부 알려 준다(오류 문구에 목록을 싣는다 — 코어의 MCP 어댑터는 오류의 body 를 싣지 않는다).
-//  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 믿음의 그때 판 · 본 지식.
+//  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 본 지식.
 // =====================================================================
-import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
-  gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional,
+import { needColumn } from "../../db/column-ready.js";
+import { dataStores } from "../../db/data-stores.js";
+import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, rightFor, maxRelease,
+  checkTaskLinks, gate, judgeOf, propose, review, canSeeRecord, questionVis, readerOf, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional, clip, tellOverride,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
+import { standingPrinciples } from "./guidance-memory.js";
+import { mayRequest } from "./agent-run.js";
 import { limitsToolsValid } from "./denied-tools.js";
 import { choiceDiff, nextChoice, runChoiceOf, withChoice, type RunChoice } from "./run-setup.js";
 import { checkAgentModels } from "./work-limits.js";
-import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, toolsOffOf, AGENT_TOOLS_OFF_MAX, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
-import { AGENT_RECORD_APP_ID } from "./enabled.js";
+import { checkDutyNodes } from "./duty-node.js";
+import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, toolsOffOf, AGENT_TOOLS_OFF_MAX, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
-import { currentToolName } from "../../mcp/tool-names.js";
+import { currentToolName, isRemovedTool } from "../../mcp/tool-names.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
-import { registerDutyTools, SELF_STARTS_PER_DAY, oftenerThanHourly, growsPastDailyCap, turnedOffByItself } from "./self-duty.js";
+import { registerDutyTools, dutyAsker, SELF_STARTS_PER_DAY, oftenerThanHourly, growsPastDailyCap, turnedOffByItself } from "./self-duty.js";
 import { registerTriggerTools } from "./self-trigger.js";
 import { registerRecommendations } from "./app-recommendation.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
@@ -25,6 +30,7 @@ import { ALWAYS_TOOLS } from "./access-spec.js";
 import { agentToolNames } from "./agent-tools.js";
 import { CONFIRM_ONLY } from "./confirm-tools.js";
 import { isDefaultAgent } from "./default-agent.js";
+import { recordSessionApplyEnabled } from "./enabled.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -35,9 +41,6 @@ const W_WEB: ToolMeta = { kind: 'write', surfaces: ['web'] };                   
 const W_JUDGE: ToolMeta = { kind: 'write', surfaces: ['web', 'mcp'] };           // 판정 — 화면의 사람, 또는 승인 주체로 지정된 다른 에이전트
 
 const TIERS = ['forbidden', 'pre_approval', 'post_review', 'sole'];
-const ORIGINS = ['decision_outcome', 'human_statement', 'human_override', 'source_extract', 'agent_inference', 'review', 'migration'];
-const EV_KINDS = ['excerpt', 'outcome', 'statement', 'rationale', 'case'];
-const STANCES = ['support', 'refute', 'context'];
 const REVIEW_KINDS = ['goal_setting', 'checkin', 'grading', 'retro', 'audit'];
 const ITEM_KINDS = ['decision_review', 'belief_change', 'principle_change', 'right_change', 'goal_objection', 'target_change', 'metric_change', 'assumption_debate', 'org_feedback'];
 const PROCESS_RATINGS = ['sound', 'partly', 'unsound'];      // 과정이 옳았다 · 부분적으로 · 옳지 않았다 — 셀 수 있게 말을 정해 둔다
@@ -52,9 +55,11 @@ function checkAssessment(m: Miss, a: Row, at: string): void {
 const DEF_FIELDS = ['kind', 'source', 'query_sql', 'how_md', 'grain', 'measured_by'];
 const GOAL_IN = ['statement', 'criteria_md', 'rationale_md', 'expectation', 'period_start', 'period_end', 'review_every', 'visibility', 'sponsor_member', 'kind'];
 const D_FIELDS = ['goal_id', 'area', 'weight', 'title', 'situation_md', 'chosen_md', 'rationale_md', 'rationale_basis', 'revert_md', 'exploratory', 'source_id'];
-const EV_FIELDS = ['kind', 'stance', 'body', 'ref_kind', 'source_id', 'knowledge_name', 'outcome_id', 'url', 'locator', 'member', 'method', 'counted', 'stated_on', 'lineage_key', 'candidate_id', 'version_id'];
 // 입력을 칸 목록으로 통째로 읽는 도구 — 정의(spec.ts)와 구현을 대조할 때 쓴다
-export const READS_BY_LIST: Readonly<Record<string, readonly string[]>> = { decision_record: D_FIELDS, goal_propose: GOAL_IN, belief_evidence_add: EV_FIELDS };
+export const READS_BY_LIST: Readonly<Record<string, readonly string[]>> = { decision_record: D_FIELDS, goal_propose: GOAL_IN };
+/** 질문과 답의 상한 — 둘을 합친 글이 피드백 하나(FEEDBACK_MAX)에 들어간다. 긴 질문은 QUOTE_MAX 까지만 옮긴다. */
+const QUESTION_MAX = 2000, ANSWER_MAX = 3000, QUOTE_MAX = 900;
+const words = (x: unknown): string => (typeof x === 'string' ? x.trim() : '');
 
 // 방식(프로필)의 기본값 — 표에 없으면 처음 쓰일 때 그 워크스페이스에 심는다.
 //  부팅 때 심으면 첫 워크스페이스에만 들어간다(스키마 초기화는 워크스페이스마다 돌지 않는다 — db/tenant-column.ts 의 «시드는 primary 에만 떨어진다»).
@@ -100,42 +105,32 @@ function checkDef(m: Miss, d: Row, at = 'def'): void {
   if (by === 'system') { m.req(d.source, `${at}.source`, '등록된 읽기 데이터소스 이름'); m.req(d.query_sql, `${at}.query_sql`, '단일 SELECT'); }
   else m.req(d.how_md, `${at}.how_md`, '재는 방법 — 사람 · 에이전트가 재는 지표는 방법을 글로 적는다');
 }
-function checkEvidence(m: Miss, e: Row, at: string): void {
-  m.req(EV_KINDS.includes(e.kind), `${at}.kind`, EV_KINDS.join(' · '));
-  m.req(STANCES.includes(e.stance), `${at}.stance`, STANCES.join(' · '));
-  m.req(e.body, `${at}.body`, '근거 글 — 발췌는 글자 그대로');
-  if (e.ref_kind === 'source') m.req(e.source_id, `${at}.source_id`);
-  if (e.ref_kind === 'knowledge') m.req(e.knowledge_name, `${at}.knowledge_name`);
-  if (e.ref_kind === 'url') m.req(e.url, `${at}.url`);
-  if (e.ref_kind === 'metric_point' || e.ref_kind === 'code') m.req(e.locator, `${at}.locator`, '다시 찾는 좌표');
+const GOAL_LINKS = ['derived', 'from_measure', 'contributes', 'causal'];
+/** 연결의 근거 — 인과 · 가설은 왜 그렇게 보는지 글로 적는다. 옛 연결의 믿음 번호는 읽기만 한다. */
+function checkBasis(m: Miss, l: Row, at: string, needs: boolean): void {
+  if (l.belief_id != null) m.xs.push({ field: `${at}.belief_id`, why: '믿음 번호는 받지 않는다 — 근거를 basis_md 에 글로 적는다' });
+  if (needs) m.req(words(l.basis_md), `${at}.basis_md`, '그렇게 보는 근거');
 }
-async function insertEvidence(q: Q, c: RecordCtx, beliefId: unknown, e: Row): Promise<Row> {
-  let lineage = e.lineage_key;
-  if (!lineage) {
-    if (e.outcome_id) lineage = `decision:${(await q.one(`SELECT p.decision_id FROM decision_outcome o JOIN decision_prediction p ON p.id=o.prediction_id WHERE o.id=$1`, [e.outcome_id]))?.decision_id}`;
-    else if (e.source_id) lineage = `source:${e.source_id}`;
-    else if (e.knowledge_name) lineage = `knowledge:${e.knowledge_name}`;
-    else if (e.url) lineage = `url:${e.url}`;
-    else if (e.ref_kind === 'member') lineage = `member:${e.member ?? c.member}:${e.stated_on ?? day(c.now)}`;
-  }
-  const refKind = e.ref_kind ?? (e.source_id ? 'source' : e.knowledge_name ? 'knowledge' : e.outcome_id ? 'decision_outcome' : e.url ? 'url' : undefined);
-  return q.ins('belief_evidence', { belief_id: beliefId, candidate_id: e.candidate_id, version_id: e.version_id, kind: e.kind, stance: e.stance, body: e.body,
-    ref_kind: refKind, source_id: e.source_id, knowledge_name: e.knowledge_name, outcome_id: e.outcome_id, locator: e.locator, url: e.url,
-    method: e.method ?? (e.kind === 'excerpt' || e.kind === 'statement' ? 'statement' : undefined), counted: e.stance === 'context' ? false : e.counted ?? true,
-    lineage_key: lineage, stated_on: e.stated_on, created_by: actorOf(c), created_at: c.now });
+function checkGoalLinks(m: Miss, links: readonly Row[], at: string): void {
+  links.forEach((l, n) => {
+    m.req(l.to_goal_id, `${at}[${n}].to_goal_id`);
+    m.req(GOAL_LINKS.includes(l.kind), `${at}[${n}].kind`, GOAL_LINKS.join(' · '));
+    checkBasis(m, l, `${at}[${n}]`, l.kind === 'causal');
+    if (l.kind === 'from_measure') m.req(l.measure_id, `${at}[${n}].measure_id`, '위쪽 목적의 어느 측정에서 나왔나');
+  });
 }
-// 새 자리를 만들기 전에 보여 줄 «비슷한 질문». 지금은 글자 두 개 묶음의 겹침으로 잰다(낱말이 겹치는 질문만 잡는다 — 뜻이 같고 말이 다른 질문은 놓친다).
-//  그린 믿음 문서(record-belief-<id>)의 지식 검색(낱말 + 뜻)으로 바꾸는 것이 다음 걸음이다.
-const grams = (s: string): Set<string> => { const t = s.replace(/\s+/g, ''); const g = new Set<string>(); for (let n = 0; n < t.length - 1; n++) g.add(t.slice(n, n + 2)); return g; };
-async function similarBeliefs(q: Q, c: RecordCtx, question: string): Promise<Row[]> {
-  const a = grams(question), out: Row[] = [];
-  for (const b of await q.all(`SELECT b.id, b.question, b.kind, b.visibility, v.claim FROM belief b LEFT JOIN belief_version v ON v.belief_id=b.id AND v.valid_to IS NULL WHERE b.status <> 'deprecated'`)) {
-    if (!(await canSeeRecord(q, c, 'belief', b))) continue;
-    const g = grams(b.question); let hit = 0; for (const x of a) if (g.has(x)) hit++;
-    const score = hit / Math.max(1, Math.min(a.size, g.size));
-    if (score >= 0.5) out.push({ belief_id: b.id, question: b.question, kind: b.kind, current_claim: b.claim, score: Math.round(score * 100) / 100 });
+/** 잇는 위쪽 목적은 낸 쪽이 볼 수 있어야 하고, 그 지표는 위쪽 목적의 것이어야 한다. */
+async function assertGoalLinks(q: Q, c: RecordCtx, links: readonly Row[]): Promise<void> {
+  for (const l of links) {
+    if (!(await canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [l.to_goal_id])))) fail('not_found', `목적 ${l.to_goal_id} 없음`);
+    if (l.measure_id != null) await assertOwned(q, 'goal_measure', [l.measure_id], 'goal_id = $2', [l.to_goal_id], '위쪽 목적의 지표(goal_measure)');
   }
-  return out.sort((x, y) => y.score - x.score).slice(0, 5);
+  if (links.some((l) => l.basis_md)) await needColumn('goal_link', 'basis_md', q.tx);
+}
+/** 후보 가운데 활동 중인 사람 구성원 하나 — 없으면 null. */
+async function activeMember(q: Q, ids: readonly unknown[]): Promise<string | null> {
+  for (const id of ids) if (id && (await q.one(`SELECT 1 AS ok FROM org_member WHERE id=$1 AND kind='human' AND state='active'`, [id]))) return String(id);
+  return null;
 }
 async function trackRecord(q: Q, agentId: unknown, area: unknown): Promise<Row> {
   const d = await q.one(`SELECT count(*) FILTER (WHERE status NOT IN ('draft','cancelled'))::int AS decisions,
@@ -196,16 +191,16 @@ export function registerWrites(def: Def): void {
       fail('invalid', `책임자 '${i.sponsor_member}' 는 활성 사람 구성원이 아니다 — 책임자는 사람이 맡는다`);
     //  key 는 화면 주소(#/agents/<key>) · REST 주소 · 부른 쪽 표기(agent:<key>)에 그대로 쓰인다 — 새로 만들 때 꼴을 정한다. 'inbox' 는 판정함의 주소다.
     if (!cur && (!/^[a-z][a-z0-9-]{1,39}$/.test(String(i.key)) || i.key === 'inbox'))
-      fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 판정함의 주소라 비워 둔다`);
-    //  앱(app_id)은 그 에이전트를 돌리는 자리다 — 한 앱이 에이전트 여럿을 돌린다. 실행마다 어느 에이전트인지는 플랫폼이 박는다(ai-runs agent_key → record_agent).
-    //   그래서 종전의 «에이전트 하나에 앱 하나» 거절을 두지 않는다(2026-12-01 결정 — 앱 하나가 에이전트 여럿을 돌린다).
-    //  설정(일하는 방식 · 손발 · 리듬)은 여기서 받는다 — 바꾸면 다음 실행부터 먹는다(앱 판을 올리지 않는다). 손발을 넓히는 것은 권한이라 사람이 판정한다(authority).
+      fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 「승인 요청」 화면의 주소라 비워 둔다`);
+    // 앱은 requesters의 허용된 요청자다. 담당은 실행을 접수할 때마다 별도로 확인한다.
+    // 승인한 지침은 담당의 기억에 남기며 도구 권한 확대는 사람이 판정한다.
+    // 저장해 둔 목록에 남은 없앤 도구의 이름은 조용히 뺀다. 처음부터 없던 이름은 거절한다.
     const bad: string[] = [], nowName = (n: unknown): unknown => (typeof n === 'string' ? currentToolName(n) : n), always = (n: unknown): boolean => (ALWAYS_TOOLS as readonly unknown[]).includes(n);
     let tools: string[] | undefined;
     //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다. 어느 실행이나 갖는 도구(ALWAYS_TOOLS)를 적으면 적지 않은 것과 같다.
     if (i.tools !== undefined) {
       const allowed = await agentToolNames();
-      const r = normalizeTools(Array.isArray(i.tools) ? i.tools.map(nowName).filter((n) => !always(n)) : i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
+      const r = normalizeTools(Array.isArray(i.tools) ? i.tools.map(nowName).filter((n) => !always(n) && !isRemovedTool(n)) : i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
     }
     if (i.like_member !== undefined && typeof i.like_member !== 'boolean') bad.push('like_member(구성원과 같은 기본 도구)는 true · false 로 정한다');
     //  기본 도구에서 뺄 것(#6818) — 바깥 앱의 도구도 뺀다. 이미 빼 둔 것은 그사이 없어진 도구여도 그대로 받는다(다른 것을 고치는 저장이 막히지 않게).
@@ -214,11 +209,11 @@ export function registerWrites(def: Def): void {
       const [mine, { outsideToolNames }] = await Promise.all([agentToolNames(), import('./member-tools.js')]), outside = await outsideToolNames(), had = new Set(toolsOffOf(cur ?? {}));
       const names = Array.isArray(i.tools_off) ? i.tools_off.map(nowName) : i.tools_off, stuck = Array.isArray(names) ? names.filter(always) : [];
       if (stuck.length) bad.push(`tools_off 로 뺄 수 없는 도구다(어느 실행이나 갖는다): ${stuck.join(' · ')}`);
-      const r = normalizeTools(Array.isArray(names) ? names.filter((n) => !always(n)) : names, (n) => mine.has(n) || CONFIRM_ONLY.has(n) || outside.has(n) || had.has(n), { field: 'tools_off', max: AGENT_TOOLS_OFF_MAX });
+      const r = normalizeTools(Array.isArray(names) ? names.filter((n) => !always(n) && !isRemovedTool(n)) : names, (n) => mine.has(n) || CONFIRM_ONLY.has(n) || outside.has(n) || had.has(n), { field: 'tools_off', max: AGENT_TOOLS_OFF_MAX });
       toolsOff = r.tools; bad.push(...r.errors);
     }
     let routines: unknown[] | undefined;
-    if (i.routines !== undefined) { const r = normalizeRoutines(fillRoutines(i.routines, cur?.routines), isValidCron), s = settleAskers(r.routines, cur?.routines, c.asker ?? null); routines = s.routines; bad.push(...r.errors, ...s.errors); }
+    if (i.routines !== undefined) { const r = normalizeRoutines(fillRoutines(i.routines, cur?.routines), isValidCron), s = settleAskers(r.routines, cur?.routines, dutyAsker(c)); routines = s.routines; bad.push(...r.errors, ...s.errors); }
     if (typeof i.charter_md === 'string' && i.charter_md.length > CHARTER_MAX) bad.push(`charter_md 는 ${CHARTER_MAX.toLocaleString()}자까지다(${i.charter_md.length.toLocaleString()}자) — 자세한 방법은 instructions_md 에 적는다`);
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
       bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);
@@ -260,11 +255,13 @@ export function registerWrites(def: Def): void {
       checkAgentModels({ stage:i.stage ?? cur?.stage, run_setup:withChoice(cur?.run_setup,runSetup), routines:routines ?? cur?.routines },cur ?? undefined);
     }
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
-    const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
+    const patch: Row = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
       ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}), ...(toolsOff !== undefined ? { tools_off: toolsOff } : {}), ...(runSetup !== undefined ? { run_setup: runSetup } : {}) };
     if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · tools_off · routines · requesters · writes · model · effort · node 가운데 하나 이상(지금과 다른 값으로)');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
+    await checkDutyNodes(cur ?? null,patch);
+    await checkTaskLinks(c,cur ?? null,patch);
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     const own_schedule = cur && routines && Object.keys(patch).length === 1 ? await ownSchedule(q, c, cur, routines as Routine[]) : null;
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply, own_schedule });
@@ -273,7 +270,7 @@ export function registerWrites(def: Def): void {
   // ---------- 피드백 — 사람이 에이전트에게 남기는 한마디(다음 실행의 지시에 실린다) ----------
   def('feedback_add', W, async (q, c, i) => {
     //  대화에서 에이전트로 일하는 사람은 사람으로 남긴다(격리 리뷰 4단계 R1 F12 — 붙인 세션에서 피드백 · 회고 길이 막혔다).
-    if (c.agent && !steeredBy(c)) fail('forbidden', '피드백은 사람이 남긴다 — 에이전트는 일하며 굳어진 방식을 principle_propose 로, 돌아본 것을 review_record 로 남긴다');
+    if (c.agent && !steeredBy(c)) fail('forbidden', '피드백은 사람이 남깁니다. 에이전트는 허용된 개인 기억에 교훈을 남기고 업무 회고는 review_record로 작성하세요.');
     if (!c.member) fail('forbidden', '피드백은 구성원이 남긴다');
     const m = missing();
     m.req(i.agent, 'agent', '어느 에이전트에게');
@@ -285,9 +282,7 @@ export function registerWrites(def: Def): void {
     if (a.stage === 'retired') fail('bad_state', `에이전트 ${a.key} 는 물러났다`);
     //  #5827 1단계 — 피드백은 다음 실행의 지시에 실린다(방향 · 우선순위). 그래서 이 에이전트에게 일을 맡길 수 있는 사람(요청 관계 · 책임자)만 남긴다.
     //   관계 밖 사람이 남기면 요청을 좁혀도 무엇을 읽고 어디에 적을지 조종된다(격리 리뷰 R2 S2). 고치자는 제안은 누구나 agent_define 으로 낸다(책임자가 판정).
-    const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
-    const teams = (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id));
-    if (!personMayRequest(reqs, c.member, teams, String(a.sponsor_member)))
+    if (!(await mayRequest(q.tx, a, String(c.member))))
       fail('forbidden', `피드백은 에이전트 ${a.key} 에게 일을 맡길 수 있는 사람이 남긴다 — 고치자는 제안은 agent_define 으로 내면 책임자가 판정한다`);
     const f = await q.ins('agent_feedback', { agent_id: a.id, author_member: c.member, body_md: body, created_at: c.now });
     return { feedback_id: f.id, agent: a.key, note: '다음 실행의 지시에 실린다(실리면 «전달됨»)' };
@@ -303,7 +298,9 @@ export function registerWrites(def: Def): void {
       m.req(i.criteria_md, 'criteria_md', '무엇을 보고 잘했다고 할지 — 숫자로 재지 못하는 목적도 적는다');
       m.req(i.owner && [i.owner.agent, i.owner.member, i.owner.team].filter(Boolean).length === 1, 'owner', '주인은 {agent} · {member} · {team} 가운데 하나');
       (i.measures ?? []).forEach((x: V, n: V) => checkMeasure(m, x, `measures[${n}]`));
+      checkGoalLinks(m, i.links ?? [], 'links');
       m.stop('목적을 제안하려면');
+      await assertGoalLinks(q, c, i.links ?? []);
       const owner = i.owner.agent ? await agentByKey(q, i.owner.agent) : null;
       const profile = i.profile ? await profileByKey(q, i.profile, c.now) : null;
       const g = await q.ins('goal', { profile_id: profile?.id, ...pick(i, GOAL_IN), agent_id: owner?.id, owner_member: i.owner.member, team_id: i.owner.team,
@@ -311,7 +308,7 @@ export function registerWrites(def: Def): void {
         status: 'proposed', proposed_by: actorOf(c), created_at: c.now, updated_at: c.now });
       for (const a of audienceOf(c, i.visibility, i.audience)) await q.ins('record_audience', { record_kind: 'goal', record_id: g.id, subject_kind: a.kind ?? 'member', subject_id: a.id, added_at: c.now });
       for (const x of i.measures ?? []) await insertMeasure(q, g.id, x, null, c.now);
-      for (const l of i.links ?? []) await q.ins('goal_link', { from_goal_id: g.id, to_goal_id: l.to_goal_id, kind: l.kind, measure_id: l.measure_id, belief_id: l.belief_id, created_at: c.now });
+      for (const l of i.links ?? []) await insWithOptional(q, 'goal_link', { from_goal_id: g.id, to_goal_id: l.to_goal_id, kind: l.kind, measure_id: l.measure_id, created_at: c.now }, { basis_md: l.basis_md });
       const r = await propose(q, c, { kind: 'goal_propose', target_kind: 'goal', target_id: g.id, payload: { goal_id: g.id }, reason: i.reason, agent: owner ?? undefined, apply: i.apply });
       const hints: string[] = [];
       const limit = profile?.limits?.measures_per_goal;
@@ -331,19 +328,15 @@ export function registerWrites(def: Def): void {
     }
     const patch = pick(i, GOAL_IN);
     m.req(Object.keys(patch).length || i.measures_add?.length || i.measures_change?.length || i.measures_drop?.length || i.links_add?.length, 'statement | criteria_md | measures_add | measures_change | measures_drop | links_add', '무엇을 고칠지');
-    (i.links_add ?? []).forEach((l: V, n: V) => { m.req(l.to_goal_id, `links_add[${n}].to_goal_id`); m.req(['derived', 'from_measure', 'contributes', 'causal'].includes(l.kind), `links_add[${n}].kind`, 'derived · from_measure · contributes · causal');
-      if (l.kind === 'causal') m.req(l.belief_id, `links_add[${n}].belief_id`, '인과 연결은 그것을 받치는 믿음을 가리킨다'); if (l.kind === 'from_measure') m.req(l.measure_id, `links_add[${n}].measure_id`, '위쪽 목적의 어느 측정에서 나왔나'); });
+    checkGoalLinks(m, i.links_add ?? [], 'links_add');
     (i.measures_add ?? []).forEach((x: V, n: V) => checkMeasure(m, x, `measures_add[${n}]`));
     (i.measures_change ?? []).forEach((x: V, n: V) => m.req(x.id, `measures_change[${n}].id`));
     (i.measures_drop ?? []).forEach((x: V, n: V) => { m.req(x.id, `measures_drop[${n}].id`); m.req(x.note, `measures_drop[${n}].note`, '왜 빼나'); });
     m.stop(intent === 'objection' ? '목적에 이의를 내려면' : '목적을 고치려면');
     for (const x of i.measures_add ?? []) await metricByKey(q, x.metric);
-    //  번호로 가리키는 지표는 이 목적의 것이어야 한다(반영할 때도 다시 본다). 잇는 위쪽 목적은 낸 쪽이 볼 수 있어야 하고, 그 지표는 위쪽 목적의 것이어야 한다.
+    //  번호로 가리키는 지표는 이 목적의 것이어야 한다(반영할 때도 다시 본다).
     await assertOwned(q, 'goal_measure', [...(i.measures_change ?? []), ...(i.measures_drop ?? [])].map((x: V) => x.id), 'goal_id = $2', [g.id], '지표(goal_measure)');
-    for (const l of i.links_add ?? []) {
-      if (!(await canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [l.to_goal_id])))) fail('not_found', `목적 ${l.to_goal_id} 없음`);
-      if (l.measure_id != null) await assertOwned(q, 'goal_measure', [l.measure_id], 'goal_id = $2', [l.to_goal_id], '위쪽 목적의 지표(goal_measure)');
-    }
+    await assertGoalLinks(q, c, i.links_add ?? []);
     const kind = intent === 'objection' ? 'goal_objection' : intent === 'measures' ? 'measure_set' : 'goal_revise';
     return propose(q, c, { kind, target_kind: 'goal', target_id: g.id, payload: { patch, measures_add: i.measures_add, measures_change: i.measures_change, measures_drop: i.measures_drop, links_add: i.links_add },
       reason: i.reason, agent: owner ?? undefined, apply: i.apply, task_id: i.task_id, review_id: i.review_id });
@@ -378,11 +371,12 @@ export function registerWrites(def: Def): void {
         m.req(l.from && l.to, `add[${n}].from/to`, '움직이는 쪽 · 움직여지는 쪽 지표의 key');
         m.req(['formula', 'hypothesis', 'paired'].includes(l.kind), `add[${n}].kind`, 'formula · hypothesis · paired');
         if (l.kind === 'formula') m.req(l.formula, `add[${n}].formula`);
-        if (l.kind === 'hypothesis') m.req(l.belief_id, `add[${n}].belief_id`, '가설 연결은 그것을 받치는 믿음을 가리킨다');
+        checkBasis(m, l, `add[${n}]`, l.kind === 'hypothesis');
       });
       m.stop('지표 연결을 고치려면');
       const add: Row[] = [];
-      for (const l of i.add ?? []) add.push({ from_metric_id: (await metricByKey(q, l.from)).id, to_metric_id: (await metricByKey(q, l.to)).id, ...pick(l, ['kind', 'formula', 'belief_id', 'expected_lag_days']) });
+      for (const l of i.add ?? []) add.push({ from_metric_id: (await metricByKey(q, l.from)).id, to_metric_id: (await metricByKey(q, l.to)).id, ...pick(l, ['kind', 'formula', 'basis_md', 'expected_lag_days']) });
+      if (add.some((l) => l.basis_md)) await needColumn('metric_link', 'basis_md', q.tx);
       const target = add[0]?.to_metric_id ?? (i.retire?.length ? (await q.one(`SELECT to_metric_id FROM metric_link WHERE id=$1`, [i.retire[0]]))?.to_metric_id : undefined);
       return propose(q, c, { kind: 'metric_link_change', target_kind: 'metric', target_id: target, payload: { add, retire: i.retire }, reason: i.reason, apply: i.apply });
     }
@@ -440,7 +434,7 @@ export function registerWrites(def: Def): void {
   def('right_propose', W, async (q, c, i) => {
     const m = missing();
     m.req(i.agent ?? c.agent, 'agent', '에이전트의 key');
-    m.req(i.area, 'area', "결정 유형('pricing' · 'experiment' · 'belief_adopt' …)");
+    m.req(i.area, 'area', "결정 유형('pricing' · 'experiment' …)");
     m.req(TIERS.includes(i.tier), 'tier', TIERS.join(' · '));
     m.req(i.basis_md, 'basis_md', '이 층으로 정하는 근거 — 그 유형의 지식 · 측정 가능성 · 최악의 결과 · 실적');
     m.req(i.reason, 'reason');
@@ -449,6 +443,8 @@ export function registerWrites(def: Def): void {
     if (!limitsToolsValid(i.limits)) fail('invalid', "limits 는 객체이고, limits.tools 는 도구 이름(비지 않은 글)의 배열이다 — 예: {\"tools\":[\"refund_issue\"]}");
     const agent: Row = (i.agent ? await agentByKey(q, i.agent) : c.agent) ?? fail('incomplete', '결정권을 제안하려면 — 빠진 것 1가지: agent(에이전트의 key)');
     const cur = await rightFor(q, agent.id, i.area);
+    //  저장해 둔 목록에 남은 없앤 도구의 이름은 조용히 뺀다.
+    const kept: Row | null = i.limits ?? cur?.limits ?? null, limits = Array.isArray(kept?.tools) ? { ...kept, tools: kept.tools.filter((t: V) => !isRemovedTool(t)) } : kept;
     const ratifier = i.tier === 'pre_approval' ? i.ratifier ?? cur?.ratifier ?? agent.sponsor_member : null;
     const monitor = i.monitor ?? cur?.monitor ?? (i.tier === 'post_review' ? agent.sponsor_member : null);
     if (monitor === `agent:${agent.key}`) fail('invalid', '감시 주체는 그 에이전트 자신일 수 없다');
@@ -462,7 +458,7 @@ export function registerWrites(def: Def): void {
     if (NEVER_SOLE.has(i.area) && typeof ratifier === 'string' && ratifier.startsWith('agent:')) fail('invalid', `'${i.area}' 유형(자기 목적 · 잣대 · 권한)의 승인 주체는 사람이어야 한다`);
     const track = await trackRecord(q, agent.id, i.area);
     const r = await propose(q, c, { kind: 'right_change', target_kind: 'decision_right', target_id: cur?.id,
-      payload: { agent_id: agent.id, area: i.area, tier: i.tier, ratifier, monitor, limits: i.limits ?? cur?.limits ?? null, basis_md: i.basis_md, track }, reason: i.reason, agent, apply: i.apply, review_id: i.review_id });
+      payload: { agent_id: agent.id, area: i.area, tier: i.tier, ratifier, monitor, limits, basis_md: i.basis_md, track }, reason: i.reason, agent, apply: i.apply, review_id: i.review_id });
     return { ...r, from: cur?.tier ?? null, to: i.tier, track };
   });
 
@@ -487,10 +483,9 @@ export function registerWrites(def: Def): void {
       options: await q.all(`SELECT label, description_md, chosen, rejected_reason_md FROM decision_option WHERE decision_id=$1 ORDER BY seq`, [d.id]),
       predictions: await q.all(`SELECT p.kind, m.key AS metric, p.segment, p.delta_vs, p.low::float8 AS low, p.high::float8 AS high, p.signal_md, p.due_at, p.confidence::float8 AS confidence, p.falsify_md, p.none_reason
                                   FROM decision_prediction p LEFT JOIN metric m ON m.id=p.metric_id WHERE p.decision_id=$1 ORDER BY p.id`, [d.id]),
-      beliefs: await q.all(`SELECT belief_version_id AS version_id, role, note FROM decision_belief WHERE decision_id=$1`, [d.id]),
-    } : { options: [], predictions: [], beliefs: [] };
+    } : { options: [], predictions: [] };
     const v: Row = { weight: 'significant', exploratory: false, ...(d ? pick(d, D_FIELDS) : {}), ...pick(i, D_FIELDS) };
-    const options = i.options ?? stored.options, predictions = i.predictions ?? stored.predictions, beliefsIn = i.beliefs ?? stored.beliefs;
+    const options = i.options ?? stored.options, predictions = i.predictions ?? stored.predictions;
     const hints: string[] = [];
     if (self && !v.goal_id) {          // 맡은 목적이 하나면 서버가 채운다
       const gs = await q.all(`SELECT id FROM goal WHERE agent_id=$1 AND status='active'`, [self.id]);
@@ -530,24 +525,7 @@ export function registerWrites(def: Def): void {
       else s.xs.push({ field: `${at}.kind`, why: 'numeric · signal · none' });
       preds.push(x);
     }
-    const bl: Row[] = [];
-    for (const [n, b] of (beliefsIn as Row[]).entries()) {
-      const at = `beliefs[${n}]`;
-      let ver: Row | null = null;
-      if (b.version_id) {
-        ver = await q.one(`SELECT * FROM belief_version WHERE id=$1`, [b.version_id]);
-        if (ver?.valid_to) { const cur = await openVersion(q, ver.belief_id); s.xs.push({ field: at, why: `판 ${ver.id} 는 닫혔다(${ver.closed_as}). 지금 판: ${cur ? `${cur.id} «${cur.claim}»` : '없음'}` }); continue; }
-      } else if (b.belief_id) {
-        ver = await openVersion(q, b.belief_id);
-        if (!ver) { s.xs.push({ field: at, why: `믿음 ${b.belief_id} 에 채택된 판이 없다 — 대기 후보의 판정을 기다리거나 가정은 rationale_md 에 적는다` }); continue; }
-      }
-      if (!ver) { s.xs.push({ field: at, why: 'belief_id 또는 version_id' }); continue; }
-      const slot: Row | null = await q.one(`SELECT * FROM belief WHERE id=$1`, [ver.belief_id]);
-      if (!(await canSeeRecord(q, c, 'belief', slot))) { s.xs.push({ field: at, why: '볼 수 없는 믿음' }); continue; }
-      s.req(['assumed', 'against', 'tested'].includes(b.role), `${at}.role`, 'assumed(근거로 삼음) · against(반대 근거인데 진행) · tested(이 결정으로 시험)');
-      bl.push({ version_id: ver.id, belief_id: ver.belief_id, role: b.role, note: b.note, confidence: num(ver.confidence), claim: ver.claim });
-    }
-    if (v.exploratory) m.req(bl.some((b) => b.role === 'tested'), 'beliefs', '시험하려는 결정(exploratory)은 시험하는 믿음(role tested)을 가리킨다');
+    if (v.exploratory) m.req(preds.some((p) => p.kind !== 'none' && words(p.falsify_md)), 'predictions[].falsify_md', '시험하려는 결정(exploratory)은 «이러면 틀린 것으로 본다» 를 적은 예상이 하나 이상 있어야 한다');
     s.stop('결정을 적으려면');
     if (final) m.stop('결정을 정하려면');
 
@@ -563,10 +541,6 @@ export function registerWrites(def: Def): void {
       await q.del('decision_prediction', { decision_id: d.id });
       for (const p of preds) await q.ins('decision_prediction', { decision_id: d.id, kind: p.kind, metric_id: p.metric_id, metric_def_id: p.def?.id, segment: p.segment, delta_vs: p.delta_vs, low: p.low, high: p.high,
         signal_md: p.signal_md, due_at: p.due_at, confidence: p.confidence, falsify_md: p.falsify_md, none_reason: p.none_reason, created_at: c.now });
-    }
-    if (i.beliefs) {
-      await q.del('decision_belief', { decision_id: d.id });
-      for (const b of bl) await q.ins('decision_belief', { decision_id: d.id, belief_version_id: b.version_id, role: b.role, note: b.note });
     }
     for (const r of i.refs ?? []) await q.ins('decision_ref', { decision_id: d.id, how: r.how ?? 'cited', ref_kind: r.ref_kind, knowledge_name: r.knowledge_name, source_id: r.source_id,
       metric_def_id: r.metric ? (await openDef(q, (await metricByKey(q, r.metric)).id))?.id : r.metric_def_id, ref_decision_id: r.decision_id, url: r.url, query: r.query, rank: r.rank, created_at: c.now });
@@ -591,9 +565,9 @@ export function registerWrites(def: Def): void {
       await q.upd('decision_prediction', { id: p.id }, { metric_def_id: (await openDef(q, p.metric_id))?.id });
     const dues = (await q.all(`SELECT max(due_at) AS due FROM decision_prediction WHERE decision_id=$1 AND kind <> 'none'`, [d.id]))[0]?.due;
     // 작업 기록(종류 decision) 한 줄 — 결정이 그것을 가리킨다. 코어의 activity 표에 얇게 넣는다(없는 프로젝트 번호는 비운다 — activity/store logActivity 와 같은 처리).
-    const act = await q.one(`INSERT INTO activity (type, title, summary, project_id, author_person, author_agent, session_id)
+    const act = (await dataStores.projects(q.tx).query(`INSERT INTO activity (type, title, summary, project_id, author_person, author_agent, session_id)
                                VALUES ('decision', $1, $2, (SELECT id FROM project WHERE id=$3), $4, $5, $6) RETURNING id`,
-      [String(v.title).slice(0, 300), `결정 - ${String(v.title)}`.slice(0, 200), (i.project_ids ?? [])[0] ?? null, c.member, self ? `agent:${self.key}` : null, c.session_id ?? null]);
+      [String(v.title).slice(0, 300), `결정 - ${String(v.title)}`.slice(0, 200), (i.project_ids ?? [])[0] ?? null, c.member, self ? `agent:${self.key}` : null, c.session_id ?? null])).rows[0];
     await q.upd('decision', { id: d.id }, { status, tier_used: tier, right_id: right?.id, release_id: await maxRelease(q), decided_at: status === 'decided' ? i.decided_at ?? c.now : undefined,
       result_due_at: i.result_due_at ?? dues ?? undefined, activity_id: act.id, updated_at: c.now });
     // 결정할 때 본 것 — 세션의 지식 찾기 기록에서 서버가 옮긴다(넣어 준 것 · 꺼낸 것 · 검색으로 받은 것)
@@ -603,14 +577,12 @@ export function registerWrites(def: Def): void {
         : g?.defaulted ? `'${v.area}' 유형에 정해진 결정권이 없어 사전 승인으로 처리` : `'${v.area}' 유형은 사전 승인 층`, agent: self, decision_id: d.id });
 
     if (v.weight !== 'small_reversible') {
-      if (!bl.length) hints.push('근거로 삼은 믿음이 없다 — 이 결정이 기대는 가정이 회사의 믿음에 있으면 가리키고, 없으면 belief_propose 로 후보를 남긴다');
-      for (const b of bl) if (b.role === 'assumed' && b.confidence != null && b.confidence < 0.6 && !v.exploratory) hints.push(`확신이 낮은 믿음(판 ${b.version_id}, ${b.confidence})에 기댄다 — 먼저 시험하는 결정을 고려한다`);
       if (v.goal_id) for (const gm of await q.all(`SELECT m.key, m.label FROM goal_measure gm JOIN metric m ON m.id=gm.metric_id WHERE gm.goal_id=$1 AND gm.role='guardrail' AND gm.status='active'`, [v.goal_id]))
         if (!preds.some((p) => p.metric === gm.key)) hints.push(`나빠지면 안 되는 지표(${gm.label})에 대한 예상이 없다`);
     }
     const check = self ? {       // 정하는 순간 다시 보여 주는 것 — 넘으면 안 되는 선과 일하는 방식
       boundaries: await q.all(`SELECT id, statement, severity FROM boundary WHERE status='active' AND valid_to IS NULL AND (agent_id IS NULL OR agent_id=$1) AND (goal_id IS NULL OR goal_id=$2)`, [self.id, v.goal_id ?? 0]),
-      principles: await q.all(`SELECT id, statement FROM principle WHERE status='active' AND (agent_id IS NULL OR agent_id=$1) ORDER BY id`, [self.id]),
+      principles: (await standingPrinciples(q, self, c.memory)).map(({ id, statement }) => ({ id, statement })),
     } : undefined;
     return { decision_id: d.id, status, tier, right_id: right?.id ?? null, monitor: tier === 'post_review' ? g?.monitor : undefined,
       change_request_id: crOut?.change_request_id, judge: crOut?.judge, result_due_at: i.result_due_at ?? dues ?? null, check, hints };
@@ -629,8 +601,11 @@ export function registerWrites(def: Def): void {
       if (!['draft', 'proposed', 'decided', 'executing'].includes(d.status)) fail('bad_state', `${d.status} 상태의 결정은 접지 못한다`);
       if (!i.note) fail('incomplete', '결정을 접으려면 — 빠진 것 1가지: note(왜 접나)');
       Object.assign(patch, { status: 'cancelled', cancel_note: i.note });
-      // 에이전트가 정한 결정을 사람이 화면에서 멈추면 그것은 «사람이 다르게 정했다»다 — 이유가 판단 기준의 재료가 된다
-      if (!c.agent && d.agent_id && d.status !== 'draft') Object.assign(patch, { overridden: true, override_reason_md: i.note, approver: c.member });
+      // 에이전트가 정한 결정을 사람이 화면에서 멈추면 그것은 «사람이 다르게 정했다»다 — 이유를 그 에이전트의 다음 실행에 전한다
+      if (!c.agent && d.agent_id && d.status !== 'draft') {
+        Object.assign(patch, { overridden: true, override_reason_md: i.note, approver: c.member });
+        await tellOverride(q, c, d, String(c.member), '이 결정을 멈췄습니다.', i.note);
+      }
       for (const cr of await q.all(`SELECT id FROM change_request WHERE kind='decision_approval' AND target_id=$1 AND status='proposed'`, [d.id]))
         await q.upd('change_request', { id: cr.id }, { status: 'withdrawn', decision_note: `결정을 접음: ${i.note}` });
     } else if (i.status) {
@@ -647,14 +622,14 @@ export function registerWrites(def: Def): void {
     return { decision_id: d.id, status: u.status, result_due_at: u.result_due_at };
   });
 
-  // 결과 — 예상 하나에 한 번. 시험한 믿음마다 «이 결과가 그 믿음에 무엇을 뜻하나»를 함께 적는다.
+  // 결과 — 예상 하나에 한 번. 모두 적히면 결정이 «결과 나옴»으로 넘어간다.
   def('outcome_record', W, async (q, c, i) => {
     const p = i.prediction_id ? await q.one(`SELECT * FROM decision_prediction WHERE id=$1`, [i.prediction_id]) : null;
     if (!p) fail('not_found', '예상 없음 — decision_get 으로 예상 id 를 확인한다');
     const d = await q.one(`SELECT * FROM decision WHERE id=$1`, [p.decision_id]);
     if (!['decided', 'executing', 'awaiting_result', 'measured'].includes(d.status)) fail('bad_state', `결정 ${d.id} 는 ${d.status} 상태다 — 정해진 결정에만 결과를 적는다`);
     if (p.kind === 'none') fail('bad_state', '예상을 적지 않기로 한 항목이다');
-    if (await q.one(`SELECT 1 AS x FROM decision_outcome WHERE prediction_id=$1`, [p.id])) fail('exists', '결과는 예상 하나에 한 번만 적는다. 해석이 달라졌으면 belief_evidence_add 나 review_record 로 남긴다');
+    if (await q.one(`SELECT 1 AS x FROM decision_outcome WHERE prediction_id=$1`, [p.id])) fail('exists', '결과는 예상 하나에 한 번만 적는다. 해석이 달라졌으면 decision_update 의 review_md 나 review_record 로 남긴다');
     const m = missing();
     m.req(['experiment', 'before_after', 'observational', 'judgment'].includes(i.method), 'method', '잰 방법: experiment · before_after · observational · judgment');
     m.req(['yes', 'no', 'unclear'].includes(i.action_sensitive), 'action_sensitive', '이 결과가 그 행동 때문에 달라졌다고 볼 수 있나: yes · no · unclear');
@@ -693,186 +668,67 @@ export function registerWrites(def: Def): void {
     // 미리 보기 — 결과는 적은 뒤 고치지 못하므로, 어느 관측이 읽히고 어떻게 판정되는지 먼저 볼 수 있게 한다(아무것도 적지 않는다)
     if (i.preview) return { preview: true, read, judged: judgedOut, in_range: inRange, range_note: rangeNote, predicted: p.kind === 'numeric' ? { low: num(p.low), high: num(p.high), segment: p.segment, delta_vs: p.delta_vs, falsify_md: p.falsify_md } : { signal_md: p.signal_md },
       note: '아무것도 적지 않았다 — 맞으면 preview 없이 다시 부른다' };
-    const tested = await q.all(`SELECT db.belief_version_id AS version_id, v.belief_id, v.claim FROM decision_belief db JOIN belief_version v ON v.id=db.belief_version_id WHERE db.decision_id=$1 AND db.role='tested'`, [d.id]);
-    const effects = i.belief_effects ?? [];
-    effects.forEach((e: V, n: V) => {
-      m.req(e.belief_id || e.version_id, `belief_effects[${n}].belief_id`, '어느 믿음에 대한 것인가');
-      m.req(STANCES.includes(e.stance), `belief_effects[${n}].stance`, STANCES.join(' · '));
-      m.req(e.body, `belief_effects[${n}].body`, '이 결과가 그 믿음에 무엇을 뜻하나');
-      if (e.new_claim) { m.req(e.new_claim.claim, `belief_effects[${n}].new_claim.claim`); m.req(e.new_claim.confidence != null, `belief_effects[${n}].new_claim.confidence`); }
-      if (e.new_claim && i.action_sensitive !== 'yes') m.xs.push({ field: `belief_effects[${n}].new_claim`, why: '행동 때문이라고 볼 수 없는 결과로는 믿음을 고치는 후보를 내지 않는다 — 근거로만 남긴다' });
-    });
     m.stop('결과를 적으려면');
     const o = await q.ins('decision_outcome', { prediction_id: p.id, metric_def_id: mdef?.id, baseline_value: baseline, actual_value: actual, locator, in_range: inRange, signal_observed: i.signal_observed,
       method: i.method, action_sensitive: i.action_sensitive, confounders_md: i.confounders_md, interpretation_md: i.interpretation_md, measured_by: actorOf(c), measured_at: c.now });
-    const method = i.method === 'judgment' ? 'statement' : i.method;
-    const changes: Row[] = [];
-    for (const e of effects as Row[]) {
-      const ver = e.version_id ? await q.one(`SELECT * FROM belief_version WHERE id=$1`, [e.version_id])
-        : (tested.find((t) => t.belief_id === e.belief_id) ? await q.one(`SELECT * FROM belief_version WHERE id=$1`, [tested.find((t) => t.belief_id === e.belief_id).version_id]) : await openVersion(q, e.belief_id));
-      if (!ver) fail('not_found', `믿음 ${e.belief_id} 에 판이 없다`);
-      const counted = i.action_sensitive === 'yes' && e.counted !== false;
-      await insertEvidence(q, c, ver.belief_id, { version_id: ver.id, kind: 'outcome', stance: e.stance, body: e.body, ref_kind: 'decision_outcome', outcome_id: o.id, method, counted, lineage_key: `decision:${d.id}` });
-      await recount(q, ver.id);
-      await q.upd('belief_version', { id: ver.id }, { last_tested_at: c.now });
-      if (e.new_claim) {
-        const nc = e.new_claim;
-        const cand = await q.ins('belief_candidate', { belief_id: ver.belief_id, state: 'claim', claim: nc.claim, confidence: nc.confidence, origin: 'decision_outcome', origin_ref: `decision:${d.id}`,
-          relation: nc.relation ?? 'conflict', relation_by: actorOf(c), relation_note: nc.relation_note, created_by: actorOf(c), created_at: c.now });
-        await insertEvidence(q, c, ver.belief_id, { candidate_id: cand.id, kind: 'outcome', stance: 'support', body: nc.evidence_body ?? e.body, ref_kind: 'decision_outcome', outcome_id: o.id, method, counted: true, lineage_key: `decision:${d.id}` });
-        const r = await propose(q, c, { kind: 'belief_decision', target_kind: 'belief', target_id: ver.belief_id,
-          payload: { belief_id: ver.belief_id, candidate_id: cand.id, action: 'adopt', close_current_as: nc.close_current_as ?? ((nc.relation ?? 'conflict') === 'conflict' ? 'refuted' : 'superseded'), tested_at: c.now },
-          reason: nc.reason ?? i.interpretation_md, agent: c.agent ?? undefined, decision_id: d.id });
-        if (r.status === 'proposed') await q.upd('belief_candidate', { id: cand.id }, { change_request_id: r.change_request_id });
-        changes.push({ belief_id: ver.belief_id, candidate_id: cand.id, ...r });
-      }
-    }
     const left = await q.all(`SELECT p.id FROM decision_prediction p LEFT JOIN decision_outcome o ON o.prediction_id=p.id WHERE p.decision_id=$1 AND p.kind <> 'none' AND o.id IS NULL`, [d.id]);
-    const untold: Row[] = [];
-    for (const t of tested) if (!(await q.one(`SELECT 1 AS x FROM belief_evidence WHERE lineage_key=$1 AND belief_id=$2`, [`decision:${d.id}`, t.belief_id]))) untold.push({ version_id: t.version_id, claim: t.claim });
     let status = d.status;
-    if (!left.length && !untold.length && status !== 'measured') { status = 'measured'; await q.upd('decision', { id: d.id }, { status, updated_at: c.now }); }
+    if (!left.length && status !== 'measured') { status = 'measured'; await q.upd('decision', { id: d.id }, { status, updated_at: c.now }); }
     return { outcome_id: o.id, read, judged: judgedOut, in_range: inRange, range_note: rangeNote, decision_status: status,
-      remaining: { predictions_without_outcome: left.map((x) => x.id), tested_beliefs_without_evidence: untold }, changes,
-      next: status === 'measured' ? '결과가 다 나왔다. 다음 실행이 이어받을 것(이어 갈지 · 되돌릴지 · 남은 것)은 decision_update 의 review_md 나 검토의 summary_md 에 적는다 — 깨어날 때 받는 글에 실린다. 일하는 방식으로 남길 교훈이면 principle_propose' : undefined };
+      remaining: { predictions_without_outcome: left.map((x) => x.id) },
+      next: status === 'measured' ? '결과를 모두 확인했습니다. 다음 실행에 전할 판단과 남은 일은 decision_update의 review_md나 검토의 summary_md에 적으세요. 다시 쓸 교훈이 있으면 허용된 개인 기억을 먼저 검색하고 달라진 내용만 남기세요.' : undefined };
   });
 
-  // ---------- 믿음 ----------
-  def('belief_propose', W, async (q, c, i) => {
-    const m = missing();
-    let b = i.belief_id ? await q.one(`SELECT * FROM belief WHERE id=$1`, [i.belief_id]) : null;
-    if (i.belief_id && !(await canSeeRecord(q, c, 'belief', b))) fail('not_found', `믿음 ${i.belief_id} 없음`);
-    if (b && i.deprecate) {                // 자리 폐기 — 더는 묻지 않는 질문
-      if (!i.deprecate.note) fail('incomplete', '믿음의 자리를 폐기하려면 — 빠진 것 1가지: deprecate.note(왜 더는 묻지 않나)');
-      return propose(q, c, { kind: 'belief_deprecate', target_kind: 'belief', target_id: b.id, payload: { belief_id: b.id, note: i.deprecate.note }, reason: i.deprecate.note, agent: c.agent ?? undefined, apply: i.apply });
-    }
-    if (!b) {
-      m.req(i.slot?.question, 'slot.question', '이 믿음이 답하는 질문 한 문장(belief_id 가 없으면 새 자리다)');
-      m.req(['causal', 'metric_relation', 'criterion', 'fact'].includes(i.slot?.kind), 'slot.kind', 'causal · metric_relation · criterion · fact');
-    }
-    const state = i.state ?? 'claim';
-    m.req(['claim', 'unknown'].includes(state), 'state', 'claim · unknown');
-    if (state === 'claim') { m.req(i.claim, 'claim', '주장 한 문장'); m.req(i.confidence != null, 'confidence', '0~1 — 낸 쪽이 매긴 확신'); }
-    m.req(ORIGINS.includes(i.origin), 'origin', ORIGINS.join(' · '));
-    m.req(i.reason, 'reason', '왜 이 후보를 내나');
-    const cur = b ? await openVersion(q, b.id) : null;
-    if (cur) m.req(['conflict', 'more_detail', 'same'].includes(i.relation), 'relation', `지금 판 «${cur.claim}» 과의 관계: conflict · more_detail · same`);
-    const evidence = i.evidence ?? [];
-    if (state === 'claim') m.req(evidence.some((e: V) => e.stance === 'support'), 'evidence', '주장을 받치는 근거(stance support)를 하나 이상 — 원문 발췌 · 사람의 말 · 결과');
-    evidence.forEach((e: V, n: V) => checkEvidence(m, e, `evidence[${n}]`));
-    m.stop('믿음의 후보를 내려면');
-    for (const e of evidence) if (e.source_id && !(await canSeeSource(q, c, e.source_id))) fail('not_visible', `자료 ${e.source_id} 를 볼 수 없다 — 볼 수 없는 자료를 근거로 들지 못한다`);
-    if (cur && i.relation === 'same') {   // 같은 주장이면 후보가 아니라 근거다
-      for (const e of evidence) await insertEvidence(q, c, b.id, { ...e, version_id: cur.id });
-      await recount(q, cur.id);
-      return { status: 'evidence_added', belief_id: b.id, version_id: cur.id, note: '지금 판과 같은 주장이라 후보를 만들지 않고 근거로 붙였다' };
-    }
-    if (!b) {
-      const similar = await similarBeliefs(q, c, i.slot.question);
-      if (similar.length && !i.confirm_new_slot) return { status: 'needs_choice', similar, note: '비슷한 질문의 자리가 이미 있다. 그 자리에 내려면 belief_id 를, 정말 새 자리면 confirm_new_slot:true 를 준다' };
-      const metric = i.slot.metric ? await metricByKey(q, i.slot.metric) : null;
-      b = await q.ins('belief', { question: i.slot.question, kind: i.slot.kind, scope_md: i.slot.scope_md, category_id: i.slot.category_id, metric_id: metric?.id,
-        visibility: i.slot.visibility ?? 'open', status: 'proposed', created_by: actorOf(c), created_at: c.now });
-      for (const a of audienceOf(c, i.slot.visibility, i.slot.audience)) await q.ins('record_audience', { record_kind: 'belief', record_id: b.id, subject_kind: a.kind ?? 'member', subject_id: a.id, added_at: c.now });
-    }
-    if (state === 'claim') {              // 같은 주장이 이미 후보로 있었나 — 기각된 것과 같으면 다시 올리지 않는다
-      const same = await q.one(`SELECT * FROM belief_candidate WHERE belief_id=$1 AND status IN ('pending','rejected')
-                                   AND lower(regexp_replace(claim, '\\s+', ' ', 'g')) = lower(regexp_replace($2, '\\s+', ' ', 'g')) ORDER BY id DESC LIMIT 1`, [b.id, i.claim]);
-      if (same?.status === 'pending') return { status: 'exists', belief_id: b.id, candidate_id: same.id, change_request_id: same.change_request_id, note: '같은 주장이 이미 판정을 기다린다 — 근거를 더하려면 belief_evidence_add' };
-      if (same?.status === 'rejected' && !i.new_evidence_since_rejection) {
-        const dup = await q.ins('belief_candidate', { belief_id: b.id, state, claim: i.claim, confidence: i.confidence, origin: i.origin, origin_ref: i.origin_ref, status: 'duplicate', duplicate_of: same.id,
-          decided_by: 'system', decided_at: c.now, decision_reason: '기각된 후보와 같은 주장', created_by: actorOf(c), created_at: c.now });
-        return { status: 'duplicate', belief_id: b.id, candidate_id: dup.id, duplicate_of: same.id, rejected_reason: same.decision_reason, note: '같은 주장이 전에 기각됐다. 새 근거가 생겼으면 new_evidence_since_rejection:true 와 함께 다시 낸다' };
-      }
-    }
-    const cand = await q.ins('belief_candidate', { belief_id: b.id, state, claim: i.claim, confidence: i.confidence, origin: i.origin, origin_ref: i.origin_ref,
-      relation: cur ? i.relation : 'new', relation_by: actorOf(c), relation_note: i.relation_note, created_by: actorOf(c), created_at: c.now });
-    for (const e of evidence) await insertEvidence(q, c, b.id, { ...e, candidate_id: cand.id });
-    const r = await propose(q, c, { kind: b.status === 'proposed' ? 'belief_add' : 'belief_decision', target_kind: 'belief', target_id: b.id,
-      payload: { belief_id: b.id, candidate_id: cand.id, action: 'adopt', close_current_as: cur ? i.close_current_as ?? 'superseded' : undefined, answers_question_id: i.answers_question_id },
-      reason: i.reason, agent: c.agent ?? undefined, decision_id: i.decision_id, review_id: i.review_id, apply: i.apply });
-    if (r.status === 'proposed') await q.upd('belief_candidate', { id: cand.id }, { change_request_id: r.change_request_id });
-    return { belief_id: b.id, candidate_id: cand.id, ...r };
-  });
-
-  def('belief_evidence_add', W, async (q, c, i) => {
-    const b = await q.one(`SELECT * FROM belief WHERE id=$1`, [i.belief_id]);
-    if (!(await canSeeRecord(q, c, 'belief', b))) fail('not_found', `믿음 ${i.belief_id} 없음`);
-    const m = missing();
-    checkEvidence(m, i, 'evidence');
-    m.stop('근거를 붙이려면');
-    if (i.source_id && !(await canSeeSource(q, c, i.source_id))) fail('not_visible', `자료 ${i.source_id} 를 볼 수 없다`);
-    let versionId = i.version_id, candidateId = i.candidate_id;
-    if (i.stance !== 'context' && !versionId && !candidateId) versionId = (await openVersion(q, b.id))?.id ?? fail('incomplete', '근거를 붙이려면 — 빠진 것 1가지: candidate_id|version_id(지지 · 반박은 어느 주장에 대한 것인지가 있어야 한다. 이 자리에는 지금 판이 없다)');
-    const ev = await insertEvidence(q, c, b.id, { ...i, version_id: versionId, candidate_id: candidateId });
-    const hints: string[] = [];
-    const target = versionId ?? (candidateId ? (await q.one(`SELECT id FROM belief_version WHERE candidate_id=$1`, [candidateId]))?.id : null);
-    if (target) {
-      await recount(q, target);
-      const v = await q.one(`SELECT support_n, refute_n FROM belief_version WHERE id=$1`, [target]);
-      if (v.refute_n > 0 && v.refute_n >= v.support_n) hints.push(`이 판은 반박(${v.refute_n})이 지지(${v.support_n}) 이상이다 — belief_propose 로 새 주장을 내거나 question_raise 로 묻는다`);
-    }
-    return { evidence_id: ev.id, belief_id: b.id, version_id: versionId ?? null, counted: ev.counted, lineage_key: ev.lineage_key, hints };
-  });
-
-  // 근거를 낡은 것 · 거둔 것으로 표시한다(지우지 않는다). 셈에서 빠진다.
-  def('belief_evidence_mark', W, async (q, c, i) => {
-    const e = (await q.one(`SELECT * FROM belief_evidence WHERE id=$1`, [i.id])) ?? fail('not_found', `근거 ${i.id} 없음`);
-    if (!['stale', 'retired', 'active'].includes(i.status)) fail('incomplete', '근거를 표시하려면 — 빠진 것 1가지: status(stale · retired · active)');
-    if (c.agent && e.created_by !== actorOf(c)) fail('not_yours', '남이 붙인 근거는 사람이 화면에서 표시한다');
-    await q.upd('belief_evidence', { id: e.id }, { status: i.status });
-    const target = e.version_id ?? (e.candidate_id ? (await q.one(`SELECT id FROM belief_version WHERE candidate_id=$1`, [e.candidate_id]))?.id : null);
-    if (target) await recount(q, target);
-    return { evidence_id: e.id, status: i.status };
-  });
-
-  // 모르는 것 — 자리마다 열린 질문은 하나. 또 모르면 새로 만들지 않고 횟수를 올린다.
+  // ---------- 질문 ----------
+  // 모르는 것을 사람에게 묻는다. 같은 글의 질문이 열려 있으면 새로 만들지 않고 횟수를 올린다. 답은 question_answer 가 물은 에이전트의 다음 실행에 전한다.
   def('question_raise', W, async (q, c, i) => {
+    const by = actorOf(c), question = words(i.question);
     const m = missing();
-    m.req(i.belief_id || i.slot?.question, 'belief_id | slot', '어느 자리의 질문인가(없으면 slot{question, kind} 로 새 자리)');
-    m.req(i.question, 'question', '사람에게 그대로 물을 문장');
-    m.req(['unknown', 'conflict', 'stale'].includes(i.reason), 'reason', 'unknown · conflict · stale');
-    m.stop('열린 질문을 남기려면');
-    let b = i.belief_id ? await q.one(`SELECT * FROM belief WHERE id=$1`, [i.belief_id]) : null;
-    if (i.belief_id && !(await canSeeRecord(q, c, 'belief', b))) fail('not_found', `믿음 ${i.belief_id} 없음`);
-    if (!b) {
-      const similar = await similarBeliefs(q, c, i.slot.question);
-      if (similar.length && !i.confirm_new_slot) return { status: 'needs_choice', similar, note: '비슷한 질문의 자리가 이미 있다. belief_id 를 주거나 confirm_new_slot:true' };
-      b = await q.ins('belief', { question: i.slot.question, kind: i.slot.kind ?? 'fact', scope_md: i.slot.scope_md, category_id: i.slot.category_id, visibility: i.slot.visibility ?? 'open', status: 'proposed', created_by: actorOf(c), created_at: c.now });
-      for (const a of audienceOf(c, i.slot.visibility, i.slot.audience)) await q.ins('record_audience', { record_kind: 'belief', record_id: b.id, subject_kind: a.kind ?? 'member', subject_id: a.id, added_at: c.now });
+    m.req(i.id || question, 'question', '사람에게 그대로 물을 문장');
+    m.req(['unknown', 'conflict', 'stale'].includes(i.reason ?? 'unknown'), 'reason', 'unknown(모름) · conflict(근거끼리 다름) · stale(낡음)');
+    m.req(['open', 'members'].includes(i.visibility ?? 'open'), 'visibility', 'open(구성원 모두) · members(물은 쪽 · 책임자 · 물음을 받은 사람만)');
+    if (!i.id) m.req(i.ask_whom || c.agent, 'ask_whom', '물을 사람(구성원 id) — 에이전트로 일하는 세션이 아니면 적는다');
+    m.stop('질문을 남기려면');
+    if (question.length > QUESTION_MAX) fail('invalid', `질문은 ${QUESTION_MAX.toLocaleString()}자까지다(${question.length.toLocaleString()}자)`);
+    await needColumn('open_question', 'answer_md', q.tx);
+    //  같은 쪽이 동시에 같은 글을 물어도 하나만 남게 한 줄로 세운다.
+    await q.all(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`question:${by}`]);
+    const same = `regexp_replace(oq.question, '\\s+', '', 'g') = regexp_replace($3::text, '\\s+', '', 'g')`;
+    const find = (where: string, v: unknown, reader: string | null): Promise<Row | null> => q.one(`SELECT oq.*, ${same} AS same FROM open_question oq WHERE ${where} AND ${questionVis('oq', 2)} ORDER BY oq.id LIMIT 1 FOR UPDATE OF oq`, [v, reader, question]);
+    //  번호로 부르면 글과 답을 돌려주므로 이 실행의 답을 볼 사람으로 거른다. 같은 글을 다시 물은 것은 이미 아는 글이라 횟수만 올린다.
+    const had = i.id ? (await find('oq.id=$1', i.id, readerOf(c))) ?? fail('not_found', `질문 ${i.id} 없음`)
+      : await find(`oq.created_by=$1 AND oq.status IN ('open','asked') AND ${same}${i.visibility ? ' AND oq.belief_id IS NULL' : ''}`, by, c.member);
+    if (had && i.id) {
+      if (had.created_by !== by) fail('not_yours', '자기가 낸 질문만 다시 묻는다');
+      if (had.status === 'answered') return { question_id: had.id, status: 'answered', answer_md: had.answer_md ?? null, answered_by: had.answered_by ?? null,
+        note: had.answer_md || !had.belief_id ? '이미 답을 받은 질문이다' : `이미 답을 받은 질문이다 — 답은 belief_get {id:${had.belief_id}} 로 읽는다` };
+      if (had.status === 'closed') fail('bad_state', `질문 ${had.id} 는 답 없이 닫혔다${had.close_note ? ` — ${had.close_note}` : ''}`);
+      if (question && !had.same) fail('invalid', `질문 ${had.id} 의 글과 다르다 — 다시 묻는 것이면 question 을, 새 질문이면 id 를 뺀다`);
+      if (i.visibility && had.belief_id) fail('invalid', `질문 ${had.id} 의 공개범위는 옛 믿음을 따른다 — visibility 를 빼고 다시 묻는다`);
     }
-    const open = await q.one(`SELECT * FROM open_question WHERE belief_id=$1 AND status IN ('open','asked')`, [b.id]);
-    if (open) {
-      const u = await q.upd('open_question', { id: open.id }, { ask_count: open.ask_count + 1, ask_whom: i.ask_whom ?? undefined, status: i.ask_whom ?? open.ask_whom ? 'asked' : 'open' });
-      return { question_id: open.id, belief_id: b.id, status: u.status, ask_count: u.ask_count, note: '이미 열린 질문이 있어 횟수만 올렸다' };
+    const whom = await activeMember(q, i.ask_whom ? [i.ask_whom] : [had?.ask_whom, c.agent?.sponsor_member]);
+    if (!whom) fail('invalid', `물을 사람 '${i.ask_whom ?? had?.ask_whom ?? c.agent?.sponsor_member ?? ''}' 은(는) 활동 중인 구성원이 아니다 — ask_whom 에 활동 중인 구성원의 id 를 넣는다`);
+    if (had) {
+      const u = await q.upd('open_question', { id: had.id }, { ask_count: had.ask_count + 1, ask_whom: whom, status: 'asked', visibility: i.visibility, task_id: had.task_id ?? i.task_id });
+      return { question_id: had.id, status: u.status, ask_whom: whom, ask_count: u.ask_count, note: '이미 열린 질문이 있어 횟수만 올렸다' };
     }
-    const oq = await q.ins('open_question', { belief_id: b.id, question: i.question, reason: i.reason, ask_whom: i.ask_whom, status: i.ask_whom ? 'asked' : 'open', task_id: i.task_id, created_by: actorOf(c), created_at: c.now });
-    return { question_id: oq.id, belief_id: b.id, status: oq.status, notify: i.ask_whom ?? null };
+    const oq = await q.ins('open_question', { question, reason: i.reason ?? 'unknown', ask_whom: whom, status: 'asked', visibility: i.visibility ?? 'open', task_id: i.task_id, created_by: by, created_at: c.now });
+    return { question_id: oq.id, status: oq.status, ask_whom: whom, note: !c.agent ? `답은 question_raise {id:${oq.id}} 로 확인한다` : i.visibility === 'members' ? '답을 받으면 네 업무나 그 답을 볼 수 있는 사람과의 대화에 전한다' : '답을 받으면 다음 실행에 전한다' };
   });
 
-  // ---------- 원칙 ----------
-  def('principle_propose', W, async (q, c, i) => {
+  // ---------- 웍스 공통 원칙 ----------
+  // 관리자가 내린다. 글은 지우지 않고 상태만 바꾸며, 더는 에이전트에게 싣지 않는다. 에이전트의 원칙은 그 에이전트가 제 기억에서 고친다.
+  def('principle_retire', W_JUDGE, async (q, c, i) => {
+    if (c.agent) fail('human_only', '웍스 공통 원칙은 사람이 내린다');
+    if (!c.admin) fail('not_judge', '웍스 공통 원칙은 관리자가 내린다');
+    if (c.surface === 'mcp' && !(await recordSessionApplyEnabled())) fail('human_only', '조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 내리지 못한다 — 「에이전트」 화면에서 내린다');
     const m = missing();
-    m.req(i.reason, 'reason');
-    m.req(i.add?.length || i.retire?.length || i.add_cases?.length || i.promote, 'add | retire | add_cases | promote');
-    (i.add ?? []).forEach((a: V, n: V) => {
-      m.req(a.statement, `add[${n}].statement`); m.req(a.rationale_md, `add[${n}].rationale_md`, '왜 이렇게 일하나');
-      if (c.agent) m.req(a.cases?.length, `add[${n}].cases`, '이 원칙이 나온 경험(결정)을 하나 이상 — 원칙은 교훈만 담고 경험은 따로 남긴다');
-    });
-    (i.retire ?? []).forEach((r: V, n: V) => { m.req(r.id, `retire[${n}].id`); m.req(r.note, `retire[${n}].note`); });
-    m.stop('원칙을 고치려면');
-    const agent = i.company ? null : i.agent ? await agentByKey(q, i.agent) : c.agent;
-    {
-      const own = 'agent_id IS NOT DISTINCT FROM $2::bigint', ownArgs = [agent?.id ?? null];
-      await assertOwned(q, 'principle', [...(i.retire ?? []).map((r: V) => r.id), ...(i.add ?? []).filter((a: V) => a.supersedes_id != null).map((a: V) => a.supersedes_id)], own, ownArgs, '원칙');
-      await assertOwned(q, 'principle', (i.add_cases ?? []).map((x: V) => x.principle_id), `(${own} OR agent_id IS NULL)`, ownArgs, '원칙');
-    }
-    if (i.promote) {   // 에이전트는 자기 원칙만 전사로 올리자고 낸다(사람은 어느 원칙이든 낸다 — 판정은 어차피 사람이 한다)
-      const src = (await q.one(`SELECT agent_id FROM principle WHERE id=$1`, [i.promote.principle_id])) ?? fail('not_found', `원칙 ${i.promote.principle_id} 없음`);
-      if (c.agent && Number(src.agent_id) !== Number(c.agent.id)) fail('invalid', `원칙 ${i.promote.principle_id} 은(는) 이 에이전트의 것이 아니다 — 자기 원칙만 전사로 올리자고 낸다`);
-    }
-    if (i.promote) return propose(q, c, { kind: 'principle_promote', target_kind: 'principle', target_id: i.promote.principle_id, payload: { principle_id: i.promote.principle_id }, reason: i.reason, agent: c.agent ?? undefined, review_id: i.review_id, apply: i.apply });
-    return propose(q, c, { kind: 'principle_change', target_kind: 'principle', payload: { agent_id: agent?.id ?? null, add: i.add, retire: i.retire, add_cases: i.add_cases }, reason: i.reason, agent: agent ?? undefined, review_id: i.review_id, apply: i.apply });
+    m.req(i.id, 'id', '내릴 원칙의 번호');
+    m.req(words(i.note), 'note', '왜 내리나');
+    m.stop('웍스 공통 원칙을 내리려면');
+    const p = (await q.one(`SELECT id, status FROM principle WHERE id=$1 AND agent_id IS NULL FOR UPDATE`, [i.id])) ?? fail('not_found', `웍스 공통 원칙 ${i.id} 없음`);
+    if (p.status !== 'active') fail('bad_state', `웍스 공통 원칙 ${p.id} 는 이미 내렸다`);
+    return propose(q, c, { kind: 'principle_change', target_kind: 'principle', target_id: p.id, payload: { agent_id: null, retire: [{ id: p.id, note: i.note }] }, reason: i.note, apply: true });
   });
 
   // ---------- 검토 ----------
@@ -960,9 +816,9 @@ export function registerWrites(def: Def): void {
     const cr = (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`);
     const judge = await judgeOf(q, cr), me = actorOf(c);
     if (c.surface === 'mcp') {
-      if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 화면(판정함)에서 한다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(같은 내용을 apply 로 다시 내고 이 변경안은 거둔다). 이 변경안의 판정 주체: ${judge}`);
+      if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 화면(에이전트 ▸ 승인 요청)에서 한다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(같은 내용을 apply 로 다시 내고 이 변경안은 거둔다). 이 변경안의 판정 주체: ${judge}`);
       //  대화에서 에이전트로 일해도 그 에이전트의 판정을 대신하지 못한다(격리 리뷰 4단계 R1 F1).
-      if (steeredBy(c)) fail('human_only', `대화에서 에이전트 ${c.agent?.key} 로 일해도 그 에이전트의 판정은 대신하지 못한다 — 판정은 판정함에서 사람이 한다`);
+      if (steeredBy(c)) fail('human_only', `대화에서 에이전트 ${c.agent?.key} 로 일해도 그 에이전트의 판정은 대신하지 못한다 — 판정은 「에이전트 ▸ 승인 요청」에서 사람이 한다`);
       if (cr.proposed_by === me) fail('self_review', '자기가 낸 변경안은 판정하지 못한다');
     } else if (!(c.admin || c.member === judge)) fail('not_judge', `이 변경안의 판정 주체는 ${judge} 다`);
     if (!['approve', 'reject'].includes(i.action)) fail('incomplete', '판정하려면 — 빠진 것 1가지: action(approve · reject)');
@@ -973,28 +829,25 @@ export function registerWrites(def: Def): void {
     return { change_request_id: cr.id, kind: cr.kind, ...(await review(q, c, cr, { action: i.action, by: me, note: i.note, edits: i.edits })) };
   });
 
-  // 열린 질문에 사람이 답한다 → 답이 후보로 들어간다
+  // 질문에 사람이 답한다 — 답을 질문에 적고, 물은 에이전트의 다음 실행에 한 번 전한다. 옛 질문도 같다(믿음의 후보를 만들지 않는다).
   def('question_answer', W_WEB, async (q, c, i) => {
-    const oq = (await q.one(`SELECT * FROM open_question WHERE id=$1`, [i.id])) ?? fail('not_found', `질문 ${i.id} 없음`);
+    const oq = (await q.one(`SELECT oq.* FROM open_question oq WHERE oq.id=$1 AND (oq.ask_whom=$2::text OR ${questionVis('oq', 2)}) FOR UPDATE OF oq`, [i.id, c.member])) ?? fail('not_found', `질문 ${i.id} 없음`);
+    const a = String(oq.created_by).startsWith('agent:') ? await q.one(`SELECT * FROM agent WHERE key=$1`, [String(oq.created_by).slice(6)]) : null;
+    if (!c.admin && ![oq.ask_whom, oq.created_by].includes(c.member) && !(a && (await mayRequest(q.tx, a, String(c.member)))))
+      fail('not_judge', '이 질문에는 물음을 받은 사람 · 책임자 · 관리자 · 이 에이전트에게 일을 맡길 수 있는 사람이 답한다');
     if (!['open', 'asked'].includes(oq.status)) fail('bad_state', `질문 ${oq.id} 는 ${oq.status} 상태다`);
     if (i.close) { await q.upd('open_question', { id: oq.id }, { status: 'closed', closed_at: c.now, close_note: i.close }); return { question_id: oq.id, status: 'closed' }; }
-    const state = i.state ?? 'claim';
+    //  전환 중에 열려 있던 옛 화면은 답을 claim 으로, «모른다» 를 state · note 로 보낸다.
+    const answer = words(i.answer) || [words(i.claim), words(i.note)].filter(Boolean).join('\n'), told = !words(i.answer) && i.state === 'unknown' && answer ? `모른다 — ${answer}` : answer;
     const m = missing();
-    if (state === 'claim') { m.req(i.claim, 'claim', '답'); m.req(i.confidence != null, 'confidence'); } else m.req(i.note, 'note', '모른다면 왜 모르는지 · 어디서 알 수 있는지');
+    m.req(told, 'answer', '답 — 답하지 않고 닫으려면 close 에 그 까닭');
     m.stop('질문에 답하려면');
-    const b = await q.one(`SELECT * FROM belief WHERE id=$1`, [oq.belief_id]);
-    if (!(await canSeeRecord(q, c, 'belief', b))) fail('not_found', `질문 ${i.id} 없음`);
-    const cur = await openVersion(q, b.id);
-    const cand = await q.ins('belief_candidate', { belief_id: b.id, state, claim: i.claim, confidence: i.confidence, origin: 'human_statement', origin_ref: `member:${c.member}`,
-      relation: cur ? i.relation ?? 'more_detail' : 'new', relation_by: c.member, relation_note: i.note, created_by: c.member, created_at: c.now });
-    await insertEvidence(q, c, b.id, { candidate_id: cand.id, kind: 'statement', stance: state === 'claim' ? 'support' : 'context', body: i.claim ?? i.note, ref_kind: 'member', stated_on: day(c.now) });
-    const cr = await q.ins('change_request', { kind: b.status === 'proposed' ? 'belief_add' : 'belief_decision', target_kind: 'belief', target_id: b.id,
-      payload: { belief_id: b.id, candidate_id: cand.id, action: 'adopt', close_current_as: cur ? 'superseded' : undefined, answers_question_id: oq.id },
-      reason: `질문 ${oq.id} 의 답`, proposed_by: c.member, proposed_via: 'human', created_at: c.now });
-    const judge = await judgeOf(q, cr);
-    if (c.admin || c.member === judge) return { question_id: oq.id, candidate_id: cand.id, change_request_id: cr.id, ...(await review(q, c, cr, { action: 'approve', by: String(c.member), note: '답한 사람이 바로 확정' })) };
-    await q.upd('belief_candidate', { id: cand.id }, { change_request_id: cr.id });
-    return { question_id: oq.id, candidate_id: cand.id, change_request_id: cr.id, status: 'proposed', judge };
+    if (told.length > ANSWER_MAX) fail('invalid', `답은 ${ANSWER_MAX.toLocaleString()}자까지다(${told.length.toLocaleString()}자)`);
+    await needColumn('agent_feedback', 'question_id', q.tx);   // 질문의 새 칸은 이보다 먼저 생긴다
+    await q.upd('open_question', { id: oq.id }, { status: 'answered', answer_md: told, answered_by: c.member, closed_at: c.now });
+    if (!a) return { question_id: oq.id, status: 'answered' };
+    const f = await q.ins('agent_feedback', { agent_id: a.id, author_member: c.member, body_md: `질문: ${clip(oq.question, QUOTE_MAX)}\n답: ${told}`, question_id: oq.id, created_at: c.now });
+    return { question_id: oq.id, status: 'answered', feedback_id: f.id, note: oq.visibility === 'members' ? '에이전트의 업무나 이 답을 볼 수 있는 사람과의 대화에 한 번 전한다' : '에이전트의 다음 실행에 한 번 전한다' };
   });
 
   // 계산법이 뜻대로 재는지 다른 사람이 확인한다

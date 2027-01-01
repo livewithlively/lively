@@ -75,8 +75,8 @@ function appDetail(env: GuideEnv, a: AppCard): HTMLElement {
     el('div', { class: 'ga-d-h' }, tile(a.icon, 'is-lg'), el('h2', { class: 'ga-d-t', text: a.title })),
     el('p', { class: 'ga-what', text: a.what }),
     el('p', { class: 'ga-when', text: a.when }),
-    a.door ? el('p', { class: 'ga-note', text: a.door }) : null,
-    a.note ? el('p', { class: 'ga-note', text: a.note }) : null,
+    a.door ? el('p', { class: 'ga-note', say: a.door }) : null,
+    a.note ? el('p', { class: 'ga-note', say: a.note }) : null,
     el('div', { class: 'ga-acts' },
       a.open && env.shell ? el('a', { class: 'gd-btn is-primary', href: a.open }, guideIcon('open', 'gd-btn-ic'), el('span', { text: '열기' })) : null,
       hasDoc ? el('a', { class: 'gd-btn', href: guideHref(a.doc as string, a.sec) }, el('span', { text: '설명서' })) : null));
@@ -93,7 +93,7 @@ export function appsView(env: GuideEnv): { root: HTMLElement; pick: (id: string)
   };
   const root = el('div', { class: 'ga' },
     el('div', { class: 'ga-list' },
-      el('h1', { class: 'gd-h1 is-page', text: '앱' }),
+      el('h1', { class: 'gd-h1 is-page', text: '앱과 기능' }),
       ...APP_GROUPS.map((g) => {
         const list = APP_CARDS.filter((a) => a.group === g);
         return list.length ? el('section', { class: 'ga-group' }, el('h2', { text: g }), el('div', { class: 'ga-grid' }, ...list.map(card))) : null;

@@ -19,6 +19,7 @@ import type { WriteCtx } from "../org/store/audit.js";
 import { diffComponents, type AppComponentRef } from "./install-plan.js";
 import { runInstall, type InstallAppMeta } from "./install.js";
 import { makeDeployDeps } from "./deploy.js";
+import { syncModules, type ScreenModule } from "./screen-modules.js";
 import { isOverrideSource, newTablesForOverride } from "./app-versions.js";
 import { declaredTableNames } from "./visibility.js";   // 매니페스트의 data.tables 이름(모양이 어긋나도 던지지 않는다)
 import { archiveLeftoverAppFolder } from "./app-folder-archive.js";   // #4778 새 앱은 빈 앱 폴더로 시작
@@ -46,6 +47,8 @@ function installerOf(ctx: WriteCtx): string | null {
 export interface InstallOptions {
   /** 주기 시딩은 설치 잠금 안에서 출처와 상태를 다시 확인한다. */
   automatic?: boolean;
+  /** 이 제품이 함께 등록할 내부 화면. 사람의 개별 앱 설치에서는 받지 않는다. */
+  screens?: readonly ScreenModule[];
   /** 처음 설치하는 기본 앱에만 적용한다. 기존 웍스의 꺼짐·켜짐은 보존한다. */
   initialEnabled?: boolean;
   /**
@@ -98,7 +101,7 @@ async function installLoadedAppNow(loaded: LoadedApp, source: unknown, ctx: Writ
   const existing = await getApp(id);
   const shipped = isBuiltinSource(source);
   if ((existing && shipped !== isBuiltinSource(existing.source))
-    || (!existing && !shipped && packageOf({ kind: "builtin", id }))) {
+    || (!existing && !shipped && (packageOf({ kind: "builtin", id }) || id === "previews" || id === "trash"))) {
     throw new HttpError(409, "다른 앱이 쓰는 식별자입니다. 다른 이름으로 등록해 주세요.");
   }
   if (opts.automatic && existing && (preserveStoppedApp(existing) || isOverrideSource(existing.source))) {
@@ -111,6 +114,12 @@ async function installLoadedAppNow(loaded: LoadedApp, source: unknown, ctx: Writ
     initialEnabled: !existing && isBuiltinSource(source) ? opts.initialEnabled : undefined,
   };
   const deps = makeDeployDeps(id, ctx);
+  const screens = opts.screens;
+  if (screens?.length) {
+    if (!shipped || !opts.automatic || isOverrideSource(source)) throw new HttpError(409, "기본 앱 설치에서만 내부 화면을 등록할 수 있습니다.");
+    const status = deps.setStatus;
+    deps.setStatus = (key, next) => next === "active" ? syncModules(loaded.manifest, screens, ctx, true) : status(key, next);
+  }
 
   // 앱 데이터 테이블(D6) — 스키마는 누가 구조의 주인인가로 가른다(store-ddl.appSchemaName, #4223).
   const builtin = isBuiltinSource(source);

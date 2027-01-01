@@ -685,7 +685,7 @@ export async function myProjectSessionIds(user: LivelyUser, me: string, projectI
 //  남의 도는 세션이 있으면 409 — 그 사람이 끝내야 한다. 세션 쪽이 일부 실패해도 프로젝트는 버린다(skipped 로 알린다).
 export async function trashProjectBundle(user: LivelyUser, me: string, id: number, writeCtx: { actor: string | null; source: string }) {
   const { ids, liveOthers } = await myProjectSessionIds(user, me, id);
-  if (liveOthers > 0) throw new HttpError(409, `다른 사람의 세션 ${liveOthers}개가 이 프로젝트에서 돌고 있어요 — 그 세션이 끝난 뒤에 버릴 수 있습니다`);
+  if (liveOthers > 0) throw new HttpError(409, `다른 사람의 세션 ${liveOthers}개가 이 프로젝트에서 실행 중입니다. 그 세션이 끝난 뒤 휴지통으로 보낼 수 있습니다.`);
   const sessions = ids.length ? await applySessionTrashOp(user, me, "trash", ids, { projectId: id, stopLive: true }) : { done: [], skipped: [] };
   const project = await setProjectTrashed(id, true, writeCtx);
   return { project, sessions };
@@ -763,7 +763,7 @@ const projectPurgeV6: Capability = {
     if (!me) throw new HttpError(401, "로그인이 필요합니다");
     const before = await getProjectRow(input.id);
     if (!before) throw new HttpError(404, `프로젝트 #${input.id} 없음`);
-    if (!before.trashed_at) throw new HttpError(409, "휴지통에 없는 프로젝트예요 — 먼저 휴지통으로 보낸 뒤 완전히 지울 수 있습니다");
+    if (!before.trashed_at) throw new HttpError(409, "휴지통에 없는 프로젝트입니다. 먼저 휴지통으로 보낸 뒤 완전히 지울 수 있습니다.");
     const bundle = await bundleTrashedIds(me, input.id);
     // 화면에서 먼저 정리하지 않은 묶음 세션에도 같은 삭제 범위를 적용한다.
     // 이 프로젝트 자체는 아래 deleteProject에서 한 번만 지운다.
@@ -910,7 +910,7 @@ const projectUpdateV6: Capability = {
     catch (e) {
       // 덮지 않았다 — 화면이 최신 본문을 다시 불러 사람에게 묻는다(곁칸 태스크 부품 · 프로젝트 설정).
       if (e instanceof ProjectBodyConflictError)
-        throw new HttpError(409, "본문이 다른 곳에서 바뀌었습니다 — 최신 본문을 불러와 다시 고쳐 주세요", { body: { conflict: "description" } });
+        throw new HttpError(409, "본문이 다른 곳에서 바뀌었습니다. 최신 본문을 불러와 다시 고쳐 주세요.", { body: { conflict: "description" } });
       throw e;
     }
     const rescheduled = before ? await propagateReschedule(id, before, project, writeCtx) : [];
@@ -1410,7 +1410,7 @@ const taskCreateV6: Capability = {
     const { info: style, rejects, guide } = await checkWriting("project", { title: null, body: input.description ?? null },
       { human: isHumanWriter(user, ctx) });
     if (rejects.length) throw await rejectWriting("project", null, input.name, rejects, guide, ctx);
-    const task = await createTask(input, writeCtx, verify);
+    const task = await createTask(input, { ...writeCtx, origin: { user } }, verify);
     // #5522 — 일부러 만든 태스크다(세션이 저절로 갖는 태스크는 session-task.ts 가 만들고 이 길을 안 지난다) → 초안이면 푼다.
     await releaseProjectDraft(task.id, "task", writeCtx);
     const rootId = await rootProjectIdOfTaskNode(task); // 하위태스크면 부모 task→프로젝트로 거슬러 해석.
@@ -1440,7 +1440,8 @@ const taskSetStatusV6: Capability = {
   handler: async (input: TaskSetStatusV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
     await assertProjectVisible(input.id, ctx, "태스크");
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", reason: input.reason ?? null };
-    const task = await updateTaskStatus(input.id, input.status, writeCtx);
+    if (input.status === "done") await (await import("../apps/task-results.js")).guardLinkedTaskCompletion(user,input.id);
+    const task = await updateTaskStatus(input.id, input.status, { ...writeCtx, origin: { user } });
     const rootId = await rootProjectIdOfTaskNode(task);
     if (rootId) await regenAgents(rootId);  // 상태 변경 → AGENTS.md 태스크 인덱스 상태 갱신.
     return { task };
@@ -1520,7 +1521,8 @@ const taskUpdateV6: Capability = {
     //  다른 수정까지 막히지 않게. 옮겨 붙인 첫 지시 인용(프로젝트 이관)은 사람의 지시문이라 그 절만 빼고 본다.
     const { info: style, rejects, guide } = await checkProjectText(patch, id, user, undefined, ctx);
     if (rejects.length) throw await rejectWriting("project", String(id), null, rejects, guide, ctx);
-    const task = await updateTask(id, patch, writeCtx, verify);
+    if (patch.status === "done") await (await import("../apps/task-results.js")).guardLinkedTaskCompletion(user,id);
+    const task = await updateTask(id, patch, { ...writeCtx, origin: { user } }, verify);
     const rescheduled = before ? await propagateReschedule(id, before, task, writeCtx) : [];
     const rootId = await rootProjectIdOfTaskNode(task);
     if (rootId) await regenAgents(rootId);  // 이름/상태 등 변경 → AGENTS.md 태스크 인덱스 갱신.

@@ -67,7 +67,7 @@ await t("W 배선", () => {
   assert.match(broker, /const done = await unlessRetired\(\{ ok: true as const, memberId: p\.m, serverName: p\.s \}\);\s*await fireServerConsented\(p\.s, p\.m\);\s*return done;/, "로그인이 저장되기 전에 부른다");
   assert.match(broker, /await serverConsentedHook\(serverName, memberId\)\.catch\(/, "고리의 실패가 로그인을 막는다");
   assert.match(src("capabilities/oauth-connect.ts"), /if \(r\.authorized\) \{[\s\S]{0,200}await ensureServerToolsSoon\(name, user\.userId\);/, "★ 이미 로그인된 사람은 빈 목록을 채울 길이 없다");
-  assert.match(src("capabilities/index.ts"), /import "\.\/connect-mcp-tools\.js";/, "★ 고리에 거는 모듈을 아무도 불러오지 않는다");
+  assert.match(src("apps/providers/connect/capabilities.ts"), /import "\.\.\/\.\.\/\.\.\/capabilities\/connect-mcp-tools\.js";/, "★ 고리에 거는 모듈을 아무도 불러오지 않는다");
   assert.match(src("capabilities/connect-mcp-tools.ts"), /^onServerConsented\(ensureServerToolsSoon\);$/m);
   assert.match(src("capabilities/connect-status.ts"), /app: "notion"[^\n]*useServer: "notion",[\s\S]*app: "linear"[^\n]*useServer: "linear"/);
 });

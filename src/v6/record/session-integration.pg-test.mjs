@@ -133,6 +133,14 @@ await policyWorld("app_session_integration", async w => {
     chk("세션 번호를 바꾸거나 다른 웍스로 보내면 거절한다",stolen.status===403 && [401,403].includes(other.status) && executed.length===2,[stolen.status,other.status]);
     const props=await callIt(one.token,"app_properties",{id:app,kind:"installed",session_id:one.id});
     chk("앱 속성에서 실제 제공 도구를 확인한다",props.ok && props.text.includes("minutes_find"),props.text);
+    const inspect = async s => {
+      const response = await rest(owner,"GET","/api/ui/app-properties?kind=installed&id="+app+"&session_id="+s.id,undefined,W1);
+      return response.json?.groups?.find(g => g.kind==="mcp")?.items?.find(row => row.name==="minutes_find");
+    };
+    const [applied, omitted] = await Promise.all([inspect(one),inspect(two)]);
+    chk("같은 사람에게 허용해도 고른 대화에서만 설치 앱의 도구가 적용된다",
+      applied?.provided && applied.allowed && applied.selected && applied.applied &&
+      omitted?.allowed && omitted.selected===false && omitted.applied===false && !!omitted.reason,[applied,omitted]);
     const reconnect = () => inW(W1,async()=>{
       await endSessionAssets(one.id,one.scope.runId);
       return resumeSessionAssets(one.id,member,"claude");
@@ -142,6 +150,9 @@ await policyWorld("app_session_integration", async w => {
     await inW(W1,()=>capability(member,"me_app_revoke",{app_id:app}));
     chk("권한 회수 즉시 두 입구·훅·다음 시작 파일이 모두 닫힌다",!(await direct(one)).ok && (await api(one)).status!==200 &&
       !(await hooks(one)).includes(hookId) && !hasFile(await reconnect()) && executed.length===n);
+    const revoked = await inspect(one);
+    chk("동의를 거두면 선택 기록과 제공 표시가 남아도 사용할 수 없다",
+      revoked?.provided && revoked.selected && revoked.allowed===false && revoked.applied===false && !!revoked.reason,revoked);
     await inW(W1,()=>capability(member,"me_app_grant",{app_id:app}));
     await sql(W1,"UPDATE org_app SET enabled=false WHERE id=$1",[app]);
     const off=await rest(owner,"GET","/api/ui/app-properties?kind=installed&id="+app);
@@ -149,6 +160,9 @@ await policyWorld("app_session_integration", async w => {
     await sql(W1,"UPDATE org_app SET enabled=true WHERE id=$1",[app]);
     const detached=await rest(owner,"POST","/api/ui/terminal/sessions/"+one.id+"/apps/detach",{app_id:app});
     const cut=(await appState(one)).json?.session_assets;
+    const excluded=await inspect(one);
+    chk("권한이 남아도 대화에서 뗀 도구는 속성과 실제 처리에서 사라진다",
+      excluded?.allowed && excluded.selected && excluded.applied===false && !!excluded.reason,excluded);
     chk("연결 해제 뒤에는 끊긴 이유와 재시작 필요 여부가 화면에 남는다",cut?.restartRequired===true &&
       cut.excluded.some(x=>x.id===skillId && x.reason==="disconnected"),cut?.excluded);
     chk("연결을 끊으면 다음 재시작에도 되살아나지 않는다",detached.status===200 && !hasFile(await reconnect()) &&

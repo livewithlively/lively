@@ -6,6 +6,7 @@
 //    · 한도 초과 — 연결된 다른 AI 로 넘어간다(기본 켬 · 사람이 끌 수 있다).
 //  고른 값은 member_shell_pref 의 서버 전용 칸에 둔다(terminal/last-used-model.ts 와 같은 관례) — 브라우저 개인화 허용목록에
 //   없어, 오래된 탭의 설정 동기가 이 값을 덮지 못한다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, q } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { activeQuotaHold, FALLBACK_HOLD_MS } from "../../scheduler/actions/quota-hold.js";
@@ -53,7 +54,7 @@ export async function getHeadlessPref(memberId: string): Promise<HeadlessPref> {
 
 /** 준 칸만 바꾼다(한 문장 — 다른 칸 · 다른 화면의 설정은 그대로). */
 async function mergeCell(memberId: string, patch: Record<string, unknown>): Promise<void> {
-  await q(itemsPool, `INSERT INTO member_shell_pref(member_id, prefs, updated_at)
+  await q(dataStores.shell(itemsPool), `INSERT INTO member_shell_pref(member_id, prefs, updated_at)
     VALUES ($1, jsonb_build_object('~patched', true, $2::text, $3::jsonb), now())
     ON CONFLICT (tenant_id, member_id) DO UPDATE SET
       prefs = jsonb_set(

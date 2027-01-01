@@ -11,6 +11,7 @@ import { closeSessionAppInstances } from "../org/store/app-instances.js";   // #
 import { clearSessionWorkspace } from "../org/tenancy/registry.js";
 import { itemsPool } from "../db/client.js";
 import { trashSessions, untrashSessions, purgeSessions, trashMarkedIds } from "./session-trash.js";
+import { applyNotice, recordNotice } from "../agent-runtime/session-ledger.js";
 
 export type TrashOp = "trash" | "untrash" | "purge" | "empty";
 export interface TrashOutcome { done: string[]; skipped: Array<{ id: string; why: string }> }
@@ -121,6 +122,11 @@ export async function applySessionTrashOp(u: LivelyUser, me: string, op: TrashOp
         if (refused) { skipped.push({ id, why: refused }); continue; }
         const stopped = await stopForPurge(u, me, boxId, nodeId);
         if (stopped !== true) { skipped.push({ id, why: stopped }); continue; }
+      }
+      // 사람이 버린 대화다. 끝 보고를 받지 못한 요청을 여기서 닫는다. 완전 삭제하면 끝난 기록도 사라져 정비가 닫지 못한다.
+      if (op !== "untrash" && r.hasState) {
+        const seat = r.boxId ?? id;
+        await recordNotice(seat, () => applyNotice(seat, me, { action: "cancel", forget: op === "purge" }));
       }
       // 표식 저장소는 **바꾼 행 수**를 돌려준다 — 0 이면 한 것이 없다(이미 완전 삭제된 이름은 trash/untrash 가 건드리지 않는다).
       //  그걸 done 으로 올리면 화면이 "되돌렸어요"라고 말한다(실측: 완전 삭제한 직후 되돌리기가 done 으로 왔다).

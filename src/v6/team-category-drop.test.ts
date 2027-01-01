@@ -101,7 +101,8 @@ test("W2 맥락 관리 · 클래식 위키 · 설정 팀 · 검토 · 대시보�
   assert.doesNotMatch(teams, /소유 카테고리|이해관계 카테고리|category_count|\.categories/);
   const review = code("web/review.ts");
   assert.doesNotMatch(review, /mine_category_keys|CAT_MINE|내 도메인/);
-  for (const p of ["web/dash/widget-notifications.ts", "web/dash/widget-tasks-review-log.ts", "web/dash/prefs.ts"]) {
+  for (const file of ["widget-notifications.ts", "widget-tasks-review-log.ts", "prefs.ts"]) {
+    const p = "apps/builtin/dashboard/ui/" + file;
     assert.doesNotMatch(code(p), /mine_total|mine_category_keys|내 도메인|dashRvwFilterDefault/, p);
   }
 });

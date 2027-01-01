@@ -1,5 +1,6 @@
 // auth_token — DB 기반 bearer 토큰(발급·조회·회수) + 유효 권한 계산 + 인증 핫패스 verifyDbToken.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리. mintToken 의 PoolClient 오버로드(#880) 시그니처 불변.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { boundTenantId, itemsPool } from "../../db/client.js";
@@ -117,7 +118,7 @@ export async function mintToken(input: {
   // 만료는 DB now() 기준으로 계산한다 — 검증(verifyDbToken)도 DB now() 라 시계가 하나로 유지된다.
   const ceiling = input.toolCeiling != null ? JSON.stringify([...input.toolCeiling]) : null;
   //  follow_safe_scopes 칸도 tool_ceiling 처럼 **켤 때만** 적는다(롤 창에 다른 토큰의 발급이 «없는 칸» 으로 깨지지 않게).
-  const insert = (withFollowSafe: boolean, bindSession = !!session) => exec.query(
+  const insert = (withFollowSafe: boolean, bindSession = !!session) => dataStores.auth(exec).query(
     `INSERT INTO auth_token(token_hash, user_id, scopes, projects, label, member_id, created_by,
                             client_id, resource, app_id, expires_at, follow_member_scopes, app_server_principal${ceiling != null ? ", tool_ceiling" : ""}${withFollowSafe ? ", follow_safe_scopes" : ""}${runRef ? ", run_ref" : ""}${bindSession ? ", session_scope" : ""})
        VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8,$9,$11,
@@ -211,7 +212,7 @@ export type RevokeOutcome = "revoked" | "already-revoked" | "not-found";
 export async function revokeRunTokens(ref: { ws: string; run?: string; grant?: string }): Promise<number> {
   if (!ref.run && !ref.grant) return 0;
   try {
-    return (await itemsPool.query(
+    return (await dataStores.auth(itemsPool).query(
       `UPDATE auth_token SET revoked_at = now() WHERE run_ref IS NOT NULL AND revoked_at IS NULL AND run_ref->>'ws' = $1
           AND ($2::text IS NULL OR run_ref->>'run' = $2) AND ($3::text IS NULL OR run_ref->>'grant' = $3)`, [ref.ws, ref.run ?? null, ref.grant ?? null])).rowCount ?? 0;
   } catch (e) { if ((e as { code?: string })?.code === "42703") return 0; throw e; }
@@ -227,7 +228,7 @@ export async function revokeRunTokens(ref: { ws: string; run?: string; grant?: s
 //  「그때 분명히 회수했다」는 거짓 근거가 로그 쪽에 서 버린다(delegate-failure-brakes ★② 의 자격증명판).
 export async function revokeToken(tokenHash: string, actor?: string, source?: string, client?: pg.PoolClient): Promise<RevokeOutcome> {
   const exec = client ?? itemsPool;
-  const r = await exec.query(
+  const r = await dataStores.auth(exec).query(
     `UPDATE auth_token SET revoked_at = now() WHERE token_hash=$1 AND revoked_at IS NULL`,
     [tokenHash],
   );
@@ -247,7 +248,7 @@ export async function revokeToken(tokenHash: string, actor?: string, source?: st
 //  ★ 수명을 **줄이는 쪽으로만** 움직인다 — 이미 그보다 일찍 죽게 돼 있거나 회수된 토큰은 건드리지 않는다(0건 = false).
 export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: string, source?: string, client?: pg.PoolClient): Promise<boolean> {
   const sec = Number.isFinite(inSec) && inSec > 0 ? Math.floor(inSec) : 0;
-  const r = await (client ?? itemsPool).query(
+  const r = await dataStores.auth((client ?? itemsPool)).query(
     `UPDATE auth_token SET expires_at = now() + ($2::int * interval '1 second')
       WHERE token_hash=$1 AND revoked_at IS NULL
         AND (expires_at IS NULL OR expires_at > now() + ($2::int * interval '1 second'))
@@ -465,7 +466,7 @@ export function markUsed(table: keyof typeof USED_SQL, hash: string): void {
   if (last !== undefined && now - last < USED_EVERY_MS) return;
   if (usedAt.size >= USED_REMEMBER) usedAt.clear();
   usedAt.set(key, now);
-  itemsPool.query(USED_SQL[table], [hash]).catch(() => { usedAt.delete(key); });
+  dataStores.auth(itemsPool).query(USED_SQL[table], [hash]).catch(() => { usedAt.delete(key); });
 }
 
 // 인증 경로(bearer.ts) — 평문 토큰 → 해시 조회. revoked 아니면 LivelyUser shape 반환, 아니면 null.

@@ -12,9 +12,6 @@ export function attachTables(providers, tables) {
   return result;
 }
 
-// 이 세 키는 여러 기본 화면을 묶은 이름이다. 설치 폴더가 없는 묶음도 그 안의 각 앱은 확인한다.
-const screenGroups = new Set(["works", "company-brain", "projects"]);
-
 export function checkOwners(owners, actual) {
   const errors = [];
   for (const field of ["features", "tables", "apps", "routes"]) {
@@ -38,8 +35,7 @@ export function checkOwners(owners, actual) {
       if (!claimed.has(name)) errors.push({ field, name, issue: "unassigned" });
     }
     for (const [name, owner] of claimed) {
-      const group = field === "apps" && owners[owner].packageKey === name && screenGroups.has(name);
-      if (!group && !observed.has(name)) errors.push({ field, name, owner, issue: "absent" });
+      if (!observed.has(name)) errors.push({ field, name, owner, issue: "absent" });
     }
   }
   for (const [id, owner] of Object.entries(owners)) {
@@ -65,24 +61,13 @@ export function risks(rows) {
   return result;
 }
 
-// 기존에 증류 앱이 예약 원문과 깨우기 정보를 직접 고치는 세 문장만 유지한다.
-// 나머지 동적 문장은 DUTY_TABLES 또는 두 종류의 처리 완료 표를 순회하는 기존 코드다.
-// 새 파일이나 추가 문장은 대상 표를 확인하고 담당 기능으로 연결할 때까지 거부한다.
-const knownWrites = new Map([
-  ["distill/server/distill/preset-text-migrate.ts write org_cron", 2],
-  ["distill/server/lively-ai/wake.ts write org_cron", 1],
-  ["distill/server/agent/convert.ts write ?", 3],
-  ["distill/server/agent/in-charge.ts write ?", 4],
-  ["distill/server/lively-ai/batch.ts write ?", 1],
-]);
-
+// 앱 서버의 직접 쓰기에는 예외를 두지 않는다. 다른 앱에 변경을 맡길 때는 해당 저장소를 사용한다.
 export function appWrites(owners, sql) {
   const byApp = new Map();
   for (const [id, owner] of Object.entries(owners)) {
     for (const name of [owner.packageKey, ...(owner.aliases ?? [])]) if (name) byApp.set(name, id);
   }
   const { table } = indexTargets(owners);
-  const remaining = new Map(knownWrites);
   const review = [];
   for (const row of sql) {
     const match = /^apps\/builtin\/([^/]+)\/server\//.exec(row.file);
@@ -90,10 +75,25 @@ export function appWrites(owners, sql) {
     const owner = table.get(row.table);
     const app = byApp.get(match[1]);
     if (owner && owner === app) continue;
-    const key = [row.file.slice("apps/builtin/".length), row.kind, row.table ?? "?"].join(" ");
-    const left = remaining.get(key) ?? 0;
-    if (left) remaining.set(key, left - 1);
-    review.push({ ...row, owner: owner ?? null, app: app ?? null, known: left > 0 });
+    review.push({ ...row, owner:owner??null, app:app??null, known:false });
   }
   return review;
+}
+
+/** 일반 저장소에서 표 이름이 드러난 직접 변경을 검사한다.
+ * 기본 앱 서버는 appWrites, 스키마 초기화는 schemaClient가 별도로 검사한다. */
+export function nativeWrites(owners, stores, rows) {
+  const {table} = indexTargets(owners);
+  const problems = [];
+  for (const {file,line,table:name,receiver} of rows) {
+    if (!file.startsWith("src/")) continue;
+    if (/^src\/(?:(?:v6|org)\/schema\/|activity\/schema\.ts$)/.test(file) && ["pool","db"].includes(receiver)) continue;
+    const target = owners[table.get(name)];
+    const owner = target?.dataOwner ?? target?.packageKey;
+    const match = /^dataStores\.(\w+)\(/.exec(receiver);
+    const actual = match && stores.get(match[1]);
+    if (!owner || owner !== actual)
+      problems.push({field:"tables", issue:"native-write",file,line,name,owner:owner??null,actual:actual??null});
+  }
+  return problems;
 }

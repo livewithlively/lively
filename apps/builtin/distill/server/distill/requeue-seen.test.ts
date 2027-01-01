@@ -456,5 +456,20 @@ const seenKeys = (): string[] => model.seen.map((s) => `${s.table}:${s.task_id}:
   ok("리뷰 반영 — REST 입력의 틀린 task_ids·문자열 아닌 기간·boolean 아닌 dry_run 은 RangeError(400), 맞는 입력은 그대로(E1~E12)");
 }
 
+{
+  const task_sources = { task_id: 12, source_ids: [1, 42] };
+  for (const bad of [null, [], {}, 12, { ...task_sources, task_id: 0 }, { ...task_sources, task_id: "12" },
+    ...[[], null, [0], [1, "2"], [2 ** 53], [1.5], Array(1001).fill(1)].map((source_ids) => ({ ...task_sources, source_ids }))]) {
+    assert.throws(() => requeueInputFromRest({ task_sources: bad, dry_run: false }), RangeError);
+  }
+  for (const broad of [{ task_ids: [12] }, { requester: "alice", since: "2026-01-01" }, { task_ids: [12], source_ids: [1] }]) {
+    assert.throws(() => requeueInputFromRest({ ...broad, task_sources, dry_run: false }), RangeError);
+  }
+  assert.throws(() => requeueInputFromRest({ task_ids: [12], source_ids: [1] }), RangeError);
+  assert.equal(requeueInputFromRest({ task_sources }).dryRun, true);
+  assert.equal(requeueInputFromRest({ task_sources: { task_id: 1, source_ids: Array.from({ length: 1000 }, (_, n) => n + 1) } }).sel.sourceIds?.length, 1000);
+  ok("자료를 고르는 형식이 틀리거나 배치 전체를 함께 고르면 거절한다");
+}
+
 console.log(`\nrequeue-seen tests: ${pass} passed`);
 process.exit(0);

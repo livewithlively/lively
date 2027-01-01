@@ -237,7 +237,7 @@ const sessionAskGet: Capability = {
   handler: async (input: { id: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
     const who = whoOf(user, ctx);
     const r = await getAsk(who.userId, idOf(input.id));
-    if (!r) throw new HttpError(404, "그 요청을 찾을 수 없습니다 — 이미 지워졌거나, 다른 사람에게 온 요청입니다");
+    if (!r) throw new HttpError(404, "그 요청을 찾을 수 없습니다. 이미 지워졌거나 다른 사람에게 온 요청입니다.");
     const now = (await closedElsewhere(r, who)) ? (await getAsk(who.userId, r.id)) ?? r : r;
     return { ask: askView(now) };
   },

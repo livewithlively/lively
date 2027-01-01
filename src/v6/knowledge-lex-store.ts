@@ -1,3 +1,4 @@
+import { dataStores } from "../db/data-stores.js";
 import { markIndexChanged } from "../scheduler/index-work.js";
 // v6/knowledge-lex-store.ts — 지식 낱말 색인(BM25)을 knowledge 에 맞춰 둔다(#5201 · 프로젝트 #5198). 규칙은 knowledge-lex.ts.
 //
@@ -47,11 +48,11 @@ export async function syncKnowledgeLex(name: string): Promise<LexSyncResult> {
     if (!k || k.lifecycle !== "active" || !k.searchable) {
       //  조각 표가 없어도 낱말 색인은 걷는다(아래 맞춤과 같은 까닭).
       await c.query(`SAVEPOINT chunks`);
-      const chunks = await c.query(`DELETE FROM knowledge_chunk WHERE name=$1`, [name]).catch(async () => { await c.query(`ROLLBACK TO SAVEPOINT chunks`); return null; });
+      const chunks = await dataStores.brain(c).query(`DELETE FROM knowledge_chunk WHERE name=$1`, [name]).catch(async () => { await c.query(`ROLLBACK TO SAVEPOINT chunks`); return null; });
       if (!prev && !chunks?.rowCount) return "absent";
       if (prev) {
-        await c.query(`DELETE FROM knowledge_lex_posting WHERE doc_id=$1`, [prev.id]);
-        await c.query(`DELETE FROM knowledge_lex_doc WHERE id=$1`, [prev.id]);
+        await dataStores.brain(c).query(`DELETE FROM knowledge_lex_posting WHERE doc_id=$1`, [prev.id]);
+        await dataStores.brain(c).query(`DELETE FROM knowledge_lex_doc WHERE id=$1`, [prev.id]);
       }
       return "removed";
     }
@@ -72,11 +73,11 @@ export async function syncKnowledgeLex(name: string): Promise<LexSyncResult> {
     }
     const nextKey = chunked ? key : (prev?.chunk_key ?? null);
     if (lexFresh) {
-      await c.query(`UPDATE knowledge_lex_doc SET source_updated_at=$2::timestamptz, chunk_key=$3 WHERE id=$1`, [prev.id, k.at, nextKey]);
+      await dataStores.brain(c).query(`UPDATE knowledge_lex_doc SET source_updated_at=$2::timestamptz, chunk_key=$3 WHERE id=$1`, [prev.id, k.at, nextKey]);
       return chunksFresh ? "unchanged" : chunked ? "indexed" : "partial";
     }
     const tokens = lexTokens(text);
-    const doc = await one(c,
+    const doc = await one(dataStores.brain(c),
       `INSERT INTO knowledge_lex_doc(name, doc_len, content_hash, rules_version, chunk_key, source_updated_at) VALUES($1,$2,$3,$4,$5,$6::timestamptz)
        ON CONFLICT (tenant_id, name) DO UPDATE SET doc_len=EXCLUDED.doc_len, content_hash=EXCLUDED.content_hash, rules_version=EXCLUDED.rules_version,
          chunk_key=EXCLUDED.chunk_key, source_updated_at=EXCLUDED.source_updated_at
@@ -86,9 +87,9 @@ export async function syncKnowledgeLex(name: string): Promise<LexSyncResult> {
     if (prev) for (const r of await q(c, `SELECT term, tf FROM knowledge_lex_posting WHERE doc_id=$1`, [doc.id])) cur.set(String(r.term), Number(r.tf));
     const gone = [...cur.keys()].filter((t) => !next.has(t));
     const put = [...next].filter(([t, f]) => cur.get(t) !== f);
-    if (gone.length) await c.query(`DELETE FROM knowledge_lex_posting WHERE doc_id=$1 AND term = ANY($2::text[])`, [doc.id, gone]);
+    if (gone.length) await dataStores.brain(c).query(`DELETE FROM knowledge_lex_posting WHERE doc_id=$1 AND term = ANY($2::text[])`, [doc.id, gone]);
     if (put.length) {
-      await c.query(
+      await dataStores.brain(c).query(
         `INSERT INTO knowledge_lex_posting(term, doc_id, tf) SELECT t, $1::bigint, f FROM unnest($2::text[], $3::int[]) AS u(t, f)
          ON CONFLICT (tenant_id, term, doc_id) DO UPDATE SET tf=EXCLUDED.tf`,
         [doc.id, put.map(([t]) => t), put.map(([, f]) => f)]);
@@ -115,15 +116,15 @@ async function syncChunks(c: PoolClient, d: { name: string; title: string | null
     else if (r.seq !== ch.seq || r.start_line !== ch.startLine || r.path !== ch.path) moved.push({ id: r.id, ch });
   }
   const gone = [...left.values()].flat().map((r) => r.id);
-  if (gone.length) await c.query(`DELETE FROM knowledge_chunk WHERE id = ANY($1::bigint[])`, [gone]);
+  if (gone.length) await dataStores.brain(c).query(`DELETE FROM knowledge_chunk WHERE id = ANY($1::bigint[])`, [gone]);
   if (moved.length) {
-    await c.query(
+    await dataStores.brain(c).query(
       `UPDATE knowledge_chunk k SET seq=u.seq, start_line=u.line, path=u.path, updated_at=now()
          FROM unnest($1::bigint[], $2::int[], $3::int[], $4::text[]) AS u(id, seq, line, path) WHERE k.id = u.id`,
       [moved.map((m) => m.id), moved.map((m) => m.ch.seq), moved.map((m) => m.ch.startLine), moved.map((m) => m.ch.path)]);
   }
   if (add.length) {
-    await c.query(
+    await dataStores.brain(c).query(
       `INSERT INTO knowledge_chunk(name, seq, start_line, path, prefix, body, text_hash)
        SELECT $1, s, l, p, x, b, h FROM unnest($2::int[], $3::int[], $4::text[], $5::text[], $6::text[], $7::text[]) AS u(s, l, p, x, b, h)`,
       [d.name, add.map((a) => a.seq), add.map((a) => a.startLine), add.map((a) => a.path), add.map((a) => a.prefix), add.map((a) => a.body), add.map((a) => a.hash)]);

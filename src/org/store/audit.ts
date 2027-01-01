@@ -1,6 +1,7 @@
 // org/store 공용 감사 seam — append-only org_content_audit 기록 + 조회(#549).
 //  (#1313 R18) 구 org/store.ts(갓 모듈)에서 verbatim 분리. audit()/sha256 은 store/ 형제 모듈 전용
 //  공유 헬퍼라 여기서만 export 하고 배럴(org/store.ts)은 재수출하지 않는다(분할 전 private 유지).
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
@@ -51,7 +52,7 @@ export async function audit(
   //   없었는데, 계정행이 워크스페이스마다 갈라지면(#1879) 정확히 그 조합이 났다. 갈라짐 자체는
   //   db/tenant-column.ts 의 pinIdentityGlobalTenant 가 막지만, **읽는 쪽도 못박아 둔다** —
   //   접지 못하고 남은 옛 행 하나가 감사 걸린 모든 org 쓰기를 다시 500 으로 만들지 않도록.
-  await exec.query(
+  await dataStores.auth(exec).query(
     `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, token_hash_prefix, req_ip, actor_kind, channel)
      VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9,
        CASE WHEN $6::text IS NULL THEN NULL

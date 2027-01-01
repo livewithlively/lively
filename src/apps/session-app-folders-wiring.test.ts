@@ -26,7 +26,7 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.equal(fn.match(/await carryFolders\(\);/g)?.length, 2, "네이티브 전용 자격 여부에 따라 정확히 한 자리에서 승계해야 한다");
   assert.ok(transfer > 0 && carry > transfer && inside > carry, "격리·일반 세션은 컨테이너 분기 전에 승계해야 한다");
   //  검증(작업 폴더 공개범위 · 하네스 · 초대)에서 막힌 복원이 한 번도 안 뜬 id 에 붙은 앱을 남기지 않게 — 승계는 검증 뒤다.
-  for (const gate of ["await assertCwdVisible(user, rootKeyUsed, subpathUsed)", '"허용되지 않은 하네스입니다"', "await validInvites("]) {
+  for (const gate of ["await assertCwdVisible(user, rootKeyUsed, subpathUsed)", '"지원하지 않는 AI 프로그램입니다. 다른 AI를 선택해 주세요."', "await validInvites("]) {
     const g = fn.indexOf(gate);
     assert.ok(g > 0 && carry > g, `승계가 검증(${gate})보다 앞이다`);
   }
@@ -65,7 +65,11 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.match(routesSrc, /async function carryAsksToRestored\(oldId: string, newId: string\)[\s\S]{0,900}carrySessionAgents\(oldId, newId\)/, "복원 승계 자리에서 붙인 에이전트를 넘긴다");
   assert.match(routesSrc, /"세션 복제"\);[\s\S]{0,500}carrySessionAgents\(id, session\.id\)/, "세션 복제가 붙인 에이전트를 넘긴다");
   //  #5827 4단계 — 새 id 복원은 붙은 앱과 함께 세션에 붙인 에이전트도 넘기고 · 걷는다(앱이 먼저 · 에이전트 넘기기 실패는 복원을 막지 않는다).
-  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: \(from, to\) => stageSessionCarry\(from, to, carrySessionApps, carrySessionAgents\),\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*\}/);
+  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: \(from, to\) => stageSessionCarry\(from, to, carrySessionApps, carrySessionAgents\),\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*carryHeld: carryHeldAgent,\s*\}/);
+  //  #6933 — 직접 고르지 않은 담당은 새 번호의 행에 적는다. 두 경로 모두 행을 쓴 바로 다음이고, 컨테이너를 쓰는 경로는 판을 띄우기 전이다.
+  assert.match(fn, /if \(mirrored\) await carryConvNow\(\);[^\n]*\n\s*if \(mirrored\) await carryHeldNow\(\);/);
+  assert.match(fn, /if \(upserted\) await carryConvNow\(\);[^\n]*\n\s*if \(upserted\) await carryHeldNow\(\);/);
+  assert.ok(fn.indexOf("if (mirrored) await carryHeldNow();") < ensure, "컨테이너를 청하기 전에 담당을 적는다");
 });
 
 test("W1b 승계 순서와 예외 — 담당 승계가 안 돼도 앱 승계는 유지하고, 판 생성 실패 시 되돌릴 수 있다", async () => {
@@ -90,8 +94,8 @@ test("W2 복원 — 같은 id 는 넘길 것이 없고, 새 id 는 옛 id 에서
   assert.match(r, /\.\.\.\(sameId \? \{\} : \{ carryAppsFrom: id \}\),/);
   assert.match(r, /\.\.\.\(sameId \? \{ reuseId: id \} : \{\}\),/);
   const remote = slice(r, "created.assetScope = await resumeSessionAssets(id, owner", "await mirrorNodeSession({ ...session, invites }");
-  assert.match(remote, /if \(created\.assetScope\) \{\s*const \{ carrySessionApps \} = await import\("\.\.\/apps\/session-apps\.js"\);\s*carried = await stageSessionCarry\(id, pre\.id, carrySessionApps\);\s*\}\s*const opened = await relayNodeOp/);
-  assert.match(remote, /const undo = async \(\) => \{[\s\S]*?await endSessionAssets\(pre\.id, created\.assetScope\.runId\)[\s\S]*?if \(carried\) await carried\.rollback\(\)[\s\S]*?if \(created\.assetScope && opened\.id !== pre\.id\) throw[\s\S]*?if \(created\.assetScope\) undoNodeRestore = undo;\s*return opened;\s*\} catch \(error\) \{\s*await undo\(\);\s*throw error;/);
+  assert.match(remote, /if \(created\.assetScope \|\| !input\.appId\) \{\s*const \{ carrySessionApps \} = await import\("\.\.\/apps\/session-apps\.js"\);\s*const \{ carrySessionAgents, keepsSessionSelection \} = await import\("\.\.\/v6\/record\/session-agent\.js"\);\s*carried = await stageSessionCarry\(id, pre\.id, carrySessionApps, carrySessionAgents\);\s*if \(history\.hideOriginals\) \{[\s\S]*?!await keepsSessionSelection\(pre\.id, owner, assigned\.agentKey\)[\s\S]*?\}\s*\}\s*const opened = await relayNodeOp/);
+  assert.match(remote, /const undo = async \(\) => \{[\s\S]*?await endSessionAssets\(pre\.id, "session:" \+ pre\.id\)[\s\S]*?if \(carried\) await carried\.rollback\(\)[\s\S]*?if \(opened\.id === pre\.id\) undoNodeRestore = undo;\s*else if \(created\.assetScope\) throw[^\n]*\s*else await undo\(\);[^\n]*\s*return opened;\s*\} catch \(error\) \{\s*await undo\(\);\s*throw error;/);
   assert.match(remote, /if \(stopped\?\.ok === true\) \{\s*await revokeIssued\?\.\(\);\s*await undoNodeRestore\?\.\(\);\s*\}[\s\S]*?await bindNodeSessionProjectOrKill\(\{[\s\S]*?onKilled: undoNodeRestore, revokeIssued,/);
   assert.doesNotMatch(remote, /dropSessionApps\(|dropSessionAgents\(/);
   assert.match(src("terminal/sessions.ts"), /if \(carried\) onCarry\?\.\(dropCarried\);\s*return \{ id, label,/);

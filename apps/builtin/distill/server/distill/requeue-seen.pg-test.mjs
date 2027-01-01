@@ -20,7 +20,7 @@ await (await import(`${DIST}/boot/schemas.js`)).initAllSchemas();
 const { loadBuiltinServers } = await import(`${DIST}/apps/builtin-servers.js`);
 await loadBuiltinServers();   // 증류 앱의 모듈은 앱이 뜬 뒤에 쓸 수 있다
 const APP = `${DIST}/builtin-apps/distill/server`;
-const { requeueDistillerSeen, getDistiller, listDistillers, countDistillerBacklog, markDistillerSeen } = await import(`${APP}/distill/distiller.js`);
+const { requeueDistillerSeen, requeueInputFromRest, getDistiller, listDistillers, countDistillerBacklog, markDistillerSeen } = await import(`${APP}/distill/distiller.js`);
 const { upsertDistiller } = await import(`${APP}/distill/distiller-store.js`);
 
 let pass = 0;
@@ -78,6 +78,26 @@ const backlogBefore = await countDistillerBacklog(lane, await listDistillers(tru
   const r = await requeueDistillerSeen({ ...sel, distillerKey: LANE }, true);
   assert.deepEqual(r.by_task.map((x) => x.task_id), [T1], "R4 레인 key 의 `_` 가 rqXpg-lane 배치까지 골랐다");
   ok("R4 레인 key 정확 일치 — `_` 가 다른 레인을 고르지 않는다");
+}
+// R7 — 한 배치의 일부만 다시 볼 때도 셈과 실행의 범위가 같아야 한다.
+{
+  const some = (source_ids, dry_run = true, task_id = T1) => {
+    const { sel, dryRun } = requeueInputFromRest({ task_sources: { task_id, source_ids }, distiller: LANE, dry_run });
+    return requeueDistillerSeen(sel, dryRun);
+  };
+  assert.deepEqual(await some([S1, S1, S3]), { dry_run: true, tasks: 1, requeued: 1, kept_with_knowledge: 0, by_task: [{ task_id: T1, requeued: 1 }] });
+  assert.equal((await some([S4], false, T3)).tasks, 0);
+  assert.equal((await some([S5], false, T5)).tasks, 0);
+  const first = await some([S1, S2, S3], false);
+  assert.deepEqual([first.requeued, first.kept_with_knowledge], [1, 1]);
+  assert.ok(await strandedHas(S6));
+  assert.deepEqual(await laneSeen(), [S2, S3, S4, S5].sort((a, b) => a - b));
+  assert.equal((await some([S1], false)).requeued, 0);
+  await seen(S1, T1);
+  assert.equal((await some([S6], false)).requeued, 1);
+  assert.ok((await laneSeen()).includes(S1) && !(await strandedHas(S6)));
+  await q(`INSERT INTO org_stranded_seen(source_id, task_id) VALUES ($1,$2)`, [S6, T1]);
+  ok("R7 배치 안에서 고른 자료만 되돌리고 나머지와 기존 지식을 지킨다");
 }
 // R2
 {

@@ -11,6 +11,7 @@ import { authoringCapabilities, authoringMoveCapabilities } from "./knowledge/au
 import { classificationInboxCapabilities, classificationCapabilities } from "./knowledge/classification.js";
 import { wikiUiStaticCapabilities, wikiUiNamedCapabilities } from "./knowledge/wiki-ui.js";
 import { reviewCapabilities } from "./knowledge/review.js";
+import { brainSessionHistory } from "./brain-session-history.js";
 import { historyCapabilities } from "./knowledge/history.js";
 
 // ⚠ REST 마운트 순서 주의 — knowledgeGrep(REST 경로는 그대로 /knowledge/search — 웹 지식탭 소비)는
@@ -20,6 +21,7 @@ import { historyCapabilities } from "./knowledge/history.js";
 //  #592 정적 경로(knowledge-view-config·knowledge-comments)도 같은 규칙으로 :name 계열 **앞**에 둔다
 //  (현 Express 패턴상 세그먼트가 달라 실충돌은 없지만, 순서 규칙을 지켜 미래 경로 추가에도 안전).
 export const knowledgeCapabilities: Capability[] = [
+  brainSessionHistory,
   ...readStaticCapabilities,            // list · grep · search · similar · graph · tree · screen_search
   ...wikiUiStaticCapabilities,          // #592 정적 경로 — /:name 계열보다 먼저
   ...reviewCapabilities,                // #783 수정 검토 큐 · #802 검토 카운트

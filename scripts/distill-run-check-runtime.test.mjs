@@ -12,6 +12,7 @@
 //  Q9 Esc 로 닫아도 취소다.
 //  Q10 [지금 수집·증류] 도 같다 — 취소 → 요청 0건 · 체크 끈 채 실행 → lanes_only · ★ 옛 게이트웨이 → 요청 0건 · 알림.
 //  Q12 ★ 증류기 설정을 고치다 새로고침하면 막고, 그 화면을 떠난 뒤에는 막지 않는다. 목록 주소는 목록을 그린다.
+//  Q13 가져오기 앱이 꺼져 있으면 증류만 돌리고, 단추 설명이 그 이유를 적는다.
 //  Q11 ★ 서버가 안 돌았다고 답하면(status=skipped) 돌았다고 말하지 않는다.
 //
 // 왜 런타임인가: 취소 뒤 실행이 안 나가는지 · 체크 기본값이 무엇인지는 소스 모양으로 안 보인다. 소스 정규식 시험은 이 동작을 뒤집는
@@ -143,6 +144,7 @@ const asc = (s) => String(s).replace(/[\\u0080-\\uffff]/g, (c) => '\\\\u' + c.ch
   await sceneNow('n1', 'choose', cancel);
   await sceneNow('n2', 'choose', ok);
   await sceneNow('n3', 'gone', async () => {});
+  R.cut = [false, true].map((cut) => { const b = DRC.runNowButtons([], [{ id: 'distill-lanes', any_enabled: true }], () => {}, 'distill-lanes', cut).querySelector('button'); return [asc(b.textContent), asc(b.title)]; });
   const blocked = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
   const open = async (route) => { const box = document.createElement('div'); host.replaceChildren(box); const off = DRC.mount(box, { app: 'distill', shell: { route: () => route, classic: false } }); await wait(80); return { box, off }; };
   const page = await open('#/context/distill/new');
@@ -195,6 +197,8 @@ assert.equal(R.q7.failed, true, "★ Q7 실패를 알린다 — 조용히 멈추
 const un = (s) => s.replace(/\\u([0-9a-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 assert.match(un(R.q7.toast), /실행하지 않았습니다/, "Q7 안전 정지다 — 실행하다 실패한 것이 아니라 안 돌렸다고 말한다");
 assert.equal(R.q7.btnBack, true, "Q7 단추가 돌아온다");
+
+assert.deepEqual(R.cut.map((x) => x.map(un)), [["지금 증류", "연결된 수집기가 없어 증류만 지금 한 번 돌립니다"], ["지금 증류", "가져오기 앱이 꺼져 있어 증류만 지금 한 번 돌립니다"]], "Q13 수집하지 않는 이유");
 
 assert.deepEqual(R.q8.runs, [], "★ Q8 계획이 없으면 실행하지 않는다 — «모름» 을 «물을 것 없음» 으로 접지 않는다");
 assert.equal(R.q8.failed, true, "★ Q8 실패를 알린다");

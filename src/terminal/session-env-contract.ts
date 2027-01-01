@@ -76,9 +76,9 @@ export const KEEP_CMNDS = [
 export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   {
     title: "실행별 임시 설정",
-    names: ["LIVELY_NO_AUTO_UPDATE", "LIVELY_SESSION_HISTORY_ROOT"],
+    names: ["LIVELY_NO_AUTO_UPDATE", "LIVELY_SESSION_HISTORY_ROOT", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     keep: "never",
-    why: "임시 설정을 쓰는 대화는 키트 재설치를 막고 기록 원본 위치를 넘긴다. 격리된 판에서는 사용자 전환을 마친 뒤 설정한다.",
+    why: "임시 설정을 쓰는 대화는 키트 재설치를 막고 기록과 로그인의 원래 위치를 넘긴다. 격리된 판에서는 사용자 전환을 마친 뒤 설정한다.",
   },
   {
     title: "로케일",
@@ -315,7 +315,7 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
     keep: "never",
     why:
       "셋 다 코어가 비격리 분기에서만 tmux에 싣는다. 격리 대화에서는 사용자 전환 뒤에만 전용 설정 폴더를 지정한다. " +
-      "실행 범위가 있는 격리 대화는 세션 자격 파일만 읽고, 일반 격리 대화는 종전대로 해당 구성원 홈의 로그인을 쓴다. " +
+      "클로드와 코덱스의 격리 대화는 그 대화의 자격 파일만 읽고, 그 밖의 격리 대화는 종전대로 해당 구성원 홈의 로그인을 쓴다. " +
       "⚠ 여기 있는 이름을 env_keep 으로 옮기지 마라 — 옮기면 비격리용 값이 격리 세션의 멤버 홈 자격과 겹쳐 " +
       "«어느 신원으로 나갔나» 가 다시 두 갈래가 된다.",
   },

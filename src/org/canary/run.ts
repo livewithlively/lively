@@ -3,6 +3,7 @@
 //  ⚠ 왜 어댑터 경로를 그대로 타나: 우리가 알고 싶은 건 '구글이 살아 있나'가 아니라 **'우리 프록시를 통과해
 //   고객이 쓰는 그 길이 살아 있나'** 다. 별도 HTTP 클라이언트로 상류를 직접 찌르면 자격 주입·SSRF·스크럽·
 //   scope 게이트를 전부 건너뛰어, 정작 우리 쪽이 깨졌을 때 초록불이 된다.
+import { dataStores } from "../../db/data-stores.js";
 import { callProxyTool } from "../../mcp/mcp-proxy.js";
 import { runHttpProxyTool } from "../../mcp/dynamic-tools.js";
 import { getTool } from "../store.js";
@@ -118,7 +119,7 @@ export async function runCanary(opts: { callerId: string; keys?: string[]; probe
     out.ran++;
     if (!run.ok) out.failed++;
     try {
-      await itemsPool.query(
+      await dataStores.runtime(itemsPool).query(
         `INSERT INTO canary_result(probe_key, adapter, tier, ok, reason, duration_ms, configured) VALUES($1,$2,$3,$4,$5,$6,$7)`,
         [probe.key, probe.adapter, probe.tier, run.ok, run.reason, run.durationMs, run.configured],
       );

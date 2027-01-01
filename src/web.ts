@@ -108,25 +108,11 @@ function clientFromHeaders(headers: express.Request["headers"]): string | undefi
   return typeof v === "string" && /^[a-z0-9-]{1,32}$/.test(v) ? v : undefined;
 }
 
-export function registerWebUi(app: express.Express, verifier: BearerVerifier, appServers: readonly LoadedServer[] = []): void {
-  // 세션 쿠키(웹 로그인, scope=멤버 LIVE) OR bearer(에이전트) — 공통 미들웨어(http-auth). 터미널·프로젝트 라우트도 동일 사용.
-  //  앱 서버 토큰(#4483)은 기본으로 403 이다(fail-closed — 여기 라우트를 더해도 닫힌 채로 생긴다). 사람 신원과 함께 받는 자리는
-  //  아래 능력 REST 마운트(mwCap) 하나뿐이고, 거기선 requireAppTool 이 그 앱 동의로 도구를 좁힌다. 비밀번호 바꾸기·로그인 수단 같은
-  //  mw(null) 라우트는 앱 동의 게이트를 안 타므로 앱 서버 코드가 방문자 이름으로 부르면 안 된다(격리 리뷰 지적).
-  const authResolve = sessionOrBearer(verifier);
+// 전체 게이트웨이와 개별 프로젝트 라우터가 같은 권한·읽기 모드·실행 중 도구 검사를 거친다.
+export function registerCapabilityHttp(
+  app: express.Express, verifier: BearerVerifier, only?: ReadonlySet<string>,
+): void {
   const authCap = sessionOrBearer(verifier, { appServer: true });
-
-  // scope 게이트(세션·bearer 공통). null=인증만. fail-closed(미인증 401 / 권한부족 403).
-  //  #5799 — need 는 그 scope 의 새 꼴(영역 × 보기 · 고치기). 새 권한이 실린 주체는 need 로, 옛 scope 만 가진 주체는 종전 그대로 scope 로 잰다
-  //   (auth/permissions.ts permits). need 를 안 주면 그 scope 의 본줄기 권한 고치기 — 새 라우트가 모르고 느슨해지지 않게 닫는 쪽이다.
-  const requireScope = (scope: Scope | null, need?: Need): express.RequestHandler => (req, res, next) => {
-    const user = userOf(req);
-    if (!user || !user.userId) { res.status(401).json({ error: "unauthenticated" }); return; }
-    if (scope && !permits(user, scope, need ?? { perm: LEGACY_DEFAULT[scope], level: "write" })) {
-      res.status(403).json({ error: `forbidden: '${scope}' 권한이 필요합니다` }); return;
-    }
-    next();
-  };
 
   //  능력 REST 마운트의 scope 게이트 — requireScope 와 같되, 앱 주체(앱 서버 · 앱 토큰)가 앱이 지금 선언한 scope 를 동의가 예전 범위라 못 쓰면
   //   «다시 동의» 로 말한다(#1644 — 403 · code consent_required · consent_url · missing). 앱 서버는 그 까닭과 동의할 곳을 사람에게 그대로 전한다.
@@ -149,9 +135,105 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
     next();
   };
 
-  const mw = (scope: Scope | null, need?: Need): express.RequestHandler[] => [authResolve, requireScope(scope, need)];
   /** 능력 REST 마운트 전용 — 앱 서버 토큰을 «그 구성원 ∩ 앱 동의» 주체로 바꿔 받는 유일한 자리. */
   const mwCap = (cap: Capability): express.RequestHandler[] => [authCap, requireCapScope(cap)];
+
+  for (const { cap, mount } of restMounts()) {
+    if (only && !only.has(cap.name)) continue;
+    const handler = wrap(async (req, res) => {
+      // 모드 게이트(#1007) — 파싱/핸들러 전에 헤더로 판정. MCP 는 tools/list 에서 이미 소거되지만, 헤더 실린 REST(스크립트·웹)도
+      //  같은 정책으로 강제해 표면 간 불일치를 없앤다. ⚠ 헤더 미실린 raw curl 은 못 막는다(토큰 scope 영역).
+      const readOnly = readOnlyFromHeaders(req.headers);
+      const incognito = incognitoFromHeaders(req.headers);
+      // 인코그니토(#1007+): me(모드 확인용, scope 없음) 빼고 **모든** lively REST 를 403(읽기 포함) = 사실상 연결없음.
+      if (incognito && cap.name !== "me") {
+        throw new HttpError(403, "인코그니토 세션 — 라이블리 접근이 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=incognito)를 해제하고 다시 시도하세요.");
+      }
+      // 읽기전용: 컨텍스트 스토어에 쓰는 REST 만 403(isReadOnlyBlocked 는 MCP 스킵과 동일 판정).
+      if (readOnly && isReadOnlyBlocked(cap)) {
+        throw new HttpError(403, "읽기전용 세션 — 컨텍스트 스토어 쓰기가 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=readonly)를 해제하고 다시 시도하세요.");
+      }
+      //  #5827 — 워크스페이스 스위치로 꺼진 기능은 입력을 읽기 전에 «없는 주소» 로 답한다(Capability.gate — 단 능력만).
+      if (cap.gate) await cap.gate();
+      const input = mount.parse(req); // 기존 qstr/qint/parseMappingBody 검증 그대로(HttpError → wrap)
+      const caller = userOf(req);
+      let user = caller;
+      // B3 defense-in-depth: 미들웨어(mw)에 더해 핸들러 경계에서도 scope 재확인(단일층 의존 제거).
+      if (!capAllowed(user, cap)) {
+        throw new HttpError(403, capDenialText(user, cap, "rest"));
+      }
+      // B5: 회수 불가한 정적 토큰(AUTH_TOKENS_JSON)으로는 fleet 제어·정책 변경(admin/runtime) 금지(세션·DB 토큰은 허용).
+      if (cap.scope && DANGEROUS_SCOPES.has(cap.scope) && user.tokenSource === "static") {
+        throw new HttpError(403, "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. [전체 설정]의 [로그인과 계정]에서 발급한 접속 토큰(lvk_)을 사용해 주세요.");
+      }
+      // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
+      //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).
+      const session = boundSession(caller,sessionFromHeaders(req.headers));
+      // 훅과 도구 모두 같은 대화의 실행 범위를 따른다. 시작·보고용 훅 경로만 별도로 판정한다.
+      if (caller.sessionCredential && !(await currentTools(caller, "rest", cap.name))(cap.name)) {
+        await (await import("./apps/optional-package-gate.js")).optionalAppGate.assertEnabled(cap.name);
+        throw new HttpError(403,"이 대화에서 허용한 도구를 확인해 주세요.",{body:{code:"tool_forbidden"}});
+      }
+      user = await requireAppTool(user, cap.name, { args: input, writes: isReadOnlyBlocked(cap) });
+      if (user !== caller && !capAllowed(user, cap)) throw new HttpError(403, capDenialText(user, cap, "rest"));
+      //  #5100: 맥락 범위를 선언한 앱 토큰이면 범위를 못 지키는 도구(휴지통 · 실행 취소 · 사용 내역 등)는 핸들러 전에 403 — 거절 기록은 여기서(source web).
+      await assertAppContextSafeTool(user, cap.name, "web");
+      // #4135 — 기록의 주인은 세션을 연 사람이다. MCP 어댑터와 **같은 판정**을 REST 에도 건다(리뷰 지적): 스크립트는 토큰과
+      //  x-lively-session 을 실어 작업 기록을 REST 로 남기는데(activity_log 가 그 용도로 두 표면에 열려 있다), 공용 컴퓨터의
+      //  로그인으로 남의 세션을 말하면 MCP 와 똑같이 틀린 이름이 남는다. 헤더가 없는 요청(웹 화면 등)은 판정하지 않는다.
+      if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(user.userId, session);
+      // /api/ui 응답은 전부 비공개(토큰 발급 평문 포함) — 프록시/브라우저 캐시 금지.
+      res.setHeader("Cache-Control", "no-store");
+      //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
+      const out = await runWithAppReadScope(user, () => withRequestKey(cap, user, input, req.headers['idempotency-key'], () => cap.handler(input, user, {
+        //  #6818 — 에이전트의 실행은 셸에서 REST 로 불러도 AI 가 한 일이다. «사람(웹)» 으로 적으면 제 글의 검토를 스스로 마치거나 사람이 정한 값을 덮는다.
+        source: user.run ? "mcp" : "web", ...(user.confirmed ? { confirmed: true } : {}),
+        actor: user.confirmed ? user.userId : caller.userId || caller.email,   // #6666 본인이 확인한 일은 그 사람이 한 일이다(MCP 어댑터와 같다)
+        // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
+        //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
+        //   author_agent 를 이겨 버린다(normalizeHarness 는 모르는 값을 원문 보존). REST 는 body.author_agent 폴백 유지.
+        session,
+        nested: String(req.headers["x-lively-nested"] ?? "").trim() === "1" || undefined,
+        requestKey: req.headers["idempotency-key"],
+        tokenHashPrefix: user.tokenHashPrefix,
+        ip: req.ip,
+        readOnly, // #1007 — me 가 반환(모드 관측). 강제는 위 게이트가 이미 수행.
+        incognito, // #1007+ — me 가 mode 반환
+        viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
+        client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
+        ...(calledByOperator(req.headers, currentTenant()?.id) ? { operator: true } : {}),
+      })));
+      //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다(MCP 어댑터와 같다).
+      res.json(lentCall(caller, user) ? lentView(cap.name, out) : out);
+    });
+    for (const path of mount.paths) {
+      if (mount.method === "GET") app.get(path, ...mwCap(cap), handler);
+      else if (mount.method === "PUT") app.put(path, ...mwCap(cap), handler);
+      else app.post(path, ...mwCap(cap), handler);
+    }
+  }
+}
+
+export function registerWebUi(app: express.Express, verifier: BearerVerifier, appServers: readonly LoadedServer[] = []): void {
+  // 세션 쿠키(웹 로그인, scope=멤버 LIVE) OR bearer(에이전트) — 공통 미들웨어(http-auth). 터미널·프로젝트 라우트도 동일 사용.
+  //  앱 서버 토큰(#4483)은 기본으로 403 이다(fail-closed — 여기 라우트를 더해도 닫힌 채로 생긴다). 사람 신원과 함께 받는 자리는
+  //  아래 능력 REST 마운트(mwCap) 하나뿐이고, 거기선 requireAppTool 이 그 앱 동의로 도구를 좁힌다. 비밀번호 바꾸기·로그인 수단 같은
+  //  mw(null) 라우트는 앱 동의 게이트를 안 타므로 앱 서버 코드가 방문자 이름으로 부르면 안 된다(격리 리뷰 지적).
+  const authResolve = sessionOrBearer(verifier);
+
+  // scope 게이트(세션·bearer 공통). null=인증만. fail-closed(미인증 401 / 권한부족 403).
+  //  #5799 — need 는 그 scope 의 새 꼴(영역 × 보기 · 고치기). 새 권한이 실린 주체는 need 로, 옛 scope 만 가진 주체는 종전 그대로 scope 로 잰다
+  //   (auth/permissions.ts permits). need 를 안 주면 그 scope 의 본줄기 권한 고치기 — 새 라우트가 모르고 느슨해지지 않게 닫는 쪽이다.
+  const requireScope = (scope: Scope | null, need?: Need): express.RequestHandler => (req, res, next) => {
+    const user = userOf(req);
+    if (!user || !user.userId) { res.status(401).json({ error: "unauthenticated" }); return; }
+    if (scope && !permits(user, scope, need ?? { perm: LEGACY_DEFAULT[scope], level: "write" })) {
+      res.status(403).json({ error: `forbidden: '${scope}' 권한이 필요합니다` }); return;
+    }
+    next();
+  };
+
+  const mw = (scope: Scope | null, need?: Need): express.RequestHandler[] => [authResolve, requireScope(scope, need)];
 
   // ── 테넌트 하우스키핑 틱(#1437 중앙 모드) ──────────────────────────────────
   // 요청별 테넌시에서는 부팅 하우스키핑·스케줄러가 전부 꺼진다(요청 밖엔 테넌트 컨텍스트가 없다 —
@@ -419,78 +501,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
   }));
   app.get("/api/ui/linear-assets/:file", ...mw(null), serveAsset(async () => stateDir("linear-assets")));
 
-  for (const { cap, mount } of restMounts()) {
-    const handler = wrap(async (req, res) => {
-      // 모드 게이트(#1007) — 파싱/핸들러 전에 헤더로 판정. MCP 는 tools/list 에서 이미 소거되지만, 헤더 실린 REST(스크립트·웹)도
-      //  같은 정책으로 강제해 표면 간 불일치를 없앤다. ⚠ 헤더 미실린 raw curl 은 못 막는다(토큰 scope 영역).
-      const readOnly = readOnlyFromHeaders(req.headers);
-      const incognito = incognitoFromHeaders(req.headers);
-      // 인코그니토(#1007+): me(모드 확인용, scope 없음) 빼고 **모든** lively REST 를 403(읽기 포함) = 사실상 연결없음.
-      if (incognito && cap.name !== "me") {
-        throw new HttpError(403, "인코그니토 세션 — 라이블리 접근이 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=incognito)를 해제하고 다시 시도하세요.");
-      }
-      // 읽기전용: 컨텍스트 스토어에 쓰는 REST 만 403(isReadOnlyBlocked 는 MCP 스킵과 동일 판정).
-      if (readOnly && isReadOnlyBlocked(cap)) {
-        throw new HttpError(403, "읽기전용 세션 — 컨텍스트 스토어 쓰기가 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=readonly)를 해제하고 다시 시도하세요.");
-      }
-      //  #5827 — 워크스페이스 스위치로 꺼진 기능은 입력을 읽기 전에 «없는 주소» 로 답한다(Capability.gate — 단 능력만).
-      if (cap.gate) await cap.gate();
-      const input = mount.parse(req); // 기존 qstr/qint/parseMappingBody 검증 그대로(HttpError → wrap)
-      const caller = userOf(req);
-      let user = caller;
-      // B3 defense-in-depth: 미들웨어(mw)에 더해 핸들러 경계에서도 scope 재확인(단일층 의존 제거).
-      if (!capAllowed(user, cap)) {
-        throw new HttpError(403, capDenialText(user, cap, "rest"));
-      }
-      // B5: 회수 불가한 정적 토큰(AUTH_TOKENS_JSON)으로는 fleet 제어·정책 변경(admin/runtime) 금지(세션·DB 토큰은 허용).
-      if (cap.scope && DANGEROUS_SCOPES.has(cap.scope) && user.tokenSource === "static") {
-        throw new HttpError(403, "정적 토큰으로는 관리/런타임 변경이 불가합니다 — 접속 해제할 수 있는 발급 토큰(lvk_)을 사용하세요");
-      }
-      // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
-      //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).
-      const session = boundSession(caller,sessionFromHeaders(req.headers));
-      // 훅과 도구 모두 같은 대화의 실행 범위를 따른다. 시작·보고용 훅 경로만 별도로 판정한다.
-      if (caller.sessionCredential && !(await currentTools(caller, "rest", cap.name))(cap.name)) {
-        await (await import("./apps/optional-package-gate.js")).optionalAppGate.assertEnabled(cap.name);
-        throw new HttpError(403,"이 대화에서 허용한 도구를 확인해 주세요.",{body:{code:"tool_forbidden"}});
-      }
-      user = await requireAppTool(user, cap.name, { args: input, writes: isReadOnlyBlocked(cap) });
-      if (user !== caller && !capAllowed(user, cap)) throw new HttpError(403, capDenialText(user, cap, "rest"));
-      //  #5100: 맥락 범위를 선언한 앱 토큰이면 범위를 못 지키는 도구(휴지통 · 실행 취소 · 사용 내역 등)는 핸들러 전에 403 — 거절 기록은 여기서(source web).
-      await assertAppContextSafeTool(user, cap.name, "web");
-      // #4135 — 기록의 주인은 세션을 연 사람이다. MCP 어댑터와 **같은 판정**을 REST 에도 건다(리뷰 지적): 스크립트는 토큰과
-      //  x-lively-session 을 실어 작업 기록을 REST 로 남기는데(activity_log 가 그 용도로 두 표면에 열려 있다), 공용 컴퓨터의
-      //  로그인으로 남의 세션을 말하면 MCP 와 똑같이 틀린 이름이 남는다. 헤더가 없는 요청(웹 화면 등)은 판정하지 않는다.
-      if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(user.userId, session);
-      // /api/ui 응답은 전부 비공개(토큰 발급 평문 포함) — 프록시/브라우저 캐시 금지.
-      res.setHeader("Cache-Control", "no-store");
-      //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
-      const out = await runWithAppReadScope(user, () => withRequestKey(cap, user, input, req.headers['idempotency-key'], () => cap.handler(input, user, {
-        //  #6818 — 에이전트의 실행은 셸에서 REST 로 불러도 AI 가 한 일이다. «사람(웹)» 으로 적으면 제 글의 검토를 스스로 마치거나 사람이 정한 값을 덮는다.
-        source: user.run ? "mcp" : "web", ...(user.confirmed ? { confirmed: true } : {}),
-        actor: user.confirmed ? user.userId : caller.userId || caller.email,   // #6666 본인이 확인한 일은 그 사람이 한 일이다(MCP 어댑터와 같다)
-        // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
-        //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
-        //   author_agent 를 이겨 버린다(normalizeHarness 는 모르는 값을 원문 보존). REST 는 body.author_agent 폴백 유지.
-        session,
-        nested: String(req.headers["x-lively-nested"] ?? "").trim() === "1" || undefined,
-        requestKey: req.headers["idempotency-key"],
-        tokenHashPrefix: user.tokenHashPrefix,
-        ip: req.ip,
-        readOnly, // #1007 — me 가 반환(모드 관측). 강제는 위 게이트가 이미 수행.
-        incognito, // #1007+ — me 가 mode 반환
-        viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
-        client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
-        ...(calledByOperator(req.headers, currentTenant()?.id) ? { operator: true } : {}),
-      })));
-      //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다(MCP 어댑터와 같다).
-      res.json(lentCall(caller, user) ? lentView(cap.name, out) : out);
-    });
-    for (const path of mount.paths) {
-      if (mount.method === "GET") app.get(path, ...mwCap(cap), handler);
-      else app.post(path, ...mwCap(cap), handler);
-    }
-  }
+  registerCapabilityHttp(app, verifier);
 
   // ── lively CLI 부트스트랩 (#864) — **비인증**. 코드일 뿐 비밀이 없다(/ui 정적 자산과 같은 성격). ──
   //  웹이 건네는 유일한 복붙 한 줄이 여기로 온다:   curl -fsSL <게이트웨이>/cli | sh
@@ -503,7 +514,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
   //  '없으면 실패' 정책만 얹는다 — 셸 스크립트에 빈 주소를 구워 보내면 안 되니 500 으로 세운다.
   const selfUrl = async (req: express.Request): Promise<string> => {
     const url = await gatewayUrlForRequest(req);
-    if (!url) throw new HttpError(500, "게이트웨이 주소를 확정할 수 없습니다 — 관리탭에서 게이트웨이 주소를 설정하세요.");
+    if (!url) throw new HttpError(500, "라이블리 서버 주소를 확인할 수 없습니다. [전체 설정]의 [일반]에서 게이트웨이 주소를 입력해 주세요.");
     return url;
   };
   // 본문 변환(**선행 BOM 제거** + 게이트웨이 주소 굽기)은 bootstrap-asset.ts 가 소유한다 — 사연·불변식은 거기 주석.

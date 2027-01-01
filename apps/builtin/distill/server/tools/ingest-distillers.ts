@@ -140,7 +140,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       mode: z.enum(["headless", "session"]).optional(),
       session_ref: z.string().nullable().optional(),
       harness: z.string().nullable().optional().describe("실행할 AI CLI(claude·codex·antigravity·grok). 비우면 자동 — 의뢰자가 로그인한 하네스 중에서 고른다(claude 우선). model 은 **이 하네스의 모델 이름**이어야 한다(다르면 그 하네스의 자동화 기본값으로 대체)."),
-      model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-6.2-sol · antigravity=gemini-3.8-flash-high · grok=grok-4.6). ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
+      model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-sol · antigravity=gemini-hydrogen-high · grok=grok). 버전을 뺀 이름은 실행할 때 그 자리에서 쓸 수 있는 가장 새 버전이 된다(gpt-sol). 버전까지 적으면 그 버전이 있는 동안 그것으로 돈다. ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
       effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
       requester: z.string().nullable().optional(),
       note: z.string().nullable().optional(),
@@ -167,7 +167,7 @@ export const ingestDistillersCapabilities: Capability[] = [
   restWork("org_distill_duty_requeue", "증류 배치 다시 처리(배치 단위)",
     "고른 증류 배치가 «판정함» 으로 남긴 자료를 인박스에 되돌린다 — 업무 전체를 비우는 reset_seen 대신 그 배치만. " +
     "배치가 일을 못 하고도 성공으로 끝난 경우(판 안에 도구가 없었다·인증이 깨졌다 등)에 쓴다 — 실패로 끝난 배치는 서버가 이미 되돌린다. " +
-    "고르기: task_ids(배치 id 목록) 또는 requester+since(+until·distiller). 둘 다 없거나 시각이 ISO 8601 이 아니면 400 — " +
+    "배치 일부만 처리하려면 task_sources에 task_id 하나와 source_ids 목록을 함께 준다. 배치 전체는 task_ids 또는 requester+since로 고른다. 조건이 없거나 시각이 ISO 8601 이 아니면 400 — " +
     "task_ids 에 양의 정수가 아닌 값이 섞였거나 빈 배열이어도 400 이다(틀린 id 를 빼고 기간 전체로 넓히지 않는다). 성공(done)으로 끝난 배치만 대상이다. " +
     `한 번에 배치 ${REQUEUE_MAX_TASKS}개까지. 지식이 이미 연결된 자료는 건드리지 않는다(kept_with_knowledge). ` +
     "dry_run=true(기본)면 셈만 하고 지우지 않는다 — 먼저 셈을 보고 dry_run=false 로 실행한다.",
@@ -183,6 +183,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       }
     }, {
       task_ids: z.array(z.number().int().positive()).optional().describe("되돌릴 배치(위탁 task) id 목록"),
+      task_sources: z.object({ task_id: z.number().int().positive(), source_ids: z.array(z.number().int().positive()).min(1).max(1000) }).optional().describe("한 배치에서 지정한 자료만 되돌린다. task_ids, requester, since, until과 함께 쓸 수 없다"),
       requester: z.string().optional().describe("이 의뢰자(구성원 id)의 배치만 — since 와 함께"),
       since: z.string().optional().describe("이 시각 이후 접수된 배치(ISO 8601)"),
       until: z.string().optional().describe("이 시각 전에 접수된 배치(ISO 8601)"),

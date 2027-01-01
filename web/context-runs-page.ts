@@ -216,7 +216,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
       el('div', { class: 'cxrp-pk-f' }, el('a', { class: 'cxr-btn', href: k === 'c' ? '#/context/sources' : '#/context/distill', text: (k === 'c' ? '수집기' : '증류 업무') + ' 설정 열기' }))));
     const fill = (d: RunDetail | Error): void => {
       if (st.sel !== r.key) return;
-      if (d instanceof Error) { detailHost.replaceChildren(el('p', { class: 'cxr-sub', text: '자세한 내용을 불러오지 못했습니다. ' + d.message })); return; }
+      if (d instanceof Error) { detailHost.replaceChildren(el('p', { class: 'cxr-sub', say: '자세한 내용을 불러오지 못했습니다. ' + d.message })); return; }
       const news = d.items.filter((i) => i.tag === 'new'), mods = d.items.filter((i) => i.tag === 'mod');
       const ul = (arr: RunDetail['items'], empty: string): HTMLElement => el('ul', { class: 'cxrp-il' }, ...(arr.length ? arr.map((i) => el('li', {},
         el('span', { class: 'cxrp-tg' + (i.tag === 'mod' ? ' is-mod' : ''), text: i.tag === 'new' ? '새' : k === 'c' ? '바뀜' : cat ? '칸' : '고침' }),

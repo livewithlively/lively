@@ -5,7 +5,7 @@
 //  PROF_* · profChips · parseMyProfile 은 내 프로필 창의 [AI 개인화] 탭(v2/me-modal.ts)이 함께 쓴다 —
 //   같은 저장 경로(POST /api/ui/me/profile)를 부분 갱신으로 나눠 쓰기 때문에 직렬화 규약이 한 곳이어야 한다.
 //   (관리탭 [내 AI 설정]의 규칙 폼은 그 창으로 옮겨 가며 걷었다 — #1843·#1898.)
-import { api, apiUrl, el, errorNote, logout, markShellSwitch, personName, profileAvatar, replaceKids, setPersonAvatar, setUiModeOverride, state, toast, uiMode, uiText, usernameAnchor } from './core.js';
+import { api, apiUrl, el, sayInto, errorNote, logout, markShellSwitch, personName, profileAvatar, replaceKids, setPersonAvatar, setUiModeOverride, state, toast, uiMode, uiText, usernameAnchor } from './core.js';
 import { THEME_ORDER, applyToOpenTabs, harnessThemeSync, setApplyToOpenTabs, setHarnessThemeSync, setThemePref, themePref, type ThemePref } from './theme.js'; // #1683 화면 테마 · AI 세션 동기화
 import { field, skeleton } from './ui-primitives.js';
 import { ask, button, dialog, group, notice, row, value } from './settings-ui.js';   // #6702 비밀번호 창 · 회사 계정 줄
@@ -129,7 +129,7 @@ function changePasswordModal(o?: { forced?: boolean; currentPrefill?: string | n
       toast('비밀번호를 변경했습니다.');
     } catch (e: any) {
       submit.disabled = false;
-      err.textContent = (e && e.message) || '비밀번호를 변경하지 못했습니다.';
+      sayInto(err, (e && e.message) || '비밀번호를 변경하지 못했습니다.');
     }
   });
   sync();

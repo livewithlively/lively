@@ -217,14 +217,14 @@ const T = {
     w.onlyProvider = "openai"; w.policy.setup = SETUP; w.key = true; got.push(await judge());
     return [J(got) === J(["openai", null, null, null, null, null, "anthropic", "openai", "openai"]), got];
   },
-  async "GPT2b 설정에 저장한 모델이 없어졌으면 대신할 모델로 돌고, 지금도 있는 모델은 그대로다(#6830)"() {
-    const got = [];
-    for (const model of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-6.1-terra", "gpt-5.6-luna-x"]) {
+  async "GPT2b 설정에 저장한 모델 이름을 그대로 판에 넘긴다 — 그 이름을 지금 쓸 수 있는 버전으로 바꾸는 일은 판이 한다(#6830 agent-jobs/runner-computer.test)"() {
+    const got = [], names = ["gpt-sol", "gpt-5.6-sol", "gpt-6.1-terra"];
+    for (const model of names) {
       const w = world({ key: false, onlyProvider: "openai", agentFolders: true }); w.policy.setup = { ...SETUP, model, effort: "low" }; await w.member();
       w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(chatgpt(), job.timeout_sec);
       const r = await w.say("해 줘"), [job] = await w.jobsOf(r.runId); got.push([job?.harness, job?.model, job?.effort]);
     }
-    return [J(got) === J([["codex", "gpt-6.2-sol", "low"], ["codex", "gpt-6.1-terra", "low"], ["codex", "gpt-6.1-terra", "low"], ["codex", "gpt-5.6-luna-x", "low"]]), got];
+    return [J(got) === J(names.map((model) => ["codex", model, "low"])), got];
   },
   async "GPT3 이어가는 동안에는 다른 계정이 생겨도 처음 고른 회사의 모델을 쓴다"() {
     const w = world({ key: false, onlyProvider: "openai" }); w.policy.setup = SETUP; await w.member();

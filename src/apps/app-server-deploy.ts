@@ -139,7 +139,7 @@ async function functionNameOf(appId: string, env: AppServerEnv): Promise<string 
   const row = await st.getServerRow(appId);
   return row?.function_name ?? functionNameFor(env.prefix, appId, tenantSlug() ?? "local");
 }
-const nameTooLong = (appId: string): HttpError => new HttpError(400, `앱 id 와 워크스페이스 이름이 길어 함수 이름(64자)을 만들 수 없습니다 — 더 짧은 앱 id 로 만드세요: ${appId}`);
+const nameTooLong = (appId: string): HttpError => new HttpError(400, `앱 id와 워크스페이스 이름이 길어 앱 서버를 만들 수 없습니다. 더 짧은 앱 id로 만들어 주세요: ${appId}`);
 
 /**
  * 함수가 준비될 때까지(만들기 · 코드/설정 고치기 뒤 Pending · InProgress) — 큰 zip(파일 수만 개)은 몇 분 걸린다(2026-10-15 실측).
@@ -159,7 +159,7 @@ async function waitReady(api: LambdaApi, fn: string, deps: ServerDeps, opts: { b
     if (c.State === "Failed") throw new HttpError(502, `함수를 만들지 못했습니다: ${scrubAws(c.StateReason ?? c.StateReasonCode ?? "까닭 모름")}`);
     if (c.LastUpdateStatus === "Failed") throw new HttpError(502, `함수를 고치지 못했습니다: ${scrubAws(c.LastUpdateStatusReason ?? "까닭 모름")}`);
     if (c.State === "Active" && c.LastUpdateStatus !== "InProgress") return c;
-    if (Date.now() > until) throw new HttpError(504, `함수가 준비되지 않았습니다(${c.State}/${c.LastUpdateStatus}) — 잠시 뒤 다시 하세요`);
+    if (Date.now() > until) throw new HttpError(504, `앱 서버가 아직 준비되지 않았습니다. 잠시 뒤 다시 시도해 주세요. (${c.State})`);
     await sleep(deps.pollMs ?? 2000);
   }
 }
@@ -257,7 +257,7 @@ export async function deployBuildToAliases(i: {
   if (!env) throw new HttpError(503, appServerUnavailable() ?? "앱 서버 설정이 없습니다");
   const api = deps.api ?? appServerApi(env);
   const bucket = deps.bucket ?? appServerZipStore()?.bucket;
-  if (!bucket) throw new HttpError(503, "판 묶음 버킷이 없습니다");
+  if (!bucket) throw new HttpError(503, "앱 파일을 저장할 곳이 설정되지 않아 앱 서버를 올릴 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
   const slug = tenantSlug() ?? "local";
   const fn = await functionNameOf(i.app.id, env);
   if (!fn) throw nameTooLong(i.app.id);
@@ -266,9 +266,9 @@ export async function deployBuildToAliases(i: {
   //   #4487 자가호스팅(결정 #5052 ① claim · ② 1판엔 앱 주소 없음) — 서명 신원은 쓰지 않으니 공개 키 없이 «{}» 로 굽는다(검사 층은 서명 신원 요청을 모두 401 ·
   //   작업 신원(claim)은 게이트웨이에 확인받아 공개 키를 쓰지 않는다). 박스에 공개 키가 있으면 그것을 굽는다.
   const identityPubkeys = deps.identityPubkeys ?? identityPubkeysForFunctions() ?? (env.host === "local" ? "{}" : null);
-  if (!identityPubkeys) throw new HttpError(503, "사람 신원 공개 키(LIVELY_APP_IDENTITY_PUBKEYS)가 이 게이트웨이에 없어 앱 서버를 올리지 않습니다 — 운영 설정(앱 주소 앞단 신원 서명 키)을 먼저 하세요");
+  if (!identityPubkeys) throw new HttpError(503, "앱 사용자를 확인하는 키(LIVELY_APP_IDENTITY_PUBKEYS)가 서버에 없어 앱 서버를 올리지 않았습니다. 관리자에게 서버 설정을 요청해 주세요.");
   const apiUrl = deps.apiUrl ?? appServerApiUrl(slug, await gatewayUrl().catch(() => null));
-  if (!apiUrl) throw new HttpError(503, "이 워크스페이스의 라이블리 주소(LIVELY_API_URL)를 정하지 못해 앱 서버를 올리지 않습니다 — 조직 정보의 게이트웨이 주소 · PUBLIC_URL 을 보세요");
+  if (!apiUrl) throw new HttpError(503, "이 워크스페이스의 라이블리 주소를 확인하지 못해 앱 서버를 올리지 않았습니다. [전체 설정]의 [일반]에 있는 게이트웨이 주소나 서버 설정 PUBLIC_URL을 확인해 주세요.");
   const guardLayerArn = deps.guardLayerArn ?? await ensureGuardLayer(api, env);
   //  #4792 새 함수는 워크스페이스 함수 수 상한 안에서만 — 공개 · 되돌리기도 이 길로 와서, 함수가 없는 앱이면 여기서 막힌다(있는 함수는 늘 고친다).
   const claimRow = async (): Promise<void> => {
@@ -285,7 +285,7 @@ export async function deployBuildToAliases(i: {
     //  줄이 사라졌으면(그 사이 하우스키핑이 서버 선언을 뺀 앱의 함수를 걷었다 · #4791) 잠금 다툼이 아니다 — 줄을 다시 잡는다(격리 리뷰).
     //   앱을 지워서 사라졌으면(removeServer) 되살리지 않는다 — 다시 만든 함수는 고아 쓸기가 걷을 것뿐이다(재검토).
     if (!(await st.getServerRow(i.app.id))) {
-      if (!(await getApp(i.app.id))) throw new HttpError(404, `앱 없음: ${i.app.id} — 배포를 기다리는 사이 지워졌습니다`);
+      if (!(await getApp(i.app.id))) throw new HttpError(404, `${i.app.id} 앱을 찾을 수 없습니다. 배포를 기다리는 사이 지워졌습니다.`);
       await claimRow(); continue;
     }
     if (n < lockTries - 1) await sleep(deps.pollMs ?? 2000);   // 마지막 시도 뒤엔 기다리지 않는다
@@ -433,7 +433,7 @@ export async function deployBuildToAliases(i: {
       const drift = configDrift(cfg, want, { exact: true });
       if (Object.keys(drift).length) { await api.updateFunctionConfiguration(fn, drift); await waitReady(api, fn, deps); }
       const pub = await api.publishVersion(fn, { CodeSha256: i.zipSha256, Description: `v${i.versionNo ?? "?"} build ${i.buildKey.slice(0, 12)}`.slice(0, 256) });
-      if (!pub.Version || pub.Version === "$LATEST") throw new HttpError(502, "함수 판을 고정하지 못했습니다");
+      if (!pub.Version || pub.Version === "$LATEST") throw new HttpError(502, "앱 서버의 새 버전을 만들지 못했습니다. 다시 시도해 주세요.");
       version = pub.Version;
       if (row?.stopped_at) {
         smoke = { skipped: "멈춘 앱이라 시험 호출을 건너뜀" };
@@ -545,11 +545,11 @@ export interface InstalledTarget { app: OrgApp; decl: AppServerDecl; versionNo: 
 export async function installedTarget(app: OrgApp): Promise<InstalledTarget | null> {
   const decl = serverDeclOf(app.manifest);
   if (!decl) return null;
-  if (app.current_version_no == null) throw new HttpError(409, `「${app.title || app.id}」 은(는) 아직 저장된 판이 없습니다 — 먼저 app_save 로 저장하세요`);
+  if (app.current_version_no == null) throw new HttpError(409, `「${app.title || app.id}」에 저장된 버전이 없습니다. 먼저 앱을 저장해 주세요.`);
   const v = await getAppVersionBundle(app.id, app.current_version_no);
   if (!v) throw new HttpError(409, `「${app.title || app.id}」 의 ${app.current_version_no}판 기록이 없습니다`);
   const vb = versionBundle(v);
-  if (!vb) throw new HttpError(409, `「${app.title || app.id}」 의 ${app.current_version_no}판은 아직 파일 목록으로 옮겨지지 않았습니다 — 다시 저장(app_save)하거나 잠시 뒤 하세요`);
+  if (!vb) throw new HttpError(409, `「${app.title || app.id}」 버전 ${app.current_version_no}의 파일이 아직 준비되지 않았습니다. 잠시 뒤 다시 시도하거나 앱을 다시 저장해 주세요.`);
   return { app, decl: serverDeclOf(v.manifest) ?? decl, versionNo: app.current_version_no, savedBy: v.saved_by ?? null, bundle: vb, manifest: v.manifest };
 }
 

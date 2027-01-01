@@ -495,8 +495,8 @@ try {
     const C = [D1[0], { name: "items", columns: [{ name: "headline", type: "text", not_null: true, unique: true, check: "length(headline) > 5" }] }];
     const g9 = await errOf(call("app_save", { files: gfiles(C, "<p>draft-C</p>"), publish: true }, alice));
     const r9 = await row(GID);
-    chk("B22 G9 publish:true 의 공개가 데이터로 409 — 문구가 «초안으로 저장했습니다 — 공개는 하지 못했습니다» · 초안 표식 · 공개 판 그대로 · 화면도 각자 판",
-      g9?.status === 409 && /판을 초안으로 저장했습니다/.test(g9?.message ?? "") && /공개는 하지 못했습니다/.test(g9?.message ?? "") && /length\(headline\) > 5/.test(g9?.message ?? "")
+    chk("B22 G9 publish:true 의 공개가 데이터로 409 — 문구가 «비공개 버전을 저장했지만 공개하지 못했습니다» · 초안 표식 · 공개 판 그대로 · 화면도 각자 판",
+      g9?.status === 409 && /비공개 버전 \d+/.test(g9?.message ?? "") && /공개하지 못했습니다/.test(g9?.message ?? "") && /length\(headline\) > 5/.test(g9?.message ?? "")
         && r9.draft_by === "pgt-alice" && r9.published_version_no === pubBefore9 && (await ui(GID, alice)).includes("draft-C") && (await ui(GID, bob)).includes("pub-H"),
       JSON.stringify({ g9: [g9?.status, g9?.message], draft: r9.draft_by, pub: [r9.published_version_no, pubBefore9] }));
   }

@@ -215,7 +215,7 @@ async function bindWorkspace(w: NotionWorkspaceRow, actor: string, source: strin
 /** 연결된 모든 워크스페이스에 수집기를 맞춘다. enable=null 이면 켜짐 상태를 건드리지 않는다(껍데기만 준비). */
 async function syncCollectors(actor: string, source: string, enable: boolean | null): Promise<NotionWorkspaceState[]> {
   const ws = await orgWorkspaces();
-  if (ws.length === 0) throw new HttpError(400, "노션 연결이 아직 없습니다 — 먼저 노션 동의 화면에서 모을 페이지를 골라 주세요.");
+  if (ws.length === 0) throw new HttpError(400, "아직 노션에 연결돼 있지 않습니다. 먼저 노션의 허용 화면에서 가져올 페이지를 선택해 주세요.");
   for (const [i, w] of ws.entries()) {
     const all = await listCollectors();
     const cur = notionCollectors(all).find((c) => boundWorkspace(c) === w.id);

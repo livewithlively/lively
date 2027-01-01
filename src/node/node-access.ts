@@ -65,7 +65,7 @@ export type ShareChangeVerdict =
   | { ok: true; shared: boolean }
   | { ok: false; status: 400 | 403; message: string };
 
-const NOT_MINE = "본인 노드가 아닙니다";
+const NOT_MINE = "내가 연결한 컴퓨터의 설정만 바꿀 수 있습니다.";
 const NOT_YOURS_TO_SHARE =
   "남의 컴퓨터를 공유로 올릴 수는 없습니다 — 그 컴퓨터를 연결한 사람이 [내 설정 ▸ 내 컴퓨터]에서 직접 전환해야 합니다"
   + "(아직 연결되지 않은 공용 서버라면 [관리 ▸ 컴퓨터(노드) ▸ 공유 컴퓨터 등록]).";

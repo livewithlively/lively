@@ -3,7 +3,7 @@
 //   읽은 내용이 새 글에 섞여 나가므로, 맡긴 사람이 볼 수 있다는 것만으로는 싣지 않는다.
 import { createHash } from "node:crypto";
 import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, namedSources, orgTimezone } from "../core.js";
-import { audienceGroupKey, describeScope, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
+import { audienceGroupKey, describeScope, isAutoDisabledLane, listDistillers, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
 import { looksLikeHtml, pageText } from "../distill/lean/html-text.js";
 import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
 
@@ -12,6 +12,8 @@ export interface Row {
   at: Date; visibility: string; aud_key: string | null; ch: string; tid: string; body: string;
   /** 본문이 웹 문서에서 뽑은 글이다. */
   fromHtml?: boolean;
+  /** 이 슬랙 파일을 올린 글(withPosts). */
+  post?: { id: number; at: Date };
 }
 /** 앞글로 싣는 것 — 대화의 첫 글과 바로 앞 다섯 개. 읽기만 하므로 길면 자른다. */
 const BEFORE = 5, CONTEXT_CHARS = 8_000, KNOWN_MAX = 100;
@@ -100,7 +102,7 @@ export function localTime(at: Date, timeZone: string): string {
 function sourceOut(r: Row, o: { context: boolean; chars: number; timeZone: string }): SourceOut {
   const f = r.fields ?? {}, stub = STUB.exec(r.body), body = stub ? "[BINARY]" : r.body.slice(0, o.chars);
   return {
-    id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: localTime(r.at, o.timeZone), by: s(f.author_name) || null, channel: s(f.container_name) || null,
+    id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: localTime(r.at, o.timeZone), by: s(f.author_name) || null, channel: s(f.container_name) || (r.post && r.ch) || null,
     thread: threadName(keyOf(r)), marks: [...(f.entry === ENTRY_GENERATED ? ["ai_made"] : []), ...(f.root === "personal" ? ["personal"] : []), ...(r.fromHtml ? ["html_text"] : [])], meta: metaOf(r),
     locked: r.visibility === "members", context: o.context, body, cut: !stub && r.body.length > o.chars,
     file: stub ? fileOut(stub[1], stub[2], Number(stub[3] ?? 0)) : null,
@@ -122,23 +124,57 @@ async function matesOf(rows: readonly Row[]): Promise<Mate[]> {
   return (found as Mate[]).map((m) => ({ ...m, id: Number(m.id) }));
 }
 
+/**
+ * 파일마다 그 번호가 적힌 글 — 좌표의 범위(lo 이상 hi 미만)만 읽는다.
+ *  LATERAL 과 OFFSET 0 을 빼면 파일이 적을 때 계획이 뒤집혀, 파일 하나에 그 워크스페이스의 슬랙 글을 모두 읽는다(시험 B2-5).
+ */
+export const postsSql = (): string => `SELECT w.file, s.id, COALESCE(s.parent_external_id, s.external_id) AS parent, s.occurred_at AS at, ${threadChannelSql("s")} AS ch, ${threadIdSql("s")} AS tid, s.visibility, ${AUD_KEY_SQL} AS aud_key
+       FROM unnest($1::int[], $2::text[], $3::text[], $4::text[]) AS w(file, no, lo, hi) JOIN source f ON f.id = w.file
+      CROSS JOIN LATERAL (SELECT p.* FROM source p WHERE p.external_system = 'slack' AND p.external_instance = f.external_instance AND p.external_id >= w.lo AND p.external_id < w.hi
+        AND p.lifecycle = 'active' AND p.raw->'files' @> jsonb_build_array(jsonb_build_object('id', w.no)) OFFSET 0) s
+      ORDER BY s.occurred_at, s.id`;
+/**
+ * 슬랙 파일을 그 파일을 올린 글의 대화에 넣는다(#6131). 둘은 자료 둘로 따로 들어온다 — 파일만 읽으면 왜 올렸는지 몰라, 화면을 고쳐 달라며 올린 그림이 그 화면에 떠 있던 문서의 지식에 붙었다.
+ *  파일 번호는 글의 원본(raw.files)에만 있다. 글의 좌표가 «채널:시각» 이라, 파일을 받은 때부터 하루 안의 글만 색인으로 찾는다(1분 앞은 두 시각의 어긋남).
+ *  파일을 보는 사람이 모두 볼 수 있는 글만 잇는다. 업무가 빼 둔 채널의 글도 잇지 않는다 — 파일에는 채널 이름이 없어 그 말이 파일에는 듣지 않는다.
+ */
+async function withPosts(d: DistillerRow | null, rows: readonly Row[]): Promise<readonly Row[]> {
+  const want = rows.flatMap((r) => {
+    const no = r.external_system === "slack" ? s(r.fields?.file_id) : "", at = Math.floor(r.at.getTime() / 1000), channels = r.fields?.channels;
+    return no && Array.isArray(channels) ? channels.map(s).filter(Boolean).map((c) => [r.id, no, `${c}:${at - 60}`, `${c}:${at + 86_401}`] as const) : [];
+  });
+  if (!want.length) return rows;
+  const { rows: found } = await itemsPool.query(
+    postsSql(), [0, 1, 2, 3].map((i) => want.map((w) => w[i])));
+  const off = new Set((d ? [d] : (await listDistillers()).filter((x) => x.enabled || isAutoDisabledLane(x))).flatMap((x) => x.exclude_channels ?? []));
+  const posts = (found as Array<Mate & { file: number; parent: string }>).filter((x) => !off.has(x.ch));
+  return rows.map((r) => {
+    const p = posts.find((x) => Number(x.file) === r.id && (x.visibility !== "members" || audienceGroupKey({ ...x }) === audienceGroupKey({ ...r })));
+    return p ? { ...r, ch: p.ch, tid: p.tid, parent_external_id: p.parent, post: { id: Number(p.id), at: p.at } } : r;
+  });
+}
+
 /** 이 자료들과 같은 대화의 앞글, 그리고 거기서 이미 나온 지식. */
 async function around(rows: readonly Row[], hide: ReadonlySet<string>, timeZone: string): Promise<{ context: SourceOut[]; known: KnownOut[] }> {
   const mates = await matesOf(rows), group = audienceGroupKey({ ...rows[0] });
   const starts = new Map<string, number>();
-  for (const r of rows) starts.set(keyOf(r), Math.min(starts.get(keyOf(r)) ?? Infinity, r.at.getTime()));
+  for (const r of rows) starts.set(keyOf(r), Math.min(starts.get(keyOf(r)) ?? Infinity, (r.post?.at ?? r.at).getTime()));
+  const posts = new Set(rows.map((r) => r.post?.id));   // 파일을 올린 글은 늘 고르고, 자리가 모자라면 먼저 싣는다
   let room = LIMITS.sources - rows.length, chars = LIMITS.chars - rows.reduce((n, r) => n + Math.min(r.body.length, LIMITS.sourceChars), 0);
   const picked: number[] = [];
   for (const [key, start] of starts) {
-    const before = mates.filter((m) => keyOf(m) === key && m.at.getTime() <= start && (m.visibility !== "members" || audienceGroupKey({ ...m }) === group)).sort((a, b) => a.at.getTime() - b.at.getTime());
-    picked.push(...new Set([...before.slice(0, 1), ...before.slice(-BEFORE)].map((m) => m.id)));
+    const able = mates.filter((m) => keyOf(m) === key && (m.visibility !== "members" || audienceGroupKey({ ...m }) === group)).sort((a, b) => a.at.getTime() - b.at.getTime());
+    const before = able.filter((m) => m.at.getTime() <= start), keep = new Set([...before.slice(0, 1), ...before.slice(-BEFORE)]);
+    picked.push(...able.filter((m) => keep.has(m) || posts.has(m.id)).map((m) => m.id));
   }
-  const context: SourceOut[] = [];
-  for (const r of await readSources(picked.slice(0, Math.max(0, room)), CONTEXT_CHARS)) {
+  const context: SourceOut[] = [], first = [...picked.filter((id) => posts.has(id)), ...picked.filter((id) => !posts.has(id))];
+  for (const r of await readSources(first.slice(0, Math.max(0, room)), CONTEXT_CHARS)) {
     const out = sourceOut(r, { context: true, chars: CONTEXT_CHARS, timeZone });
-    if (room < 1 || out.body.length > chars) break;
+    if (room < 1 || (out.body.length > chars && !posts.has(r.id))) break;
+    if (out.body.length > chars) continue;   // 올린 글 하나가 길다고 앞글까지 빼지 않는다
     context.push(out); room--; chars -= out.body.length;
   }
+  context.sort((a, b) => picked.indexOf(a.id) - picked.indexOf(b.id));
   const threadOf = new Map([...rows, ...mates].map((r) => [r.id, keyOf(r)]));
   const { rows: from } = await itemsPool.query(
     `SELECT ks.name, k.title, ks.source_id FROM knowledge_source ks JOIN knowledge k ON k.name = ks.name
@@ -174,10 +210,16 @@ async function workspaceOut(policy: string, review: boolean, timeZone: string): 
   };
 }
 
-/** 우리 서버에 보낼 것 한 벌. rows = 이번에 다룰 자료 · hide = 시험에서 감출 지식(이 자료에서 이미 나온 것). */
-export async function pack(d: DistillerRow | null, rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
+/** 우리 서버에 보낼 것 한 벌. given = 이번에 다룰 자료 · hide = 시험에서 감출 지식(이 자료에서 이미 나온 것). */
+export async function pack(d: DistillerRow | null, given: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
   const { buildDistillPolicySummary, reviewOn } = await import("../jobs/distill.js");
-  const timeZone = await orgTimezone(), { context, known } = await around(rows, hide, timeZone);
-  const sources = [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone }))];
+  const rows = await withPosts(d, given), timeZone = await orgTimezone(), { context, known } = await around(rows, hide, timeZone);
+  // meta.parent 는 대화의 첫 글이다. 파일을 직접 올린 글은 이번 요청에 실린 경우에만 따로 가리킨다.
+  const sent = new Set([...context, ...rows].map((s) => s.id));
+  const sources = [...context, ...rows.map((r) => {
+    const out = sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone });
+    if (r.post && sent.has(r.post.id)) out.meta.slack_post = String(r.post.id);
+    return out;
+  })];
   return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), await reviewOn(), timeZone), known, sources: await namedSources(sources, "body") };
 }

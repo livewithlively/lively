@@ -26,6 +26,8 @@ const bad = (n, why) => { fail++; console.error(`FAIL ${n} — ${why}`); };
 const chk = (n, c, why) => (c ? ok(n) : bad(n, why || ""));
 
 const A = "__naming_pg_a__";
+//  과업 이름은 과업을 고칠 수 있는 사람의 이름짓기만 따라간다(session-task-access.ts). 구성원의 기본 권한으로 부른다.
+const ME = { userId: A, scopes: ["memory"] };
 const NODE = "__naming_pg_node__";
 const S = (x) => `box-__pgtest-naming-${x}`;
 //  #5552 — 라이블리가 띄우지 않은 외부 실행 세션의 id 꼴(`claude-<대화 id>`). 이름을 담을 org_session_state 행이 없다.
@@ -144,13 +146,13 @@ try {
       JSON.stringify({ made, c1 }));
 
     // C2·C3 — AI 가 이름을 지으면(규칙 이름 끝 «…» 때문에 글자가 달라도) 태스크가 따라간다
-    const r = await relabelSession({ userId: A }, S(11), "UI 개편 회의 정리", "agent");
+    const r = await relabelSession(ME, S(11), "UI 개편 회의 정리", "agent");
     const c2 = await taskRow(made?.id);
     chk("C2·C3 AI 이름짓기가 이기면 그 세션이 만든 태스크 이름이 따라간다(출처 agent)",
       r.applied === true && c2?.name === "UI 개편 회의 정리" && c2?.name_source === "agent", JSON.stringify({ r, c2 }));
 
     // C7 — 한 번만: 같은 세션의 두 번째 이름짓기는 걸쇠에 지고, 직접 승계를 불러도 태스크는 그대로
-    const r2 = await relabelSession({ userId: A }, S(11), "다른 이름", "agent");
+    const r2 = await relabelSession(ME, S(11), "다른 이름", "agent");
     const again = await st.renameSessionTaskForLabel({ sessionId: S(11), owner: A, name: "또 다른 이름" });
     const c7 = await taskRow(made?.id);
     chk("C7 한 번 따라간 태스크는 다시 안 바뀐다(세션 걸쇠 · 태스크 걸쇠 둘 다)",
@@ -165,7 +167,7 @@ try {
     await bind(S(12), P);
     await st.bindSessionTask({ sessionId: S(12), owner: A, taskId: tid });
     await sessionRow(S(12), name, "rule");
-    const r = await relabelSession({ userId: A }, S(12), "앱 붙였다 떼기", "agent");
+    const r = await relabelSession(ME, S(12), "앱 붙였다 떼기", "agent");
     const c4 = await taskRow(tid);
     chk("C4 ★사람이 만든 태스크에서 연 세션의 이름짓기 — 태스크 이름 그대로",
       r.applied === true && c4?.name === name && r.task?.id === tid, JSON.stringify({ r, c4 }));
@@ -178,7 +180,7 @@ try {
     const made = await st.ensureSessionTask({ sessionId: S(13), owner: A, name: "결제 실패 재시도 로직 정리해줘" });
     await ps.updateTask(made.id, { name: "결제 재시도(사람이 고침)" }, { actor: A, source: "web" });
     const mid = await taskRow(made.id);
-    const r = await relabelSession({ userId: A }, S(13), "결제 백오프", "agent");
+    const r = await relabelSession(ME, S(13), "결제 백오프", "agent");
     const c5 = await taskRow(made.id);
     chk("C5 사람이 고친 태스크 이름(출처 human)은 이름짓기가 안 바꾼다",
       mid?.name_source === "human" && r.applied === true && c5?.name === "결제 재시도(사람이 고침)", JSON.stringify({ mid, r, c5 }));
@@ -191,7 +193,7 @@ try {
     const made = await st.ensureSessionTask({ sessionId: S(14), owner: A, name: "검색창 없애기 작업" });
     await ps.updateTask(made.id, { name: "검색창 없애기 작업", priority: "high" }, { actor: A, source: "web" });
     const mid = await taskRow(made.id);
-    const r = await relabelSession({ userId: A }, S(14), "검색창 제거", "agent");
+    const r = await relabelSession(ME, S(14), "검색창 제거", "agent");
     const c6 = await taskRow(made.id);
     chk("C6 같은 이름 재저장은 출처를 안 바꾸고(session) 이름짓기가 따라간다",
       mid?.name_source === "session" && r.applied === true && c6?.name === "검색창 제거", JSON.stringify({ mid, r, c6 }));
@@ -206,7 +208,7 @@ try {
     await bind(S(15), P);
     await itemsPool.query(`UPDATE execution_session SET task_id=$2 WHERE id=$1`, [S(15), tid]);
     await sessionRow(S(15), name, "rule");
-    const r = await relabelSession({ userId: A }, S(15), "새 이름", "agent");
+    const r = await relabelSession(ME, S(15), "새 이름", "agent");
     const c8 = await taskRow(tid);
     chk("C8 출처가 비어 있는 옛 태스크는 그대로(사람 이름으로 본다)", r.applied === true && c8?.name === name && c8?.name_source === null,
       JSON.stringify({ r, c8 }));
@@ -218,7 +220,7 @@ try {
     await sessionRow(S(16), "사람이 지은 세션 이름", "human");
     const made = await st.ensureSessionTask({ sessionId: S(16), owner: A, name: "사람이 지은 세션 이름" });
     const empty = await st.renameSessionTaskForLabel({ sessionId: S(16), owner: A, name: " … " });
-    const r = await relabelSession({ userId: A }, S(16), "AI 가 지은 이름", "agent");
+    const r = await relabelSession(ME, S(16), "AI 가 지은 이름", "agent");
     const c9 = await taskRow(made.id);
     chk("C9·C10 빈 이름은 안 쓰고 · 걸쇠에 진 이름짓기는 태스크를 안 바꾼다",
       empty === null && r.applied === false && c9?.name === "사람이 지은 세션 이름" && c9?.name_source === "session",
@@ -246,7 +248,7 @@ try {
       }, "clickup", ext);
     } finally { client.release(); }
     const mid = await taskRow(made.id);
-    const r = await relabelSession({ userId: A }, S(19), "AI 가 지은 이름", "agent");
+    const r = await relabelSession(ME, S(19), "AI 가 지은 이름", "agent");
     const c11 = await taskRow(made.id);
     chk("C11 바깥에서 사람이 고친 이름이 미러로 들어오면 human — 이름짓기가 안 바꾼다",
       mid?.name === "클릭업에서 사람이 고친 이름" && mid?.name_source === "human" && r.applied === true && c11?.name === "클릭업에서 사람이 고친 이름",
@@ -273,7 +275,7 @@ try {
       }, "clickup", ext);
     } finally { client.release(); }
     const mid = await taskRow(made.id);
-    const r = await relabelSession({ userId: A }, S(22), "바깥 연동 확인", "agent");
+    const r = await relabelSession(ME, S(22), "바깥 연동 확인", "agent");
     const c11b = await taskRow(made.id);
     chk("C11b 대조군 — 이름이 그대로인 싱크는 출처를 안 바꾸고(session) 이름짓기가 따라간다",
       mid?.name_source === "session" && r.applied === true && c11b?.name === "바깥 연동 확인" && c11b?.name_source === "agent",
@@ -288,7 +290,7 @@ try {
     await itemsPool.query(`UPDATE org_session_state SET superseded_by=$2 WHERE id=$1`, [S(20), S(21)]);
     await bind(S(21), P);
     await sessionRow(S(21), "되살리기 전 첫 지시 이름", "rule");   // 복원이 실어 온 출처(rule) 그대로
-    const r = await relabelSession({ userId: A }, S(21), "되살린 세션 이름", "agent");
+    const r = await relabelSession(ME, S(21), "되살린 세션 이름", "agent");
     const c12 = await taskRow(old.id);
     chk("C12 되살린 세션의 첫 이름짓기 — 옛 태스크를 이어받고(새로 안 만든다) 그 이름으로 따라간다",
       r.applied === true && r.task?.id === old.id && r.task?.name === "되살린 세션 이름" && c12?.name === "되살린 세션 이름"
@@ -305,7 +307,7 @@ try {
     await sessionRow(S(18), "곁칸에서 고른 세션의 첫 지시", "rule");
     await st.bindSessionTask({ sessionId: S(18), owner: A, taskId: made.id });
     const mid = await taskRow(made.id);
-    const r = await relabelSession({ userId: A }, S(18), "다른 세션의 이름", "agent");
+    const r = await relabelSession(ME, S(18), "다른 세션의 이름", "agent");
     const k1 = await taskRow(made.id);
     chk("K1 사람이 세션에 고른 태스크는 출처 human — 그 세션의 이름짓기가 이름을 안 바꾼다",
       mid?.name_source === "human" && r.applied === true && k1?.name === "처음 세션이 만든 태스크 이름" && (await taskIdOf(S(18))) === made.id,
@@ -325,9 +327,9 @@ try {
     // N1 — 규칙 이름(첫 지시를 자른 것): 열려 있다 → 이름을 지으면 적용되고 → 닫힌다 → 다시 부르면 안 먹힌다
     await sessionRow(S(34), "첫 지시를 자른 이름…", "rule"); await bind(S(34), pid);
     const n1a = await ctxOf(S(34));
-    const n1r = await relabelSession({ userId: A }, S(34), "이름짓기 안내", "agent");
+    const n1r = await relabelSession(ME, S(34), "이름짓기 안내", "agent");
     const n1b = await ctxOf(S(34));
-    const n1r2 = await relabelSession({ userId: A }, S(34), "다른 이름", "agent");
+    const n1r2 = await relabelSession(ME, S(34), "다른 이름", "agent");
     chk("N1 규칙 이름 세션 — 열림(true) → AI 가 지으면 적용 → 닫힘(false) → 다시 부르면 applied:false",
       n1a.naming_open === true && n1r.applied === true && n1b.naming_open === false && n1r2.applied === false,
       JSON.stringify({ a: n1a.naming_open, r: n1r.applied, b: n1b.naming_open, r2: n1r2.applied }));
@@ -335,7 +337,7 @@ try {
     // N2 — 사람이 지은 이름(태스크에서 연 세션 · 웹에서 고친 이름): 닫혀 있고, 실제로도 안 먹힌다
     await sessionRow(S(35), "사람이 지은 이름", "human"); await bind(S(35), pid);
     const n2 = await ctxOf(S(35));
-    const n2r = await relabelSession({ userId: A }, S(35), "AI 이름", "agent");
+    const n2r = await relabelSession(ME, S(35), "AI 이름", "agent");
     chk("N2 사람이 지은 이름 — 닫힘(false) · 실제 이름짓기도 applied:false",
       n2.naming_open === false && n2r.applied === false, JSON.stringify({ open: n2.naming_open, applied: n2r.applied }));
 
@@ -343,7 +345,7 @@ try {
     await sessionRow(S(36), S(36), "id"); await bind(S(36), pid);
     await sessionRow(S(37), "옛 행", null); await bind(S(37), pid);
     const n3a = await ctxOf(S(36)); const n3b = await ctxOf(S(37));
-    const n3r = await relabelSession({ userId: A }, S(37), "옛 행 다듬기", "agent");
+    const n3r = await relabelSession(ME, S(37), "옛 행 다듬기", "agent");
     chk("N3 id · 출처 없는 행 — 열림(true) · 출처 없는 행에 실제로 적용된다",
       n3a.naming_open === true && n3b.naming_open === true && n3r.applied === true,
       JSON.stringify({ id: n3a.naming_open, nul: n3b.naming_open, applied: n3r.applied }));
@@ -365,7 +367,7 @@ try {
     // N6 — ★ 행이 없는 외부 실행 세션(`claude-…`): 닫힘. 그리고 그 답이 맞다 — 실제 이름짓기가 applied:false(unknown)다.
     await bind(EXT(1), pid);
     const n6 = await ctxOf(EXT(1));
-    const n6r = await relabelSession({ userId: A }, EXT(1), "외부 세션 이름", "agent");
+    const n6r = await relabelSession(ME, EXT(1), "외부 세션 이름", "agent");
     chk("N6 행이 없는 외부 실행 세션 — 닫힘(false) · 실제 이름짓기도 applied:false(unknown)",
       n6.naming_open === false && n6r.applied === false && n6r.reason === "unknown",
       JSON.stringify({ open: n6.naming_open, applied: n6r.applied, reason: n6r.reason }));

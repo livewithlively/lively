@@ -3,7 +3,7 @@
 //  이 창의 디자인 규칙(지식 settings-modal-design-rule-6657)을 따른다 — 이름 · 상태 · 단추만, 한 줄에 단추 하나, 고치는 칸은 그 줄 아래에 펼친다.
 //   모양은 [AI 계정]의 것(.v2ac-* — public/styles/46-v2-me.css)을 그대로 쓴다.
 //  저장한 값은 서버가 돌려주지 않는다. 그래서 [수정]은 새 값을 받는다.
-import { api, el, errorNote } from '../core.js';
+import { api, el, sayInto, errorNote } from '../core.js';
 import { skeleton } from '../ui-primitives.js';
 
 interface Secret { name: string; type: 'env' | 'file'; auto: boolean }
@@ -28,7 +28,7 @@ export function mountSessionSecretPane(host: HTMLElement): void {
   /** 서버를 바꾸고 다시 읽는다. 거절되면 그 까닭을 칸 안에 적고 단추를 되돌린다. */
   const run = (go: HTMLButtonElement, say: HTMLElement, path: string, body: unknown): void => {
     go.disabled = true; say.textContent = '';
-    post(path, body).then(reload, (e) => { go.disabled = false; say.textContent = String((e as Error)?.message || e); });
+    post(path, body).then(reload, (e) => { go.disabled = false; sayInto(say, String((e as Error)?.message || e)); });
   };
   const note = (): HTMLElement => el('p', { class: 'v2ac-say', role: 'status' });
 

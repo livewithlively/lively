@@ -151,7 +151,7 @@ eq(Number(/export const AGENT_TOOLS_MAX = (\d+);/.exec(read("src/v6/record/agent
 const TXT = M.MEMBER_TOOLS_TEXT, HANDS = code(read("apps/builtin/agent-record/ui/hands.ts")), PAGE = code(read("apps/builtin/agent-record/ui/app.ts"));
 ok(/정해 둔 업무/.test(TXT.who) && /1:1 대화/.test(TXT.ask) && /승인 요청에 14일/.test(TXT.ask) && /채널에서는 하지 않아요/.test(TXT.ask) && !/지우기/.test(TXT.not.replace("워크스페이스를 만들거나 지우기", "")) && ["who", "not"].every((k) => HANDS.includes(`MEMBER_TOOLS_TEXT.${k}`)), "M3 정해 둔 업무에서도 쓴다고, 되돌리기 어려운 일은 누가 확인하는지 말한다");
 ok(/now\.like_member = b\.checked; draw\(\); dirty\(\)/.test(HANDS) && /setHands\(\[r\], box\.checked, now\); changed\(\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(PAGE) && /tools_off: spec\.tools_off \?\? \[\]/.test(PAGE), "M2 켜고 끄거나 체크하면 저장할 것이 된다");
-ok(/\.\.\.\(r\.fixed \? \{ disabled: 'true' \} : \{\}\)/.test(HANDS) && /free = g\.rows\.filter\(\(r\) => !r\.fixed\)/.test(HANDS) && /setHands\(free, /.test(HANDS) && /r\.why \?\? toolNeedsGrant/.test(HANDS) && /over\.textContent = handsOver\(now\)/.test(HANDS), "M5 · M6 배정이 정한 줄은 잠그고 까닭을 보인다 · 묶음 단추는 바꿀 수 있는 것만 바꾼다 · 넘친 것을 말한다");
+ok(/\.\.\.\(r\.fixed \? \{ disabled: 'true' \} : \{\}\)/.test(HANDS) && /free = g\.rows\.filter\(\(r\) => !r\.fixed\)/.test(HANDS) && /setHands\(free, /.test(HANDS) && /r\.why \?\? toolNeedsGrant/.test(HANDS) && /sayInto\(over, handsOver\(now\)/.test(HANDS), "M5 · M6 배정이 정한 줄은 잠그고 까닭을 보인다 · 묶음 단추는 바꿀 수 있는 것만 바꾼다 · 넘친 것을 말한다");
 ok(/all\.setAttribute\('aria-label', `\$\{g\.label\} 묶음 모두 /.test(HANDS), "M2 묶음 단추를 소리로 들어도 어느 묶음인지 안다");
 ok(/ChatGPT 계정으로 실행하면 모두가 받는 훅은 적용되지 않아요/.test(M.WITH_COMPUTER_NOTE), "M3 받는 것 칸이 ChatGPT 계정으로 도는 실행의 훅을 말한다");
 

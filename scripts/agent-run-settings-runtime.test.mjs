@@ -15,9 +15,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, loader: 'ts', contents: [
     "export { openRunSettings } from './web/run-settings.ts'",
+    "export { injectionShortcuts } from './web/v2/me-auto.ts'",
     "export { setRequestGuard } from './web/lib/net.ts'",
     "export { dutyManager } from './apps/builtin/agent-record/ui/duties.ts'",
-    "export { triggerManager } from './apps/builtin/agent-record/ui/triggers.ts'",
+    "export { workList } from './apps/builtin/agent-record/ui/work-list.ts'",
     "export { agentCard } from './apps/builtin/distill/ui/agent-card.ts'",
     "export { leaderManager, personalMemory } from './apps/builtin/agent-record/ui/memory.ts'",
     "export { state } from './web/core.ts'",
@@ -29,7 +30,7 @@ const bundle = buildSync({
 async function run() {
   const checks = [], writes = [];
   const previews = [];
-  let previewReply;
+  let previewReply, history = [], historyDenied = false;
   const check = (value, reason) => { if (!value) throw new Error(reason); checks.push(reason); };
   const wait = async () => { await new Promise(resolve => setTimeout(resolve, 25)); };
   const byLabel = name => document.querySelector('[aria-label="' + name + '"]');
@@ -59,7 +60,7 @@ async function run() {
   const rules = { agent: 'agent-a', editable: true, triggers: [], sources: [
     { app: 'bulletin', events: [{ key: 'post' }], requests: [{ key: 'report' }] },
   ] };
-  const leader = { version: 1, leader: 'a', targets: null, agents: [{ key: 'a', name: '원래 리더' }, { key: 'b', name: '다음 리더' }] };
+  const leader = { version: 1, leader: 'a', targets: null, results: 'sponsor', agents: [{ key: 'a', name: '원래 리더' }, { key: 'b', name: '다음 리더' }] };
   const memories = { entries: [{ name: 'memory:one', title: '공지 기억' }], has_more: false };
   const revisions = [];
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
@@ -114,6 +115,12 @@ async function run() {
       }
       return json({}, 404);
     }
+    if (path === '/api/ui/session-runs') {
+      const p = new URL(url, location.href).searchParams;
+      if (historyDenied) return json({ error: '감춰야 할 원문' }, 403);
+      if (p.get('source') !== 'messenger') return json({}, 400);
+      return json({runs:history.slice(Number(p.get('offset')), Number(p.get('offset')) + Number(p.get('limit')))});
+    }
     if (path === '/api/ui/run-settings') return json(texts);
     if (path === '/api/ui/record/agents') return json({ agents: [
       { key: 'active', name: '검토 담당', stage: 'working' },
@@ -129,7 +136,31 @@ async function run() {
   };
   const last = () => writes.at(-1);
   const win = () => byLabel('실행 안내문');
-  RS.openRunSettings();
+  let closes = 0;
+  const shortcuts = RS.injectionShortcuts(() => { closes++; });
+  document.body.append(shortcuts);
+  check(!shortcuts.querySelector('textarea,input,select,[role=switch]'), '전체 설정에는 두 번째 주입 편집기가 없음');
+  for (const [label, page] of [['세션 시작', 'start'], ['작업 중', 'work'], ['응답을 마칠 때', 'stop'], ['기타 이벤트', 'events']]) {
+    const before = closes;
+    byLabel(label + ' 열기')?.click();
+    check(closes === before + 1 && location.hash === '#/context/deliver/' + page + '?from=settings', label + '은 브레인에서 열기');
+  }
+  byLabel('지식 소환 열기')?.click();
+  check(location.hash === '#/context/recall?from=settings', '지식 소환은 브레인에서 열기');
+  check(!byLabel('키트 자동 업데이트 열기'), '키트 자동 업데이트는 전체 설정의 일반에만 있음');
+  RS.state.me = { agent_record: true };
+  const linked = RS.injectionShortcuts(() => { closes++; });
+  document.body.append(linked);
+  linked.querySelector('[aria-label="실행 안내문 열기"]')?.click();
+  check(location.hash === '#/agents?tab=defaults&from=settings' && !win(), '실행 안내문은 에이전트의 공통 설정에서 열기');
+  linked.remove();
+  RS.state.me = { agent_record: false };
+  check(!writes.length, '설정 이동은 조직의 문구나 훅을 저장하지 않음');
+  shortcuts.remove();
+  const off = RS.injectionShortcuts(() => { closes++; });
+  document.body.append(off);
+  off.querySelector('[aria-label="실행 안내문 열기"]')?.click();
+  off.remove();
   await wait();
   check(byLabel('공통 안내문').value === '공통' && byLabel('실행 목적').options.length === 8, '공통과 여덟 목적');
   set('공통 안내문', '수정한 공통');
@@ -143,6 +174,75 @@ async function run() {
   await wait();
   check(byLabel('안내문 미리보기').value === '수정한 공통\n\n수정한 슬랙' && !writes.length, '미리보기는 저장하지 않음');
   escape();
+  const launch = () => byLabel('실행 전 확인');
+  const choose = async purpose => {
+    set('실행 목적', purpose);
+    previewReply = () => json({ purpose, revision:texts.revision, parts:[{body:'공통 문구'}],
+      excluded:[{id:'이번 실행 안내', reason:'duplicate',body:'숨겨야 할 문구'}] });
+    click('미리보기',win());
+    await wait();
+    const sheet = byLabel('안내문 미리보기').closest('[role=dialog]');
+    click('실행 조건 확인',sheet);
+    await wait();
+    return sheet;
+  };
+  const permitted = (purpose,extra={}) => () => json({ purpose, revision:texts.revision, text:'전달할 문장',
+    decision:{ok:true,settings:[],tools:[],...extra} });
+  const emptyHistory = await choose('slack');
+  check(emptyHistory.textContent.includes('내가 슬랙에서 요청한 실행이 없습니다.') && !byLabel('슬랙 실행'),
+    '대화가 없을 때 다른 사람의 대화나 임의 번호를 제안하지 않음');
+  check(emptyHistory.textContent.includes('중복') && !emptyHistory.textContent.includes('숨겨야 할 문구'), '제외한 안내는 이름과 사유만 표시');
+  escape();
+  historyDenied = true;
+  const deniedHistory = await choose('slack');
+  check(deniedHistory.textContent.includes('권한') && !deniedHistory.textContent.includes('감춰야 할 원문'), '이력을 볼 수 없을 때 원문을 표시하지 않음');
+  escape();
+  historyDenied = false;
+  history = Array.from({length:21},(_,i)=>({run:'r'+(i+1),source:'messenger',agent:'담당',started_at:'2026-12-30T00:00:00Z',prompt:'비공개 요청'}));
+  const slack = await choose('slack');
+  check(byLabel('슬랙 실행').options.length===20 && !slack.textContent.includes('비공개 요청'), '슬랙 대화의 시각과 실행 번호만 표시');
+  click('더 보기',slack);
+  await wait();
+  set('슬랙 실행','r21');
+  set('시험 문장','새 질문');
+  previewReply = permitted('slack',{identity:'agent',account_pending:true});
+  click('확인하기',slack);
+  await wait();
+  check(previews.at(-1).simulation?.slack?.run_id==='r21' && previews.at(-1).simulation?.prompt==='새 질문' &&
+    previews.at(-1).patch?.purposes?.slack==='수정한 슬랙' && Object.keys(previews.at(-1).patch.purposes).length===1 &&
+    launch().textContent.includes('전달할 문장') && !writes.length,'슬랙은 본인 이력과 현재 초안만 모의 실행');
+  check(launch().textContent.includes('계정 확인 전'),'슬랙 계정이 확인되지 않으면 실행이 확정된 것처럼 보이지 않는다');
+  escape();
+  escape();
+  const collect = await choose('collect');
+  set('수집 계정','chatgpt');
+  check(![...byLabel('수집 방식').options].some(o=>o.value==='probe') && ![...byLabel('수집할 앱').options].some(o=>o.value==='notion'),
+    '계정에서 지원하지 않는 방식과 앱을 뺀다');
+  set('수집 방식','listing');
+  set('수집할 앱','gmail');
+  previewReply = permitted('collect',{session_required:false});
+  click('확인하기',collect);
+  await wait();
+  const direct = previews.at(-1).simulation.collect;
+  check(direct.provider==='chatgpt' && direct.mode==='listing' && direct.app==='gmail' && !('scheduled' in direct) &&
+    launch().textContent.includes('필요 없음') && !launch().textContent.includes('사용할 도구') && !launch().textContent.includes('전달할 문장'),
+    '직접 읽기에는 전달하지 않는 문구와 도구가 나오지 않는다');
+  escape();
+  set('수집 방식','collect');set('수집 시점','scheduled');
+  check(!byLabel('수집할 앱') && collect.textContent.includes('전체'), '정기 수집은 한 앱으로 좁힐 수 없다');
+  previewReply = permitted('collect',{ok:false,message:'이 웍스의 정기 수집이 꺼져 있습니다.'});
+  click('확인하기',collect);await wait();
+  check(previews.at(-1).simulation.collect.scheduled===true && !('app' in previews.at(-1).simulation.collect) && launch().textContent.includes('정기 수집이 꺼져 있습니다.'),
+    '정기 수집 불가 이유를 그대로 알려준다');
+  escape();escape();
+  const delegate = await choose('delegate');
+  check([...delegate.querySelectorAll('button')].some(b=>b.innerText==='확인하기'&&b.disabled),'빈 위탁은 확인 불가');
+  set('위탁할 작업','시험 요약');
+  previewReply = permitted('delegate');
+  click('확인하기',delegate);await wait();
+  check(previews.at(-1).simulation.prompt==='시험 요약' && !writes.length, '위탁 확인은 작업을 실제로 만들지 않는다');
+  escape();escape();
+  set('실행 목적','slack');
   const previewText = () => byLabel('안내문 미리보기')?.value;
   const showPreview = async reply => {
     previewReply = reply;
@@ -232,22 +332,42 @@ async function run() {
   check(previewText() === texts.common + '\n\n' + texts.purposes.slack && writes.length === saved, '읽기 전용에서는 저장 없이 미리보기');
   escape();
   escape();
+  RS.openRunSettings();
+  await wait();
+  await choose('conversation');
+  location.hash = '#/agents';
+  await wait();
+  check(!win() && !byLabel('안내문 미리보기'), '다른 앱으로 넘어가면 읽기 전용 안내문과 미리보기가 화면을 가리지 않는다');
   const mount = async () => {
     const host = document.querySelector('#host');
-    host.replaceChildren(RS.dutyManager('agent-a', spec));
-    click('열기', host);
+    const editor = RS.dutyManager('agent-a', spec);
+    host.replaceChildren(editor.root);
+    await editor.open();
     await wait();
     return host;
   };
   let host = await mount();
   check(byLabel('업무 선택').options.length === 3 && byLabel('업무 이름').value === '첫 업무', '기존 업무와 새 업무');
+  previewReply = permitted('schedule');
+  click('정기 실행 확인',host);
+  await wait();
+  check(previews.at(-1).purpose==='schedule' && previews.at(-1).simulation.agent_key==='agent-a' &&
+    previews.at(-1).simulation.duty==='r1' && launch().textContent.includes('전달할 문장'), '정기 확인에는 저장된 담당과 업무를 사용');
+  escape();
   set('업무 내용', '검토 후 보고');
+  check([...host.querySelectorAll('button')].some(b=>b.innerText==='정기 실행 확인' && b.disabled),'수정 중인 업무를 원래 일정과 혼동하지 않음');
   set('업무 변경 이유', '요청한 내용 반영');
   check(host.textContent.includes('계정을 쓰지 않습니다.'), '다른 사람 요청 변경 시 안내');
   click('미리보기', host);
   await wait();
   check(last().path.endsWith('/duty/preview') && last().body.revision === 'v4' &&
     host.textContent.includes('바로 반영') && duties.duties[0].task_md === '검토', '적용 결과 미리보기');
+  set('업무 일정', '');
+  click('미리보기', host);
+  await wait();
+  const result = [...host.querySelectorAll('[role="status"]')].map(n => n.textContent).find(t => t.includes('바로 반영')) ?? '';
+  check(result.includes('정해 둔 시간 없음') && !result.includes('['), '일정이 없는 업무의 미리보기에 대괄호가 글자로 보이지 않음: ' + result);
+  set('업무 일정', '0 9 * * 1-5');
   invalidPreview = true;
   click('미리보기', host);
   await wait();
@@ -373,8 +493,10 @@ async function run() {
   check(!('apps' in last().body.patch.execution) && last().body.patch.execution.tools.includes('report_read'),
     '앱만 기본값으로 복원해도 도구 선택은 유지');
   const openTriggers = async () => {
-    host.replaceChildren(RS.triggerManager('agent-a', spec));
-    click('열기', host);
+    host.replaceChildren(...RS.workList('agent-a', spec));
+    await wait();
+    const saved = [...host.querySelectorAll('.ag-btn')].find(b => b.innerText === '수정' && host.children[1].contains(b));
+    (saved ?? byLabel('새 호출 규칙')).click();
     await wait();
   };
   const canEditTrigger = () => !byLabel('재시도 횟수').matches(':disabled') &&
@@ -454,6 +576,31 @@ async function run() {
   check(last().body.apply === false && !last().path.endsWith('/preview') && canEditTrigger() &&
     byLabel('재시도 횟수').value === '4', '승인 요청 뒤 현재 설정으로 계속 편집');
   duties.apply_allowed = true;
+  // 저장된 켬 설정은 남지만 공개판에서 제공을 멈춘 호출은 새 규칙에 쓸 수 없다.
+  const offered = rules.sources, savedRule = rules.triggers[0];
+  rules.sources = [];
+  rules.connections = [{ key: 'trigger:' + savedRule.key, kind: savedRule.spec.kind, label: '기존 호출',
+    on: false, enabled: true, reason: '현재 공개된 앱에 발신 도구가 없어 호출을 받을 수 없습니다.' }];
+  await openTriggers();
+  check(byLabel('호출 규칙 선택').selectedOptions[0].textContent.includes('중지') &&
+    host.textContent.includes('발신 도구') && byLabel('호출 규칙 켜기').checked &&
+    byLabel('앱과 호출').value === '-1', '발신이 중지된 연결은 저장된 켬 설정과 현재 중지 사유를 구분');
+  set('호출 규칙 변경 이유', '발신 기능 중단');
+  byLabel('호출 규칙 켜기').click();
+  click('미리보기', host);
+  await wait();
+  check(JSON.stringify(last().body.patch) === '{"enabled":false}', '사라진 호출을 바꾸지 않고 끄기만 가능');
+  byLabel('호출 규칙 켜기').click();
+  click('보관', host);
+  await wait();
+  const confirmArchive = [...document.querySelectorAll('button')].find(b => !host.contains(b) && b.textContent === '보관');
+  if (!confirmArchive) throw new Error('중지 상태의 호출 보관 확인이 없습니다.');
+  confirmArchive.click();
+  await wait();
+  check(last().path.endsWith('/trigger') && last().body.remove && !last().body.patch &&
+    last().body.trigger === savedRule.key, '발신할 수 없는 규칙을 새 호출 선택 없이 보관');
+  rules.sources = offered;
+  delete rules.connections;
   // 새 규칙 작성 중 실행할 업무를 바꾼다. 앱이 같아도 도구 범위는 다르다.
   rules.triggers.length = 0;
   duties.duties[1].enabled = true;
@@ -509,8 +656,16 @@ async function run() {
   host.replaceChildren(RS.leaderManager());
   click('열기', host);
   await wait();
-  check(byLabel('검토 리더').value === 'a' && byLabel('검토 대상').value === 'all', '기본 리더와 검토 범위');
+  check(byLabel('검토 리더').value === 'a' && byLabel('검토 대상').value === 'all' && byLabel('업무 결과').value === 'sponsor', '기본 리더와 검토 범위');
+  const saveLeader = [...host.querySelectorAll('button')].find(b => b.textContent === '저장');
+  set('업무 결과', 'targets');
+  const opened = !saveLeader.disabled;
+  set('업무 결과', 'sponsor');
+  check(opened && saveLeader.disabled, '업무 결과의 범위만 바꿔도 저장할 수 있고, 되돌리면 저장할 것이 없다');
+  set('업무 결과', 'targets');
   set('검토 리더', 'b');
+  check(byLabel('업무 결과').value === 'sponsor', '다른 리더를 고르면 결과 범위를 좁은 값에서 다시 정한다');
+  set('업무 결과', 'targets');
   set('검토 대상', 'pick');
   check(!byLabel('다음 리더') && byLabel('원래 리더'), '검토 대상에서 리더 본인 제외');
   byLabel('원래 리더').click();
@@ -518,9 +673,10 @@ async function run() {
   await wait();
   const ask = [...document.querySelectorAll('button')].find(b => !host.contains(b) && b.textContent === '저장');
   if (!ask) throw new Error('검토 대상 변경 확인 없음');
+  check(ask.closest('[role=dialog],.modal,.overlay,body').textContent.includes('검토 대상 전체의 업무 결과를 읽습니다'), '저장하기 전에 리더가 읽을 결과의 범위를 알린다');
   ask.click();
   await wait();
-  check(last().body.setting.version === 1 && leader.leader === 'b' && leader.targets.join() === 'a', '변경 확인 뒤 리더와 제한된 대상만 저장');
+  check(last().body.setting.version === 1 && leader.leader === 'b' && leader.targets.join() === 'a' && leader.results === 'targets', '변경 확인 뒤 리더와 제한된 대상, 결과 범위를 저장');
   host.replaceChildren(RS.personalMemory('agent-a'));
   click('열기', host);
   await wait();

@@ -9,6 +9,7 @@
 // 캐시가 정본과 어긋날 수 있나: 쓰기는 이 게이트웨이만 한다(노드는 게이트웨이에만 보고한다). 그래서
 //  "정본 ← 캐시" 방향의 지연만 있고(무변경 최대 60초), 값이 갈라지지는 않는다. 여러 게이트웨이가 같은 DB 를
 //  보는 배치라도 각자 자기에게 붙은 노드만 쓰므로 행이 겹치지 않는다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { declaredSessionHost } from "./self-node.js";   // #2600 T2 — fail-closed 판정은 한 곳에서만(인라인 재구현 금지)
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
@@ -81,7 +82,7 @@ export async function loadNodeStates(now: number = Date.now()): Promise<StoredNo
 export async function saveNodeState(
   nodeId: string, sessions: SessionInfo[], res: NodeResources | null, at: number = Date.now(),
 ): Promise<void> {
-  await itemsPool.query(
+  await dataStores.runtime(itemsPool).query(
     `INSERT INTO org_node_state(node_id, reported_at, sessions, res, updated_at)
        VALUES($1, to_timestamp($2::double precision / 1000.0), $3::jsonb, $4::jsonb, now())
      ON CONFLICT (tenant_id, node_id) DO UPDATE SET
@@ -92,5 +93,5 @@ export async function saveNodeState(
 
 /** 꺼진 것이 확실한 노드의 세션 목록을 비운다(#6707). 언제 본 목록인지와 자원 표는 그대로 둔다. 이미 비었으면 쓰지 않는다. */
 export async function clearNodeSessions(nodeId: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_node_state SET sessions='[]'::jsonb, updated_at=now() WHERE node_id=$1 AND sessions <> '[]'::jsonb`, [nodeId]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node_state SET sessions='[]'::jsonb, updated_at=now() WHERE node_id=$1 AND sessions <> '[]'::jsonb`, [nodeId]);
 }

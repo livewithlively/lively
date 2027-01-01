@@ -380,7 +380,7 @@ function runOnce(label: string, o: { apps: string[]; mode?: string; timeoutSec?:
   fs.mkdirSync(home, { recursive: true });
   const runId = newCollectRunId(new Date(), crypto.randomBytes(6).toString("hex"));
   const dir = collectRunDir(home, runId);
-  const job = { ...collectJob({ runId, home, prompt: o.prompt ?? "점검 지시", apps: o.apps }), bin: fakeBin, ...(o.timeoutSec ? { timeoutSec: o.timeoutSec } : {}) };
+  const job = { ...collectJob({ runId, home, prompt: o.prompt ?? "점검 지시", apps: o.apps }), settingsRevision: "a".repeat(24), bin: fakeBin, ...(o.timeoutSec ? { timeoutSec: o.timeoutSec } : {}) };
   const files = { "job.json": o.job ?? JSON.stringify(job), "run.cjs": COLLECT_RUNNER_JS, "gate.cjs": COLLECT_GATE_JS, "cap.cjs": COLLECT_CAPTURE_JS };
   if (o.direct) {
     //  쓰기 셸을 거치지 않는다 — 셸 인자 상한(P7)보다 큰 지시로 러너만 시험할 때.
@@ -455,6 +455,11 @@ t("R2 요청 앱이 없으면 claude -p 를 안 띄우고 실패로 적는다(«
   assert.equal(R2.exit.error, "no-connector");
   assert.deepEqual(R2.summary.missing, ["Gmail"]);
   assert.equal(R2.fake, null, "claude -p 가 돌지 않았다");
+});
+t("R2a 명령에 입력을 쓰고 도구 시작을 확인한 경우만 받은 설정판을 요약에 돌려준다", () => {
+  assert.equal(R1.summary.settingsRevision, "a".repeat(24));
+  assert.equal(R2.summary.settingsRevision, undefined);
+  assert.equal(R1.summary.init.model, "claude-haiku-5-5");
 });
 const R3 = runOnce("r3", { apps: [] });
 t("R3 apps 가 비면 연결된 커넥터 전부 — needs-auth 는 뺀다", () => {

@@ -1,0 +1,115 @@
+{
+  "company-brain": {
+    "org/connectors-ingest": [
+      "collector_webhook_event",
+      "org_classifier",
+      "org_classifier_seen",
+      "org_collector",
+      "org_collector_preset",
+      "org_distiller",
+      "org_distiller_seen",
+      "org_ingest_policy",
+      "org_manager",
+      "org_manager_finding",
+      "org_source_vis_policy",
+      "org_source_vis_policy_member",
+      "org_stranded_seen"
+    ],
+    "org/registry": [
+      "data_source",
+      "kind_registry"
+    ],
+    "org/distill-trial": [
+      "org_distill_trial"
+    ],
+    "v6/category-team": [
+      "category",
+      "category_edge",
+      "category_group",
+      "category_repo"
+    ],
+    "v6/knowledge": [
+      "category_feed",
+      "feed_target",
+      "knowledge",
+      "knowledge_category",
+      "knowledge_chunk",
+      "knowledge_lex_doc",
+      "knowledge_lex_posting",
+      "knowledge_publication",
+      "knowledge_recall_log",
+      "knowledge_revision",
+      "knowledge_search_log"
+    ],
+    "v6/project-org": [
+      "debt_finding",
+      "mapping"
+    ],
+    "v6/graph-source": [
+      "knowledge_category",
+      "knowledge_link",
+      "knowledge_source",
+      "source"
+    ],
+    "v6/ui-vis": [
+      "category",
+      "knowledge",
+      "knowledge_chunk",
+      "knowledge_comment",
+      "knowledge_comment_reaction",
+      "knowledge_list_grant",
+      "knowledge_member",
+      "knowledge_view_config",
+      "source",
+      "source_member"
+    ],
+    "v6/collect-unit": [
+      "collect_assignee_state",
+      "collect_proof",
+      "collect_run",
+      "collect_unit",
+      "collect_unit_member",
+      "collect_unit_reader",
+      "collect_unit_source"
+    ],
+    "v6/collect-trigger": [
+      "collect_link",
+      "collect_run",
+      "collect_unit"
+    ],
+    "v6/record": [
+      "knowledge"
+    ],
+    "v6/recovery": [
+      "brain_recovery"
+    ],
+    "v6/agent-memory": [
+      "knowledge_agent_memory"
+    ],
+    "activity/schema": [
+      "change_log"
+    ],
+    "items/store": [
+      "connector_state"
+    ],
+    "domainmap/core/schema": [
+      "change_log",
+      "code_unit",
+      "data_entity",
+      "debt_finding",
+      "mapping",
+      "scan_run"
+    ],
+    "connectors/run-schema": [
+      "connector_run"
+    ],
+    "server/distill": [
+      "org_classifier",
+      "org_distill_agent",
+      "org_distill_batch",
+      "org_distill_setting",
+      "org_distill_trouble",
+      "org_distiller"
+    ]
+  }
+}

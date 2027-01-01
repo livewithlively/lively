@@ -12,7 +12,7 @@ import { byOf, choice, hear, RECENT_DAYS } from "./use.js";
 const LOGIN = "'위탁 #% 자격 실패:%'";
 const JOB = `(NOT enabled AND auto_disabled_reason IS NOT NULL AND auto_disabled_reason LIKE ${LOGIN})`;
 const DUTY = `(NOT enabled AND COALESCE(last_summary->'auto_disabled' = 'true'::jsonb AND last_summary->>'auto_disabled_reason' LIKE ${LOGIN}, false))`;
-const JOBS = `FROM org_cron WHERE action = 'distill_sources_headless'`;
+const ACTION = "distill_sources_headless", JOBS = `FROM org_cron WHERE action = '${ACTION}'`;
 
 /** 멈춘 것이 없으면 조회 한 번이다. 다시 켜지 못해도 정비의 나머지는 돈다. */
 export async function wake(): Promise<void> {
@@ -29,7 +29,7 @@ export async function wake(): Promise<void> {
       const runs = (j: DistillJobRow): typeof duties => runBy(j, duties, dedicatedDistillerKeys(jobs));
       for (const j of jobs) if (j.stopped) j.enabled = (pinnedTo(j) ? runs(j).length > 0 : ours(null)) && runs(j).every(ours);
       const on = { org_cron: jobs.filter((j) => j.stopped && j.enabled).map((j) => j.id), org_distiller: duties.filter((d) => d.stopped && jobs.some((j) => j.enabled && runs(j).includes(d))).map((d) => String(d.id)) };
-      await tx.query(`UPDATE org_cron SET enabled = true, fail_streak = 0, auto_disabled_at = NULL, auto_disabled_reason = NULL, updated_at = now() WHERE id = ANY($1::text[])`, [on.org_cron]);
+      await lively.cron.resumeLoginStoppedJobs(tx, [ACTION], on.org_cron);
       await tx.query(`UPDATE org_distiller SET enabled = true, updated_at = now(), last_summary = last_summary - 'auto_disabled' - 'auto_disabled_reason' WHERE id = ANY($1::int[])`, [on.org_distiller]);
       return Object.entries(on).flatMap(([table, ids]) => ids.map((id) => [table, id] as const));
     });

@@ -61,6 +61,47 @@ await policyWorld("planning_" + randomBytes(4).toString("hex"), async ({
   const mine = who => inW(W1, () => listMyTasks(who, 100, who)).then(rows => rows.some(row => row.id === task));
   chk("공동 담당 두 사람의 '내 작업'에는 있고 다른 사람의 목록에는 없다",
     await mine("u1") && await mine(actorId) && !await mine("u2"));
+  // 두 참여자가 자기 이름으로 남긴 결과와 다른 사람의 줄에 접근했을 때를 실제 등록부에서 확인한다.
+  const day = "2030-01-02";
+  const writers = [
+    { auth: user, who: "사람", author: "u1", owner: "u1" },
+    { auth: agent, who: "에이전트", author: actorId, owner: "agent:plain" },
+  ];
+  const scrum = (auth, input) => submit(auth, "scrum_write", { day, ...input });
+  const retro = (auth, input) => submit(auth, "retro_write", { cycle_id: cycleId, ...input });
+  const comment = (auth, text) => submit(auth, "task_comment_v6", { id: task, text });
+  for (const w of writers) {
+    const replied = await comment(w.auth, w.who + " 담당 소견");
+    const daily = await scrum(w.auth, { note_md: w.who + " 진행 기록", plan: [{ body: w.who + " 점검", plan_item_id: id }] });
+    const review = await retro(w.auth, { tries: [{ body: w.who + "의 다음 시도" }] });
+    w.daily = daily.json?.line_ids?.plan?.[0];
+    w.review = review.json?.line_ids?.tries?.[0];
+    const comments = await query("SELECT author FROM task_comment WHERE task_id=$1 AND body=$2", [task,w.who+" 담당 소견"]);
+    const activity = await query(`SELECT e.owner,e.note_md,l.plan_item_id FROM scrum_entry e
+      JOIN scrum_line l ON l.entry_id=e.id WHERE e.day=$1 AND l.id=$2`,[day,w.daily]);
+    const notes = await query("SELECT author,body FROM retro_note WHERE id=$1 AND cycle_id=$2",[w.review,cycleId]);
+    chk(w.who + "의 과업 댓글에 본인 신원을 기록한다", replied.ok && comments.length===1 &&
+      comments[0].author===w.author, [comments,replied.ok]);
+    chk(w.who + "의 스크럼과 회고가 같은 계획에 본인 이름으로 남는다", daily.ok && review.ok && !!w.daily && !!w.review &&
+      activity.length===1 && activity[0].owner===w.owner && activity[0].note_md===w.who+" 진행 기록" &&
+      Number(activity[0].plan_item_id)===Number(id) && notes.length===1 && notes[0].author===w.owner &&
+      notes[0].body===w.who+"의 다음 시도", [activity,notes,daily.ok,review.ok]);
+  }
+  for (const [w,other] of [[writers[0],writers[1]],[writers[1],writers[0]]]) {
+    const daily = await scrum(w.auth,{check:[{id:other.daily,done:true}]});
+    const review = await retro(w.auth,{check:[{id:other.review,done:true}]});
+    const unchanged = await query(`SELECT l.done AS daily, n.done AS review FROM scrum_line l
+      CROSS JOIN retro_note n WHERE l.id=$1 AND n.id=$2`,[other.daily,other.review]);
+    chk(w.who + (w.auth===agent?"가 ":"이 ") + "다른 담당의 스크럼과 회고를 대신 끝낼 수 없다", !daily.ok && !review.ok &&
+      unchanged.length===1 && !unchanged[0].daily && !unchanged[0].review, [daily.ok, review.ok, unchanged]);
+  }
+  for (const w of writers) {
+    const ownDaily = await scrum(w.auth, {check:[{id:w.daily,done:true}]});
+    const ownReview = await retro(w.auth, {check:[{id:w.review,done:true}]});
+    chk(w.who + (w.auth===agent?"가 ":"이 ") + "자신의 스크럼과 회고를 직접 끝낸다", ownDaily.ok && ownReview.ok &&
+      ownDaily.json?.checked?.map(Number).includes(Number(w.daily)) &&
+      ownReview.json?.checked?.map(Number).includes(Number(w.review)), [ownDaily.ok,ownReview.ok]);
+  }
   // 예전 화면은 task_assignee를 채우지 않고 한 줄에 배열을 적었다. 이름 속 따옴표는 담당자가 아니다.
   const historic = async (assignee, due) => Number((await query(
     "INSERT INTO project(name,level,parent_id,status,assignee,due_date) VALUES('옛 담당','task',$1,'todo',$2,$3) RETURNING id",
@@ -163,6 +204,14 @@ await policyWorld("planning_" + randomBytes(4).toString("hex"), async ({
   await own.query(`UPDATE org_member SET role='guest', grants='{"content":"read"}'::jsonb WHERE id=ANY($1::text[])`,
     [["u1", actorId]]);
   for (const [name, auth] of [["에이전트는", agent], ["사람은", user]]) {
+    const rejected = await comment(auth, "기록되면 안 되는 댓글");
+    const daily = await scrum(auth, { note_md: "기록되면 안 되는 메모" });
+    const review = await retro(auth, { tries: [{body:"기록되면 안 되는 회고"}] });
+    const writes = await query(`SELECT 1 FROM task_comment WHERE task_id=$1 AND body='기록되면 안 되는 댓글'
+      UNION ALL SELECT 1 FROM scrum_entry WHERE day=$2 AND note_md='기록되면 안 되는 메모'
+      UNION ALL SELECT 1 FROM retro_note WHERE cycle_id=$3 AND body='기록되면 안 되는 회고'`, [task,day,cycleId]);
+    chk(name + " 편집 권한 회수 뒤 댓글·스크럼·회고를 남기지 못한다",
+      !rejected.ok && !daily.ok && !review.ok && !writes.length, [rejected.ok,daily.ok,review.ok,writes.length]);
     const stopped = await putItem(auth, { id, statement: "변경하면 안 되는 항목" });
     const blocked = await submit(auth, "task_update_v6", { id: task, assignees: [] });
     const proof = (await query("SELECT statement FROM plan_item WHERE id=$1", [id]))[0];

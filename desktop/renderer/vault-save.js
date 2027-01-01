@@ -5,11 +5,15 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const api = window.vaultSave;
-  const S = { mode: "new", kind: "new", ownTitle: "", defPol: null, site: null, icons: new Map() };   // kind: new(새 로그인) | auto(방금 한 로그인) | update(비밀번호 바꾸기) | ask(AI 부탁) | edit
+  const S = { mode: "new", kind: "new", reason: "", ownTitle: "", defPol: null, site: null, icons: new Map() };   // kind: new(새 로그인) | auto(방금 한 로그인) | update(비밀번호 바꾸기) | ask(AI 부탁) | edit
 
   const setErr = (msg) => { const e = $("err"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); };
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
   const policy = () => (document.querySelector('input[name="pol"]:checked') || {}).value || "ask";
+  const UPDATE_WHY = {
+    retry: "비밀번호를 다시 입력했습니다. 앞에서 저장한 비밀번호를 이것으로 바꿉니다.",
+    fill: "아이디 없이 저장된 로그인이 있습니다. 거기에 이 아이디와 비밀번호를 저장합니다.",
+  };
   const POL_HINT = {
     always: "AI가 부탁하면 묻지 않고 입력합니다.",
     ask: "입력하기 전에 이 앱이 물어봅니다. [입력]을 눌러야 입력합니다.",
@@ -87,7 +91,7 @@
     const s = S.site, name = s ? s.name : "";
     const T = {
       auto: `${name} 로그인을 저장할까요?`,
-      update: `저장한 ${name} 비밀번호를 바꿀까요?`,
+      update: S.reason === "fill" ? `저장한 ${name} 로그인을 고칠까요?` : `저장한 ${name} 비밀번호를 바꿀까요?`,
       ask: name ? `${name} 로그인 저장` : "로그인 저장",
       new: name ? `${name} 로그인 저장` : "새 로그인",
       edit: S.ownTitle || (name ? `${name} 로그인` : "로그인"),
@@ -146,6 +150,7 @@
     if (!init) { setErr("저장 창을 열지 못했습니다. 창을 닫고 다시 시도하세요."); fit(); return; }
     S.mode = init.mode;
     S.kind = init.mode === "edit" ? "edit" : init.auto ? (init.auto_mode === "update" ? "update" : "auto") : init.from_tab ? "ask" : "new";
+    S.reason = init.auto_reason || "";
     S.site = init.site || null;
     S.defPol = init.default_policy in POL_HINT && typeof api.setDefaultPolicy === "function" ? init.default_policy : null;
     if (S.site && init.icon) S.icons.set(S.site.key, init.icon);
@@ -168,7 +173,7 @@
       $("ask-text").textContent = init.message || "AI가 이 로그인을 저장해 달라고 부탁했습니다.";
       show("ask", true); show("ask-warn", true);
     }
-    if (S.kind === "update") { $("why").textContent = "방금 다른 비밀번호로 로그인했습니다."; show("why", true); }
+    if (S.kind === "update") { $("why").textContent = UPDATE_WHY[S.reason] || "방금 다른 비밀번호로 로그인했습니다."; show("why", true); }
     show("never", auto);
     if (auto || S.kind === "ask") {
       //  사이트를 이미 안다 — 아이디 · 비밀번호만 보이고 나머지는 접어 둔다.
@@ -182,7 +187,8 @@
     $("cancel").textContent = S.mode === "edit" ? "닫기" : S.kind === "update" ? "바꾸지 않기" : "저장 안 함";
     drawHead();
     await drawSite();
-    const first = auto ? "save" : !$("hosts").value ? "hosts" : !v.username ? "username" : "password";
+    //  방금 한 로그인이면 [저장]부터 — 아이디를 못 본 로그인은 아이디 칸부터(#6921 · 비운 채 저장되면 어느 계정인지 모른다).
+    const first = auto ? (v.username ? "save" : "username") : !$("hosts").value ? "hosts" : !v.username ? "username" : "password";
     $(first).focus();
     if (typeof ResizeObserver === "function") { const ro = new ResizeObserver(() => fit()); ro.observe($("form-view")); ro.observe($("done-view")); }
     fit();
@@ -238,7 +244,7 @@
       //  저장했다 — 값 칸을 비우고 저장 위치를 보인다.
       for (const id of ["username", "password", "otp"]) $(id).value = "";
       const name = S.site ? S.site.name : "";
-      $("done-title").textContent = S.kind === "edit" ? "고친 내용을 저장했습니다" : S.kind === "update" ? `저장한 ${name} 비밀번호를 바꿨습니다` : `${name} 로그인을 저장했습니다`.trim();
+      $("done-title").textContent = S.kind === "edit" ? "고친 내용을 저장했습니다" : S.kind === "update" ? (S.reason === "fill" ? `저장한 ${name} 로그인을 고쳤습니다` : `저장한 ${name} 비밀번호를 바꿨습니다`) : `${name} 로그인을 저장했습니다`.trim();
       $("done-sub").textContent = $("head-sub").textContent;
       show("done-sub", !$("head-sub").classList.contains("hidden"));
       $("where").textContent = r.where || "";

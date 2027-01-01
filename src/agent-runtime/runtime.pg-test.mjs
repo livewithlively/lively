@@ -440,6 +440,23 @@ const T = {
     const r = await w.say("합계 내 줘"); await w.end(r.runId, blocked("s1")); const got = (await rows(`SELECT account FROM org_agent_run_segment WHERE run_id=$1 ORDER BY id`, [Number(r.runId.slice(1))])).map((x) => [x.account?.account.id, x.account?.why, x.account?.passed.length]);
     return [J(got) === J([["s1", "workspace", 0], ["s2", "workspace", 1]]), got];
   },
+  async "Y15a 계정을 배정한 뒤 호환되는 자산만 전달하고 필수 훅이 빠진 계정에서는 시작하지 않는다"() {
+    const launch=async refuse=>{
+      const w=world(), original=w.policy.resolvePolicy.bind(w.policy), seen=[];
+      w.policy.resolvePolicy=async i=>{
+        seen.push(i.boundHarness ?? null);
+        if (i.boundHarness && refuse) return {ok:false,code:"policy_denied",message:"필수 훅을 적용할 수 없습니다."};
+        const p=await original(i);
+        p.policy.kitHarness=i.boundHarness ?? null;
+        p.policy.instructions=i.boundHarness ? "맞는 스킬" : "임시 안내";
+        return p;
+      };
+      const r=await w.say("확인해 줘");
+      return {seen,runs:w.exec.of(r.runId).length,body:w.exec.of(r.runId)[0]?.policy.instructions,end:w.last(r.runId)?.kind};
+    };
+    const ok=await launch(false), denied=await launch(true);
+    return [J(ok.seen)===J([null,"claude"]) && ok.body==="맞는 스킬" && denied.runs===0 && denied.end==="failed",{ok,denied}];
+  },
   async "Y15 셸을 쓰는 실행인지 알려 준다 — 어느 컴퓨터에서 쓸 수 있는 계정인지를 그것으로 가린다"() {
     const plain = await running(), a = plain.w.asked.at(-1).builtin; const w = world(), real = w.policy.resolvePolicy.bind(w.policy); w.policy.resolvePolicy = async (i) => { const p = await real(i); p.policy.setup = { builtin: true, home: "own", model: null, effort: null, node: null, timeoutMin: null }; return p; }; await w.say("해 줘"); return [a === false && w.asked.at(-1).builtin === true, [a, w.asked.at(-1)]];
   },
@@ -705,6 +722,22 @@ const T = {
     try {
       const w = world(); const job = await w.work(); await w.done(job.runId, "점검했다"); const talk = await w.say("비밀 이야기", { actorRef: U2 }); await w.done(talk.runId, "답"); const see = async (m, admin = false) => Object.fromEntries((await store.seenRuns(m, { admin, open: false, limit: 50 })).map((r) => [`r${r.id}`, r.mine]));
       const boss = await see("u1"), asker = await see("u2"), other = await see("u3"), admin = await see("u9", true); return [boss[job.runId] === true && boss[talk.runId] === false && asker[talk.runId] === true && !(job.runId in asker) && Object.keys(other).length === 0 && admin[job.runId] === false && admin[talk.runId] === false, { boss, asker, other, admin }];
+    } finally { await itemsPool.query(`DELETE FROM agent WHERE key='liv'`); }
+  },
+  async "J19b 지난 예약의 실행 상태 조회도 같은 요청자·담당 권한을 확인하며 대화 내용은 읽어 오지 않는다"() {
+    await itemsPool.query(`DELETE FROM agent WHERE key='liv'`);
+    await itemsPool.query(`INSERT INTO agent(key,name,sponsor_member,created_by) VALUES ('liv','리브','u1','test')`);
+    try {
+      const w=world(),job=await w.work();
+      await w.done(job.runId,"돌려주면 안 되는 업무 결과");
+      const direct=await w.say("비공개 대화",{actorRef:U2});
+      await w.done(direct.runId,"내용");
+      const n=Number(job.runId.slice(1)), ids=[n,Number(direct.runId.slice(1))];
+      const check=(member,admin=false)=>store.seenRoutineStates(member,admin,ids);
+      const owner=await check("u1"),admin=await check("u9",true),other=await check("u3"),participant=await check("u2");
+      const matches=rows=>rows.length===1 && Number(rows[0].id)===n && rows[0].state==="done" &&
+        rows[0].agent_key==="liv" && !!rows[0].routine && !Object.keys(rows[0]).some(k=>!["id","state","agent_key","routine","cancel_requested_at"].includes(k));
+      return [matches(owner)&&matches(admin)&&!other.length&&!participant.length,{owner,admin,other,participant}];
     } finally { await itemsPool.query(`DELETE FROM agent WHERE key='liv'`); }
   },
   async "J20 밀린 일이 많은 대화에는 더 쌓지 않고 받은 표시도 남기지 않는다"() {

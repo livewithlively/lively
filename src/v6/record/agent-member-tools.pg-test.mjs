@@ -37,10 +37,10 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
   // ── M1 ──
   const asU2 = { prompt: "두리의 이름으로 돌린다", requester: "u2" }, a1 = await callIt(auto, "cron_set", { id: "agent-steals", action: "agent_headless", params: asU2, interval_sec: 3600 });
   const a1rest = await rest(auto, "POST", "/api/ui/cron", { id: "agent-steals", action: "agent_headless", params: asU2, interval_sec: 3600 }), a1inject = await callIt(auto, "cron_set", { id: "agent-injects", action: "agent_inject", params: { session: "box-u2", prompt: "해라" }, interval_sec: 3600 });
-  chk("★ M1 사람의 이름이나 세션으로 도는 정기 작업은 새로 걸지 못한다 — MCP 도 셸에서 부르는 REST 도 같다", has(a1, "사람의 이름이나 세션") && a1rest.status === 403 && has(a1inject) && !(await cron("agent-steals")) && !(await cron("agent-injects")), [a1.text, a1rest, a1inject.text]);
+  chk("★ M1 사람의 이름이나 세션으로 도는 정기 작업은 새로 걸지 못한다 — MCP 도 셸에서 부르는 REST 도 같다", has(a1, "사람의 이름이나 세션") && has(a1, "agent_duty_set") && a1rest.status === 403 && has(a1inject) && !(await cron("agent-steals")) && !(await cron("agent-injects")), [a1.text, a1rest, a1inject.text]);
   const a1ok = await callIt(auto, "cron_set", { id: "agent-refresh", action: "refresh_all", interval_sec: 7200, label: "코드 새로 받기" }), mine1 = await cron("agent-refresh");
   chk("M1 서버가 혼자 하는 정기 작업은 건다", a1ok.ok && mine1?.action === "refresh_all" && mine1.interval_sec === 7200, a1ok.text);
-  const h1 = await rest(u1, "POST", "/api/ui/cron", { id: "u1-job", action: "agent_headless", params: { prompt: "하나가 건 일", requester: "u1" }, interval_sec: 3600, enabled: false, label: "하나의 일" });
+  const h1 = await rest(u1, "POST", "/api/ui/cron", { id: "u1-job", action: "agent_headless", params: { prompt: "하나가 건 일", requester: "u1", agent_key: "plain" }, interval_sec: 3600, enabled: false, label: "하나의 일" });
   chk("★ M1 사람은 종전 그대로 건다", h1.status === 200 && (await cron("u1-job"))?.action === "agent_headless", h1);
   const bend = await callIt(auto, "cron_set", { id: "u1-job", params: asU2 }), turn = await callIt(auto, "cron_set", { id: "agent-refresh", action: "agent_headless", params: asU2 }), rename1 = await callIt(auto, "cron_set", { id: "u1-job", label: "이름만 바꿈", interval_sec: 7200 }), after1 = await cron("u1-job");
   chk("★ M1 있는 작업의 내용은 바꾸지 못하고 때 · 이름은 바꾼다 — 제가 건 서버 작업을 사람의 작업으로 바꾸지도 못한다", has(bend, "때 · 이름") && has(turn, "사람의 이름이나 세션") && rename1.ok && after1.label === "이름만 바꿈" && after1.interval_sec === 7200 && after1.params?.requester === "u1" && (await cron("agent-refresh")).action === "refresh_all", [bend.text, turn.text, rename1.text, after1]);
@@ -57,7 +57,7 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
 
   await define(W1, { key: "plain", routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "맡은 일을 살핀다" }] }); const beat = "agent:plain:daily", rhythm = async () => (await sql(W1, `SELECT cron_expr, enabled, last_status FROM org_cron WHERE id = $1`, [beat]))[0], was1b = await rhythm();
   const r1 = [await callIt(auto, "cron_set", { id: beat, cron_expr: "* * * * *" }), await callIt(auto, "cron_set", { id: beat, enabled: false }), await callIt(auto, "cron_run_now", { id: beat }), await callIt(auto, "cron_delete", { id: beat })], mix1 = await callIt(auto, "org_pipeline_run_now", { collector_ids: [], distill_job_ids: [beat] });
-  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && has(r1[3], "agent_define") && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
+  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && has(r1[3], "agent_duty_set") && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
   chk("★ M1 «지금 수집한 뒤 증류» 는 증류 작업만 돌린다 — 리듬의 번호를 섞어 넣어도 돌지 않는다", mix1.ok && J(mix1.json?.distill_after) === "[]", mix1.text.slice(0, 300));
 
   // ── M2 ──

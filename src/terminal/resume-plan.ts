@@ -36,6 +36,8 @@ export interface ResumePlanInput {
   harness: string;
   check: ResumeCheck;
   branch: ResumeBranch;
+  /** 이전 담당의 원본을 고를 수 있는 하네스 목록을 열지 않는다. */
+  protectedHistory?: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export interface ResumePlanInput {
  *     · claude + 박스 갈래: 종전에 확인 실패를 «없다» 로 접어 피커로 갔다 → 그대로 피커.
  */
 export function resumePlan(i: ResumePlanInput): ResumePlan {
+  if (i.protectedHistory) return i.mappedId && i.check !== "absent" ? { resume:i.mappedId } : {};
   if (!i.mappedId) return { resumePick: true };                        // ①
   if (i.check === "present") return { resume: i.mappedId };            // ②
   if (i.check === "absent") return {};                                 // ③ — 피커를 열지 않는다
@@ -76,7 +79,8 @@ export function freshInsteadOfPicker(plan: ResumePlan, body: unknown, mappedId?:
   return mappedId ? { resume: mappedId } : {};
 }
 
-function freshRequested(body: unknown): boolean {
+/** 방금 고른 설정으로 다시 여는 요청인가. */
+export function freshRequested(body: unknown): boolean {
   return !!body && typeof body === "object" && (body as { fresh?: unknown }).fresh === true;
 }
 
@@ -84,12 +88,13 @@ function freshRequested(body: unknown): boolean {
  * #6475 — codex resume <id> 는 그 대화에 마지막으로 적용된 모델·강도를 복원한다(0.178.0 실측).
  * 터미널에서 직접 바꾸거나 늦게 적용된 값은 세션 생성 때의 flags 와 다를 수 있다.
  * #5332 의 명시적 변경 재실행(fresh)은 이번 선택이 우선이다. 대화를 특정하지 못할 때도 기존 설정을 쓴다.
+ * #6933 — copied 는 문답만 옮겨 둔 사본이고 아직 그 사본으로 일한 적이 없다는 뜻이다. 사본에는 모델 기록이 없으므로 옮길 때 저장해 둔 값을 쓴다.
  */
 export function restoreModelPlan(
   session: { harness: string; kind?: string | null; flags: Record<string, string> },
-  plan: ResumePlan, body: unknown,
+  plan: ResumePlan, body: unknown, copied = false,
 ): { flags: Record<string, string>; remember: boolean } {
-  if (session.harness !== "codex" || normalizeSessionKind(session.kind) !== "human" || !plan.resume || freshRequested(body)) {
+  if (session.harness !== "codex" || normalizeSessionKind(session.kind) !== "human" || !plan.resume || freshRequested(body) || copied) {
     return { flags: session.flags, remember: true };
   }
   const flags = { ...session.flags };

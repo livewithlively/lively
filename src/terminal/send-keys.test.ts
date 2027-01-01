@@ -498,8 +498,8 @@ t("[43·N7·#4852] 노드 sendKeys · 로컬 주입 — 입력창을 보고 넣�
   //  무엇을 지키나(붙인 글만 · 설정 명령 빼고 · 던져도 안 던짐)는 session-first-prompt.test F4~F6 이 함수로 잰다. 여기는 두 실행부의 배선만.
   const caseBody = /case "sendKeys": \{([\s\S]*?)\n {4}\}/.exec(OPS_SRC)?.[1] ?? "";
   assert.ok(caseBody, "session-ops 의 sendKeys 갈래를 못 찾았다");
-  assert.match(caseBody, /await sendWhenInputReady\(id, text, paste\)/, "노드 sendKeys 가 입력창을 안 보고 친다");
-  assert.match(INJECT_SRC, /await sendWhenInputReady\(sessionId, text, paste\)/, "로컬 주입이 입력창을 안 보고 친다");
+  assert.match(caseBody, /await sendWhenInputReady\(id, text, input\)/, "노드 sendKeys 가 입력창을 안 보고 친다");
+  assert.match(INJECT_SRC, /await sendWhenInputReady\(sessionId, text, input\)/, "로컬 주입이 입력창을 안 보고 친다");
   for (const src of [caseBody, INJECT_SRC]) assert.doesNotMatch(src, /sendKeysToSession/, "화면을 안 보고 치는 길이 남았다");
 });
 

@@ -48,7 +48,7 @@ test("기본 프록시와 그 도구가 같은 앱의 개인 설정을 따른다
   assert.deepEqual(splitAppTools(writes, "google"), [], "구글 쓰기 도구 일괄 변경 범위는 늘리지 않는다");
 });
 
-test("기존·신규 연결에서 가져오기 중지를 바로 반영하되 수집과 사내 도구는 유지한다", async t => {
+test("가져오기를 끄면 기존·신규 연결과 수집이 멈추고 사내 도구는 유지된다", async t => {
   // 실제 등록·호출·계정 선택을 거친다. 주소는 외부 통신을 할 수 없으며,
   // 수집 호출은 개인 신원이 없어서 서명 전에 끝난다.
   const url = "http://example.invalid/no-request";
@@ -62,9 +62,9 @@ test("기존·신규 연결에서 가져오기 중지를 바로 반영하되 수
     if (/FROM org_app\b/.test(sql)) {
       assert.match(sql, /source->>'kind'\s*=\s*'builtin'/);
       assert.match(sql, /tenant_id/);
-      assert.equal(args[0], "connect");
+      assert.deepEqual(args[0], ["connect"]);
       switches++;
-      return { rows: enabled == null ? [] : [{ enabled, status: "active" }] };
+      return { rows: enabled == null ? [] : [{ id: "connect", enabled, status: "active" }] };
     }
     if (/FROM org_tool\b/.test(sql)) return { rows: [remote, { ...remote, name: "office_lookup" }] };
     if (/FROM org_mcp_server\b/.test(sql)) {
@@ -103,10 +103,11 @@ test("기존·신규 연결에서 가져오기 중지를 바로 반영하되 수
   await assert.rejects(runHttpProxyTool(remote as OrgTool, {}, actor.userId), /꺼져/);
   for (const { name } of services) await assert.rejects(callProxyTool(name, "search", {}, null), /꺼져/, name);
   const before = switches;
-  for (const { name } of services) await assert.rejects(callProxyToolForCollect(name, "search", {}, null), /개인 신원/, name);
-  assert.equal(switches, before, "수집은 직접 사용 스위치를 보지 않는다");
+  for (const { name } of services) await assert.rejects(callProxyToolForCollect(name, "search", {}, null), /꺼져/, name);
+  assert.equal(switches - before, services.length, "수집도 호출 직전에 웍스의 허용을 다시 확인한다");
   remote.auth_kind = null;
   enabled = true;
+  for (const { name } of services) await assert.rejects(callProxyToolForCollect(name, "search", {}, null), /개인 신원/, name);
   assert.deepEqual([...(await register()).keys()], all);
   assert.deepEqual(await shared(), all);
   for (const name of googleServers) {

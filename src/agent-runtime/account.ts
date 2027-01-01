@@ -2,6 +2,7 @@
 //  · 고르는 차례는 ai-accounts/choose 가 정한다: 요청자의 계정 → 이 에이전트에 할당된 개인 계정 → 워크스페이스 계정.
 //  · 할당은 계정 주인 본인이 한다 — 그 순간이 동의라 다시 묻지 않는다. 해제는 주인이나 그 에이전트의 책임자 · 관리자가 한다.
 //  · 한도 · 로그인 끊김은 실행이 그 까닭으로 끝났을 때 계정에 적고(note), 다음 실행을 띄우기 전에 본다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { linkedSource } from "../ai-runs/plan.js";
@@ -14,7 +15,7 @@ import { aiAccountOf, askerOf, blockFrom, NO_SURFACE, READY, refused, runRefOf, 
 export interface AccountDeps {
   picker: AccountPicker;
   /** 사람 홈 없이 에이전트를 띄울 자리가 있는 배포인가. */
-  surface(): Promise<boolean>;
+  surface(remote: boolean): Promise<boolean>;
   /** 이 에이전트가 어느 회사의 모델로, 누구의 컴퓨터에서 도나. */
   runsOn(agentKey: string | null, target?: AccountTarget): Promise<{ provider: Provider; modelUnset: boolean; place: Ask["place"] }>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
@@ -73,7 +74,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     if (x.bound && x.bound.provider !== provider) {
       return none({ available: false, code: "use_not_allowed", message: "모델이 바뀌어 이전 실행을 이어갈 수 없습니다. 새로 요청해 주세요.", fix: null, until: null });
     }
-    const surface = await d.surface().catch(() => null);
+    const surface = await d.surface(builtin !== false && !!at.place).catch(() => null);
     if (surface !== true) return none(surface === false ? NO_SURFACE : UNSURE);
     // 기본 에이전트에게 직접 보낸 메시지에만 적용한다. 첫인사는 실행 전이라 builtin이 아직 없다.
     const autoPersonal = at.modelUnset && !x.bound && builtin !== false && x.requester?.trigger === "message"
@@ -103,7 +104,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
   }
   /** 예전에 지정해 둔 것 가운데 이 사람의 것을 지운다 — 새로 할당했거나 해제했다. 구독을 지정해 둔 에이전트는 API 키로 넘어가지 않았으므로, 지정이 없어진 뒤에도 관리자가 켜기 전까지 그대로 둔다. */
   const forgetOld = async (c: Db, agentKey: string, owner: string, actor: string): Promise<boolean> => {
-    if (!(await c.query(`DELETE FROM org_agent_account WHERE agent_key=$1 AND account->>'memberId'=$2`, [agentKey, owner])).rowCount) return false;
+    if (!(await dataStores.agents(c).query(`DELETE FROM org_agent_account WHERE agent_key=$1 AND account->>'memberId'=$2`, [agentKey, owner])).rowCount) return false;
     if ((await store.keysSetting(agentKey, c)) === null) await store.setKeys(c, agentKey, false, actor);
     return true;
   };
@@ -163,7 +164,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       //  그 사이 에이전트의 모델을 다른 회사 것으로 바꿨어도 도는 실행은 끝까지 둔다 — 그 계정을 쓸 자격만 본다.
       const a = aiAccountOf(x.account), q = { ...ask, provider: x.account.provider };
       if (!(await d.picker.entitled(a, q))) return "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
-      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 일에 쓰던 AI 계정이 다른 계정으로 바뀌어 멈췄어요.";
+      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 작업에 쓰던 AI 계정이 다른 계정으로 바뀌어 작업을 멈췄습니다. 다시 실행해 주세요.";
     },
     async note(account, o) {
       const b = blockFrom(o, d.now());

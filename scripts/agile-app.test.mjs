@@ -316,7 +316,7 @@ if (M) {
 {
   const APPS = code(read("web/v2/apps.ts"));
   const row = (APPS.match(/\{ key: 'agile',[^\n]*\}/) || [""])[0];
-  ok(/route: 'agile'/.test(row) && /kind: 'native'/.test(row) && /icon: 'agile'/.test(row) && /title: '애자일'/.test(row) && /needs: 'agile'/.test(row), "S1 앱 표에 애자일 앱 한 줄(주소 agile · native · 아이콘 agile · 제 스위치)", row.slice(0, 120));
+  ok(/route: 'agile'/.test(row) && /kind: 'native'/.test(row) && /icon: 'agile'/.test(row) && /title: '계획'/.test(row) && /needs: 'agile'/.test(row), "S1 앱 표에 애자일 앱 한 줄(주소 agile · native · 아이콘 agile · 제 스위치)", row.slice(0, 120));
   let pkg = null;
   try { pkg = JSON.parse(read("apps/builtin/agile/lively-app.json")); } catch { /* 아래 단언이 빨간불 */ }
   ok(!!pkg && pkg.id === "agile" && pkg.system?.renderer === "agile" && pkg.system?.route === "#/agile" && pkg.instances?.project === "global" && pkg.instances?.multiplicity === "single", "S2 빌트인 패키지 — 전역 · 하나 · 렌더러 agile · 주소 #/agile", pkg && pkg.system);
@@ -357,8 +357,8 @@ if (M) {
   ok(!!pkg && planTools.every((t) => pkg.permissions?.tools?.includes(t)), "S9 빌트인 패키지의 도구 목록에 계획 도구 열이 다 있다", pkg && planTools.filter((t) => !pkg.permissions?.tools?.includes(t)));
   //  계획 항목에서 세션 열기 — 세션은 홈 입력창과 같은 길(spawnSession)로 열고, 그 프로젝트를 «이 항목에서 연 세션» 으로 잇는다.
   const sess = (UI.match(/async function openItemSession[\s\S]*?\n\}/) || [""])[0];
-  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '@lively\/shell'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : \{\}\) \}\)/.test(sess)
-    && /pickRunNode\(b, /.test(sess) && /if \(node === null/.test(sess)
+  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '@lively\/shell'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : node \? \{ run: node \} : \{\}\) \}\)/.test(sess)
+    && /pickTaskRun\(/.test(sess) && /pickRunNode\(b, /.test(sess) && /if \(node === null/.test(sess)
     && /\/links`, \{ add_project_ids: \[pid\], via: 'session' \}/.test(sess) && /location\.hash = '#\/s\/'/.test(sess) && /openItemSession\(/.test(UI.replace(sess, "")),
     "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트 · #6023 먼저 실행 컴퓨터를 묻고 그만두면 멈춘다) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
   //  옮겨 온 화면은 이름마다 aj- 가 붙는다(h() 가 붙인다) — 찾는 쪽 글이 이름을 맨 채로 적으면 null 이라 화면이 통째로 죽는다(2026-12-09 프리뷰에서 실측).
@@ -552,7 +552,10 @@ if (M) {
   //  계획 칸의 차례 — 주기(날짜) 줄 → 집중할 것 → 한눈에(지표) → 보기 고르기 → 보기
   const rp = fnOf(PL, "renderPlan");
   const at = (re) => { const m = rp.search(re); return m < 0 ? Infinity : m; };
-  const ord = [at(/class: 'aj-bar' \}, cycleNav\(/), at(/aj-pl-focus/), at(/aj-pl-sum/), at(/aj-pl-viewbar/), at(/tableView\(items\)/)];
+  const ord = [at(/class: 'aj-bar' \}, cycleNav\(/), at(/aj-pl-focus/), at(/aj-pl-sum/), at(/aj-pl-viewbar/), at(/tableView\(shown\)/)];
+  ok(/shown = related\?\.only \? related\.related : items/.test(rp) &&
+    ['tableView(shown)', 'peopleGroups(shown)', 'goalGroups(shown)', 'boardView(shown, cycle, !filtered)'].every(call => rp.includes(call)),
+    "P5 프로젝트나 과업으로 거르면 네 가지 보기 모두 연결된 항목만 표시한다");
   ok(ord.every((v, k) => v < Infinity && (k === 0 || ord[k - 1] < v)), "P5 계획 칸 차례: 주기 줄 → 집중할 것 → 한눈에 → 보기 고르기 → 보기", ord);
   //  보드 칸에 색을 칠하지 않는다(스크럼 팀 보기와 같은 종이)
   const plCss = (read("apps/builtin/agile/ui/agile.css").match(/\.aj-pl-col[^{]*\{[^}]*\}/g) || []).join("\n");
@@ -574,7 +577,8 @@ if (M) {
   ok(/priorityPill\(x\.priority\)/.test(meta) && !/priority !== 'normal'/.test(PL), "Q4 항목 곁말의 우선순위 알약은 셈(priorityPill)대로 — 보통을 빼지 않는다", meta.match(/[^\n]*priority[^\n]*/)?.[0]);
   eq([...(SR.match(/var TABS[^\n]*/)?.[0] ?? "").matchAll(/key: '([a-z]+)', id: '[A-Za-z]+', label: '([^']+)'/g)].map((m) => [m[1], m[2]]), [["plan", "계획"], ["scrum", "스크럼"], ["retro", "회고"], ["backlog", "백로그"]],
     "BL1 탭 차례: 계획 · 스크럼 · 회고 · 백로그(백로그가 회고보다도 오른쪽)");
-  ok(/function navTab\(t: string\): void \{ location\.hash = '#\/agile' \+ \(t === 'plan' \? '' : '\/' \+ t\); \}/.test(SR), "BL1 #/agile 의 기본 화면은 계획 · 백로그는 #/agile/backlog");
+  ok(SR.includes("function navTab(t: string): void { location.hash = keepWorkInPlan('#/agile' + (t === 'plan' ? '' : '/' + t), P.params); }") &&
+    PL.includes("return keepWorkInPlan(") && PL.includes("cur?.params);"), "BL1 #/agile 의 기본 화면은 계획 · 백로그는 #/agile/backlog · 현재 프로젝트를 유지");
   const app = fnOf(PL, "renderAgileApp"), show = fnOf(SR, "showAgile");
   ok(/const tab = tabOf\(segs\);/.test(app) && /t === 'backlog'/.test(fnOf(PL, "tabOf")) && /renderBacklog: async \(host, p\) =>/.test(app), "BL2 들머리가 backlog 탭을 고르고 백로그 그리기를 틀에 넘긴다", app.match(/const tab[^\n]*/)?.[0]);
   ok(/if \(tab === 'backlog'\) \{ await hooks\.renderBacklog\(\$\('#aj-backlogView'\), params\);/.test(show) && /if \(tab === 'plan'\) \{ await hooks\.renderPlan\(\$\('#aj-planView'\), params\);/.test(show),
@@ -588,7 +592,7 @@ if (M) {
   ok(/\/api\/ui\/record\/plan\?backlog=true/.test(rb) && /backlogStackers\(/.test(rb) && /backlogFilter\(/.test(rb) && /backlogCounts\(items, today\)/.test(rb) && /pickTargetCycle\(/.test(rb) && /backlogMove\(/.test(rb) && /backlogUseLanes\(/.test(rb) && /backlogAge\(/.test(rb) && /itemModalFor\(params, \{/.test(rb) && /itemModalFor\(params, \{/.test(rp),
     "BL6 백로그 화면은 plan_board {backlog:true} 를 읽고 셈을 모듈에서 가져다 쓰며 계획 탭과 같은 항목 모달을 연다");
   const put = fnOf(PL, "putInCycle");
-  ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(put) && /label: '계획에서 보기', run: \(\) => go\(`#\/agile\?c=\$\{c\.id\}`\)/.test(put) && /putInCycle\(xs, target, btn\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
+  ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(put) && put.includes("label: '계획에서 보기', run: () => go(href({ c: String(c.id) }, ''))") && /putInCycle\(xs, target, btn\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
   ok(!/owner/.test(put), "BL7 주기에 넣을 때 맡은 쪽은 건드리지 않는다(비어 있으면 빈 채로 계획 탭으로 간다)", put.match(/[^\n]*owner[^\n]*/)?.[0]);
   ok(/post\('\/api\/ui\/record\/plan\/items', \{ id: ch\.id, sort: ch\.sort \}\)/.test(rb) && !/priority:/.test(rb) && !/clear: \['priority'\]/.test(rb), "BL8 끌어다 놓기는 셈이 돌려준 차례(sort)만 보낸다(우선순위는 안 바꾼다)");
   ok(/if \(!changes\.length \|\| bl\.busy\) return;/.test(rb) && /catch \(err\) \{ toast\('[^']+못했어요\. ' \+ errText\(err\), true\); \}[\s\S]{0,260}await renderBacklog\(cur\.host, cur\.params\); \} finally \{ bl\.busy = false; \}/.test(rb) && /if \(bl\.busy\) \{ e\.preventDefault\(\); return; \}/.test(rb) && /bl\.drag = null;[^\n]*\n\s*swapKids\(host, kids/.test(rb),
@@ -596,7 +600,7 @@ if (M) {
   ok(/const here = \(\): boolean => bl\.drag != null && String\(items\.find\(\(x\) => x\.id === bl\.drag\)\?\.created_by \?\? ''\) === c\.key;/.test(rb) && /'dragover', \(e: DragEvent\) => \{\s*if \(!here\(\)\) return;\s*e\.preventDefault\(\);/.test(rb) && /if \(id == null \|\| !here\(\)\) return;/.test(rb),
     "BL8 다른 사람 칸 위에서는 놓기를 받지 않는다(dragover 를 막지 않아 브라우저가 놓을 수 없음을 보인다)");
   ok(/cur\?\.tab === 'backlog' && bl\.drag != null/.test(PL), "BL8 끌기 상태는 백로그 탭의 다시 읽기만 멈춘다(계획 탭은 그대로)");
-  ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && /href: '#\/agile\/backlog' \}, '백로그에서 보기'/.test(rp) && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
+  ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && rp.includes("href: href({}, 'backlog') }, '백로그에서 보기'") && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
   ok(/label: '백로그\(주기에 추가하지 않음\)'/.test(PL) && /el\('span', \{\}, cy \? cy\.title : '백로그'\)/.test(PL), "BL9 항목 모달의 주기 첫 칸과 머리의 주기 자리도 «백로그»");
   //  스크럼 · 회고는 메뉴에 한 줄 더하기만 — 있던 항목과 그 차례는 그대로다.
   const labels = (src) => [...src.matchAll(/label: ([^,]+?), (?:kbd|danger|disabled|run)/g)].map((m) => m[1].trim());
@@ -716,7 +720,7 @@ if (M) {
   ok(/more: x \? itemHasMore\(x\) : false/.test(imf) && /moreBody\.hidden = !e\.more;/.test(dr) && /'aria-expanded': String\(e\.more\)/.test(dr) && /const moreKids: unknown\[\] = \[el\('div', \{ class: 'aj-md-s aj-pl-grid2' \}, field\('이어진 목적', goalSel\), measureSel \? field\('움직이려는 지표', measureSel\) : null\)\];/.test(dr) && /moreKids\.push\([^\n]*'실행'/.test(dr) && /moreKids\.push\([^\n]*'스크럼에 적힌 줄'/.test(dr) && /const moreBody = el\('div', \{ class: 'aj-md-moreb', id: 'aj-md-more' \}, \.\.\.moreKids\)/.test(dr),
     "MD14 [더 보기] 에 목적 · 지표 · 실행 · 스크럼 줄 · 몇 주기째를 접는다 — 하나라도 값이 있으면 펼친 채 연다(셈 itemHasMore)");
   ok(/const link = \(body: Record<string, unknown>, done: string\): void => \{ void post\(`\$\{ITEM_URL\}\/\$\{id\}\/links`, body\)\.then\(\(\) => \{ toast\(done\); void reloadEd\(e\); \}/.test(dr), "MD14 실행 잇기 · 떼기는 저장과 따로 바로 보낸다(고치던 칸은 그대로)");
-  ok(/const step = \(dir: 'prev' \| 'next'\): void => \{ const to = stepItems\(e\.ctx\.order\(\), id\)\[dir\]; if \(to != null\) tryClose\(href\(\{ i: String\(to\), new: null \}\)\); \};/.test(dr) && /order: \(\) => planOrder\(view, items, backlog\)/.test(rp) && /order: \(\) => shownOrder/.test(rb) && /shownOrder = cols\.flatMap\(\(c\) => c\.items\.map\(\(x\) => x\.id\)\);/.test(rb),
+  ok(/const step = \(dir: 'prev' \| 'next'\): void => \{ const to = stepItems\(e\.ctx\.order\(\), id\)\[dir\]; if \(to != null\) tryClose\(href\(\{ i: String\(to\), new: null \}\)\); \};/.test(dr) && /order: \(\) => planOrder\(view, shown, filtered \? \[\] : backlog\)/.test(rp) && /order: \(\) => shownOrder/.test(rb) && /shownOrder = cols\.flatMap\(\(c\) => c\.items\.map\(\(x\) => x\.id\)\);/.test(rb),
     "MD15 [앞 항목] [다음 항목] 은 지금 화면에 보이는 차례(보기 방식 · 거르기 포함)로 넘긴다(셈 stepItems · planOrder)");
   ok(/const delB = canRemove \? chipBtn\('삭제', \(\) => \{ closeMenu\(\); e\.ask = \{ kind: 'remove', then: null, away: false \}; e\.paint\(\); \}, 'aj-md-del'\) : null;/.test(dr) && /class: 'aj-md-foot' \}, delB, menuBtn \? el\('span', \{ class: 'aj-md-menuw' \}, menuBtn, menu\) : null,/.test(dr) && /\.aj-chip\.aj-md-del \{[^}]*border-color: transparent; background: transparent; color: var\(--red\); \}/.test(mdCss),
     "MD16 [삭제] 는 [⋯] 밖 아래 줄 왼쪽에(조용한 빨간 글씨) · 누르면 확인 창으로 한 번 더 묻는다");

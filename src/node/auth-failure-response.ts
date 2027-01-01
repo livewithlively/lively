@@ -17,6 +17,7 @@
 //  ② **큐에 남은 같은 크론의 위탁을 정리한다** — 안 그러면 이미 쌓인 것들이 줄줄이 401 로 죽으며
 //     실패 세션을 또 만든다. 레인만 끊었으면 **그 계정의 위탁만** 걷는다.
 //  ③ **알린다** — 쿨다운으로 폭탄을 막되(9레인이 동시에 죽는다), 첫 건은 반드시 나간다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { sendBoxAlert } from "../ops/alerts.js";
@@ -105,7 +106,7 @@ export interface AuthFailureOutcome {
  * ⚠ last_summary 는 건드리지 않는다 — 거기 마지막 실행의 원인 진단이 들어 있다.
  */
 async function stopCron(jobId: string, reason: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_cron SET enabled=false, auto_disabled_at=now(), auto_disabled_reason=$2, updated_at=now()
       WHERE id=$1 AND enabled=true`, [jobId, reason]);
   return (r.rowCount ?? 0) > 0;
@@ -127,7 +128,7 @@ export const TASK_SEEN_TABLES = ["org_distiller_seen", "org_stranded_seen", "org
 async function releaseSeen(taskIds: number[]): Promise<void> {
   if (!taskIds.length) return;
   for (const table of TASK_SEEN_TABLES) {
-    try { await itemsPool.query(`DELETE FROM ${table} WHERE task_id = ANY($1::bigint[])`, [taskIds]); }
+    try { await dataStores.brain(itemsPool).query(`DELETE FROM ${table} WHERE task_id = ANY($1::bigint[])`, [taskIds]); }
     catch (e) { logger.warn({ err: (e as Error)?.message, table }, "자격 실패 — 취소한 위탁의 판정 기록 해제 실패"); }
   }
 }
@@ -140,7 +141,7 @@ async function cancelQueuedForCron(jobId: string): Promise<number> {
   // ⚠ LIKE 패턴이 아니라 **접두 일치**로 판정한다. 잡 id 에는 `_`(refresh_all·map_unmapped …)가 흔한데
   //  LIKE 에서 `_` 는 임의 1글자 와일드카드라, `cron:map_unmapped#…` 패턴이 `cron:mapXunmapped#…` 까지 잡는다
   //  — **남의 크론이 낸 대기 위탁을 취소할 수 있다**(#1675 리뷰). split_part 로 레인을 떼고 정확히 비교한다.
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now(),
             error=COALESCE(error,'') || $2
       WHERE status='queued' AND split_part(requester_session, '#', 1) = $1 RETURNING id`,
@@ -264,7 +265,7 @@ async function loadJobRunner(jobId: string): Promise<JobRunnerInfo | null> {
 async function stopLanes(table: LaneTable, lane: string, requester: string, reason: string): Promise<string[]> {
   //  테스트 seam·호출부 실수로 맵 밖 문자열이 와도 식별자로 쓰지 않는다.
   if (!(Object.values(LANE_TABLES) as string[]).includes(table)) throw new Error(`업무 테이블이 아님: ${String(table)}`);
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     //  last_summary 는 **병합**한다 — 마지막 실행의 진단을 지우지 않는다(stopCron 이 last_summary 를 안 건드리는 이유와 같다).
     //  auto_disabled 표식은 이 레인이 꺼져 있어도 자기 몫을 계속 맡게 하고(apps/builtin/distill/server/distill/lanes 의 isAutoDisabledLane),
     //   «자격 실패로 꺼진 레인» 과 «사람이 끈 레인» 을 가를 재료를 남긴다 — 레인 화면은 아직 이 표식을 읽지 않는다(`grep -rn auto_disabled web/`).
@@ -288,7 +289,7 @@ async function stopLanes(table: LaneTable, lane: string, requester: string, reas
 
 /** 같은 크론이 낸 대기 위탁 중 **그 계정의 것만** 걷는다(레인 격리판 ②). 걷은 위탁의 판정 기록도 되돌린다(releaseSeen). */
 async function cancelQueuedForRequester(jobId: string, requester: string): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now(),
             error=COALESCE(error,'') || $3
       WHERE status='queued' AND split_part(requester_session, '#', 1) = $1 AND requester = $2 RETURNING id`,

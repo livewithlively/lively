@@ -127,6 +127,27 @@ export async function tmuxViaRoute(args: string[], via: { transport: BrokerTrans
   return out.stdout;
 }
 
+/** 값을 하나 먹는 new-session 옵션(tmux 3.x `cmd_new_session_entry`). */
+const NEW_SESSION_VALUE_OPTS = new Set(["-c", "-e", "-f", "-F", "-n", "-s", "-t", "-x", "-y"]);
+/**
+ * (순수) 중계로 보내는 새 세션 명령의 인자 수를 줄인다(#6933) — `-e 이름=값` 두 칸을 `-e이름=값` 한 칸으로 붙인다. tmux 는 둘을 같게 읽는다.
+ *  관리형 서버의 브로커는 인자가 64개를 넘거나 한 인자가 4,096자를 넘으면 명령을 거절한다(lvly-cloud `sessionbroker.validateTmuxArgv`).
+ *  대화별 설정이 붙은 코덱스 이어 열기는 붙이지 않으면 64개를 넘어 열리지 않는다.
+ *  옵션 구간은 첫 비옵션 인자에서 끝난다. 그 뒤는 판의 명령이라 같은 글자가 있어도 그대로 둔다.
+ */
+export function relayArgv(args: readonly string[]): string[] {
+  if (args[0] !== "new-session") return [...args];
+  const out = ["new-session"];
+  let i = 1;
+  while (i < args.length && args[i]!.startsWith("-") && args[i] !== "-" && args[i] !== "--") {
+    const opt = args[i++]!;
+    if (!NEW_SESSION_VALUE_OPTS.has(opt) || i >= args.length) out.push(opt);
+    else if (opt === "-e") out.push(opt + args[i++]);
+    else out.push(opt, args[i++]!);
+  }
+  return [...out, ...args.slice(i)];
+}
+
 /**
  * tmux 호출 계수 창 크기 (#2600 T2 d4). 이 값마다 «어느 테넌트에 어떤 동사를 몇 번» 표를 로그로 낸다.
  *
@@ -153,7 +174,7 @@ export async function tmux(args: string[]): Promise<string> {
     const rows = tmuxCensus.record(tenantSlug(), tmuxSessionOf(args).verb, censusSite(new Error().stack));
     if (rows) logger.info({ tmuxCensus: { window: TMUX_CENSUS_EVERY, rows } }, "tmux 호출 계수(창)");
   } catch { /* 계수 때문에 tmux 가 실패하면 안 된다 */ }
-  //  #2600 T2 (d) d2 — 플래그가 `on` 이고 길이 있을 때만 코어 직접 경로. 아니면 아래 종전 경로가 **한 바이트도** 안 바뀐다.
+  //  #2600 T2 (d) d2 — 플래그가 `on` 이고 길이 있을 때만 코어 직접 경로. 아니면 아래 종전 경로다(중계로 보낼 때 새 세션의 환경값을 붙여 쓰는 것만 다르다 — `relayArgv`).
   const via = tmuxRouteTransport();
   if (via) return tmuxViaRoute(args, via);
   //  #4931 — 노드(멤버 PC)면 세대 규칙으로(새 세션 = 고정판 전용 소켓 · 옛 세션 = 그 세션이 사는 서버). 노드 에이전트가 부팅에서
@@ -161,7 +182,7 @@ export async function tmux(args: string[]): Promise<string> {
   if (muxGenerationsActive()) return muxTmux(args, { timeoutMs: TMUX_LOCAL_TIMEOUT_MS, env: TMUX_ENV });
   const relay = tmuxExecArgv();
   const [bin, ...prefix] = relay.length ? relay : [TMUX_BIN];
-  const { stdout } = await execFileAsync(bin!, [...prefix, ...args], { timeout: tmuxTimeoutMs(relay), env: TMUX_ENV });
+  const { stdout } = await execFileAsync(bin!, [...prefix, ...(relay.length ? relayArgv(args) : args)], { timeout: tmuxTimeoutMs(relay), env: TMUX_ENV });
   return stdout;
 }
 export async function tmuxQuiet(args: string[]): Promise<void> { try { await tmux(args); } catch { /* 비치명 */ } }

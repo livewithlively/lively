@@ -1,6 +1,6 @@
 // 대화 · 실행 코어의 순수 판정(#6667) — 번호 · 상한 · 고른 답 검사 · 이어 가도 되나 · 보낼 말 짓기 · 답의 범위 · 다시 보내기 간격. DB · 실행기를 모른다.
 import {
-  mayCarryContext, sameAudience,
+  manualWake, mayCarryContext, sameAudience,
   type AccountRef, type ApprovalChoice, type AttachmentRef, type Audience, type ChoiceOption, type ChoicePayload, type ContextLine, type OutboundKind, type Requester, type RunMode, type RunPolicy,
 } from "./contract.js";
 import { sameAccount } from "./account-plan.js";
@@ -108,7 +108,7 @@ export function outputOf(output: Audience, place: Audience, requesterMember: str
 export const isNarrower = (visible: Audience, place: Audience): boolean => !sameAudience(visible, place);
 
 // ── 앞에서 오간 말 ──
-export interface PastRun { requesterName: string; prompt: string; answer: string | null; audience: Audience; visibleTo: Audience | null; mode: RunMode; ended: boolean }
+export interface PastRun { requesterName: string; prompt: string; answer: string | null; audience: Audience; visibleTo: Audience | null; mode: RunMode; ended: boolean; /** 다른 에이전트가 답했으면 그 이름. */ by?: string }
 const PAST_RUNS_MAX = 12;
 const PAST_CHARS_MAX = 24_000;
 /** 메신저가 준 앞 글도 최근 것부터 예산만큼(줄 수는 규약이 막지만 글자는 아니다). */
@@ -132,7 +132,7 @@ export function pastLines(past: readonly PastRun[], place: Audience): ContextLin
     const size = r.prompt.length + answer.length;
     if (size > left) break;
     left -= size;
-    out.unshift({ who: r.requesterName, standing: "member", text: r.prompt }, { who: "나", standing: "self", text: answer });
+    out.unshift({ who: r.requesterName, standing: "member", text: r.prompt }, r.by ? { who: r.by, standing: "agent", text: answer } : { who: "나", standing: "self", text: answer });
   }
   return out;
 }
@@ -150,6 +150,7 @@ const PLACE: Readonly<Record<Audience["scope"], string>> = { person: "이 사람
 
 export interface PromptInput { kind: "followup" | "choice" | "approval"; text: string }
 export interface ComposeInput {
+  eventId?:string | null;
   requester: Requester; audience: Audience; mode: RunMode; text: string; attachments: readonly AttachmentRef[]; past: readonly ContextLine[]; inputs: readonly PromptInput[]; nowText: string;
   /** 대화의 말이 아니라 맡긴 일이면 그 할 일. placed = 답이 올라갈 대화가 있나(없으면 실행 기록에만 남는다). */
   work?: { title: string; text: string; placed: boolean; /** 답을 부르는 쪽이 전하는 일이면 그 자리를 적은 말. */ handed?: string } | null;
@@ -163,8 +164,10 @@ const WAKE: Readonly<Partial<Record<Requester["trigger"], (who: string, appId: s
 export function composePrompt(i: ComposeInput): string {
   const who = i.requester.actor, w = i.work ?? null;
   const files = i.attachments.map((f) => cleanName(f.name));
+  const reason = manualWake(i.requester,i.eventId) ? "관리자가 화면에서 지금 깨웠다."
+    : WAKE[i.requester.trigger]?.(cleanName(who.displayName), i.requester.appId, i.text.trim() !== "") ?? "맡은 일로 깨어났다.";
   return [
-    w ? `${WAKE[i.requester.trigger]?.(cleanName(who.displayName), i.requester.appId, i.text.trim() !== "") ?? "맡은 일로 깨어났다."} 지금 ${i.nowText}(KST).` : `${cleanName(who.displayName)}(${STANDING[who.standing]})의 요청이다. 지금 ${i.nowText}(KST).`,
+    w ? `${reason} 지금 ${i.nowText}(KST).` : `${cleanName(who.displayName)}(${STANDING[who.standing]})의 요청이다. 지금 ${i.nowText}(KST).`,
     w && !w.placed ? w.handed ?? "네 답은 이 실행의 기록에 남고 책임자가 본다." : `네 답은 이 대화에 올라간다. ${PLACE[i.audience.scope]}${i.audience.hasExternal ? "(다른 조직 사람도 볼 수 있다)" : ""}.`,
     w ? `\n## 이번에 할 일 — ${cleanName(w.title)}\n${w.text.trim()}` : "",
     //  맡긴 쪽(사람 · 앱)의 말은 부탁이다. 신호로 온 글은 누구나 쓸 수 있다 — 할 일은 위의 것이고 이것은 자료다.

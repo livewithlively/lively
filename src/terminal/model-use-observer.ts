@@ -1,6 +1,7 @@
 // #6336 — control의 sent는 접수일 뿐이다. 요청 뒤 새로 적힌 하네스 사실만 사용 기억으로 승격한다.
 // 대기열이 HTTP의 8초 대기를 넘겨도 관측은 계속하며, 새 전환 요청은 같은 세션의 옛 관측을 취소한다.
 import { rememberUsedModel } from "./last-used-model.js";
+import type { ByteReader } from "./harness-io/window.js";
 
 interface Cursor { key: string; offset: number }
 interface ReadResult { cursor: Cursor; lines: string }
@@ -58,10 +59,12 @@ const modelMatches = (actual: string | undefined, want: string): boolean => {
   return slug === want || (['opus', 'sonnet', 'haiku', 'fable'].includes(want) && slug.startsWith(want + '-'));
 };
 
-/** 대화창과 같은 검증된 대화 좌표/파일 관문을 재사용한다. 한 번에 최대 256KiB, 반 줄은 다음 관측으로 남긴다. */
-async function readUse(id: string, nodeId: string, cursor: Cursor | null): Promise<ReadResult | null> {
-  const { readAlignedWindow, prefetchReader } = await import("./harness-io/window.js");
+/** 하네스가 남긴 대화 원문. key 는 대화 번호다. */
+export interface WrittenTalk { key: string; size: number; read<T>(fn: (r: ByteReader) => Promise<T>): Promise<T> }
+/** 대화창과 같은 검증된 대화 좌표/파일 관문을 재사용한다. */
+export async function openTalk(id: string, nodeId: string): Promise<WrittenTalk | null> {
   if (nodeId) {
+    const { prefetchReader } = await import("./harness-io/window.js");
     const { nodeSessionMapFor } = await import("../sessions/session-state.js");
     const { nodeRpc } = await import("../node/registry.js");
     const { nodeTranscriptSize, readNodeTranscriptRange } = await import("./node-chat-transcript.js");
@@ -70,17 +73,21 @@ async function readUse(id: string, nodeId: string, cursor: Cursor | null): Promi
     const o = { nodeId, sessionId: id, threadId: mapped.conv_uuid, rpc: nodeRpc };
     const size = await nodeTranscriptSize(o);
     if (size === null) return null;
-    const key = mapped.conv_uuid;
-    const start = !cursor ? Math.max(0, size - 256 * 1024) : cursor.key === key ? Math.min(cursor.offset, size) : 0;
-    const win = await readAlignedWindow(prefetchReader((a, b) => readNodeTranscriptRange(o, a, b), size), size, start, Math.min(size, start + 256 * 1024), false);
-    return { cursor: { key, offset: win.to }, lines: win.data.toString("utf8") };
+    return { key: mapped.conv_uuid, size, read: (fn) => fn(prefetchReader((a, b) => readNodeTranscriptRange(o, a, b), size)) };
   }
   const { resolveTranscript } = await import("./transcript-locate.js");
   const t = await resolveTranscript(id);
-  if (!t.ok) return null;
-  const key = t.uuid;
-  const start = !cursor ? Math.max(0, t.found.size - 256 * 1024) : cursor.key === key ? Math.min(cursor.offset, t.found.size) : 0;
-  const win = await t.tfs.read(t.found.file, t.found.size, (r) => readAlignedWindow(r, t.found.size, start, Math.min(t.found.size, start + 256 * 1024), false));
+  return t.ok ? { key: t.uuid, size: t.found.size, read: (fn) => t.tfs.read(t.found.file, t.found.size, fn) } : null;
+}
+
+/** 한 번에 최대 256KiB, 반 줄은 다음 관측으로 남긴다. */
+async function readUse(id: string, nodeId: string, cursor: Cursor | null): Promise<ReadResult | null> {
+  const { readAlignedWindow } = await import("./harness-io/window.js");
+  const talk = await openTalk(id, nodeId);
+  if (!talk) return null;
+  const { key, size } = talk;
+  const start = !cursor ? Math.max(0, size - 256 * 1024) : cursor.key === key ? Math.min(cursor.offset, size) : 0;
+  const win = await talk.read((r) => readAlignedWindow(r, size, start, Math.min(size, start + 256 * 1024), false));
   return { cursor: { key, offset: win.to }, lines: win.data.toString("utf8") };
 }
 

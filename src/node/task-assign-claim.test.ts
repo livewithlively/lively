@@ -168,7 +168,7 @@ async function holdClaim(id: number | string, table: Set<string>) {
   const start = src.indexOf("async function assignOne("), end = src.indexOf("\n}\n", start);
   assert.ok(start >= 0 && end > start, "assignOne 본문 경계를 못 찾았다 — 함수 이름이 바뀌면 이 단언부터 고쳐라");
   const body = src.slice(start, end);
-  assert.ok(/withAssignClaim\(t\.id,/.test(body), "assignOne 이 선점 없이 바로 판을 띄운다 — 이중 배정이 재발한다");
+  assert.ok(/withAssignClaim\(row\.id,/.test(body), "assignOne 이 선점 없이 바로 판을 띄운다 — 이중 배정이 재발한다");
   assert.ok(/status === "queued"/.test(body), "선점 뒤 DB 상태를 다시 보지 않는다 — tick 의 오래된 목록이 running 행을 다시 띄운다");
 }
 
@@ -209,13 +209,13 @@ async function holdClaim(id: number | string, table: Set<string>) {
 {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../../src/node/task-scheduler.ts", import.meta.url), "utf8");
-  const start = src.indexOf("async function assignOne("), end = src.indexOf("\n}\n", start);
-  assert.ok(start >= 0 && end > start, "assignOne 본문 경계를 못 찾았다 — 함수 이름이 바뀌면 이 단언부터 고쳐라");
+  const start = src.indexOf("async function assignAction("), end = src.indexOf("\n}\n", start);
+  assert.ok(start >= 0 && end > start, "assignAction 본문 경계를 못 찾았다 — 함수 이름이 바뀌면 이 단언부터 고쳐라");
   const body = src.slice(start, end);
   assert.ok(/if \(!\(await markRunning\([^)]*\)\)\) \{\s*await discardRacedSpawn\(/.test(body),
     "markRunning 이 false 여도 판을 거두지 않는다 — 다른 게이트웨이가 띄운 판과 함께 끝까지 돈다");
   const lost = body.slice(body.indexOf("await discardRacedSpawn("));
-  assert.ok(lost.indexOf("return NOT_QUEUED;") >= 0 && lost.indexOf("return NOT_QUEUED;") < lost.indexOf("extra.set("),
+  assert.ok(lost.indexOf("return NOT_QUEUED;") >= 0 && lost.indexOf("return NOT_QUEUED;") < lost.indexOf("return { assigned: true"),
     "거둔 뒤 물러나지 않고 배정 성공으로 센다");
   const ds = src.slice(src.indexOf("async function discardRacedSpawn("), src.indexOf("\n}\n", src.indexOf("async function discardRacedSpawn(")));
   assert.ok(/killTaskAnywhere\(c\)/.test(ds), "discardRacedSpawn 이 판을 실제로 죽이지 않는다");

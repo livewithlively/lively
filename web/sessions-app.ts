@@ -10,6 +10,7 @@
 //  사이드바(원준 2026-10-05 «A안으로 고고»): 셸 액자 안에서는 셸의 사이드바가 이 앱의 것이다(「세션 목록」 사이드바와 한 틀). 거기서 고른
 //   범위가 세 탭에 함께 걸리고, 머리 맨 위 빵부스러기가 그 범위를 말한다(«세션 이력 / 시간별 / 어제 / <프로젝트> N개»). 다리는 sessions-scope.ts.
 import { el } from './core.js';
+import { openSessionRuns } from './session-runs.js';
 import { parseSel, refreshTranscripts, renderTranscriptPage } from './sessions.js';
 import { mountFind } from './sessions-find.js';
 import { mountJournal } from './sessions-journal.js';
@@ -65,7 +66,9 @@ function renderApp(view: HTMLElement): void {
   const mobileBack = el('button', { type: 'button', class: 'shx-btn ghost', text: '세션 목록', hidden: true }) as HTMLButtonElement;
   const mobileFind = el('button', { type: 'button', class: 'shx-btn ghost', 'aria-label': '대화 내용 검색' }, ico('search'), el('span', { text: '대화 검색' })) as HTMLButtonElement;
   const mobileMore = el('details', { class: 'shx-mobile-more' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }),
-    el('button', { type: 'button', text: '작업 일지', onclick: () => { mobileMore.removeAttribute('open'); show('journal', true); } }));
+    el('div', { class: 'shx-mobile-options' },
+      el('button', { type: 'button', text: '작업 일지', onclick: () => { mobileMore.removeAttribute('open'); show('journal', true); } }),
+      el('button', { type: 'button', text: '내 실행 이력', onclick: () => { mobileMore.removeAttribute('open'); openSessionRuns(); } })));
 
   const show = (next: HistTab, write: boolean): void => {
     tab = next;
@@ -136,7 +139,8 @@ function renderApp(view: HTMLElement): void {
   const root = el('div', { class: 'shx' + (EMBEDDED ? ' embedded' : '') + (inShell ? ' inshell' : '') },
     crumb,
     el('div', { class: 'shx-mobile-head' }, mobileBack, mobileTitle, mobileFind, mobileMore),
-    el('div', { class: 'shx-head' }, el('div', { class: 'shx-brand' }, tileOf('sess', 'blue'), el('h2', { text: '세션 이력' })), tabsEl),
+    el('div', { class: 'shx-head' }, el('div', { class: 'shx-brand' }, tileOf('sess', 'blue'), el('h2', { text: '세션 이력' })), tabsEl,
+      el('button', { type: 'button', class: 'shx-btn ghost', text: '내 실행 이력', onclick: () => openSessionRuns() })),
     body) as HTMLElement;
   view.replaceChildren(root);
   fitHeight(root);

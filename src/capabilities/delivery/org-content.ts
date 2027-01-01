@@ -6,7 +6,7 @@ import { isAdmin } from "../principal.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { isValidTimezone, DEFAULT_TZ } from "../../org/timezone.js"; // #778 조직 시간대 검증·기본값
-import { previewMemberContext } from "../../org/delivery/publish.js";
+import { memberStartContext } from "../../org/delivery/publish.js";
 import { GUIDE_SECTION_DEFAULTS, fillMemberAiConnectorsLine } from "../../org/delivery/knowledge-index.js";
 import { memberAiConnectorsAllowed } from "../../org/store/member-ai-connectors.js";   // #4427 — 안내문 정책 줄
 import { DEFAULT_WRITEBACK_NOTICE } from "../../org/delivery/hook-defaults.js";
@@ -86,14 +86,19 @@ export const orgContentCapabilities: Capability[] = [
   // ── 멤버 컨텍스트 미리보기(WYSIWYG: 구성원 AI 가 실제 읽는 정적 컨텍스트) ──
   restRead("org_preview", "멤버 컨텍스트 미리보기",
     "구성원의 AI 가 매 세션 첫머리에 실제로 읽는 정적 컨텍스트를 렌더한다(공유 맥락 — 비-admin 도 열람).",
-    [{ method: "GET", paths: ["/api/ui/org/preview"], parse: () => ({}) }],
-    async (_input, user) => {
+    [{ method: "GET", paths: ["/api/ui/org/preview"], parse: (req) => ({ harness: req.query.harness }) }],
+    async (input: { harness?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
       const p = await getOrgProfile();
       const name = p.display_name?.trim() || p.name?.trim() || "조직";
       // 팀-스코프 주입: bearer principal(=org_member.id)로 '우리 팀' 카테고리를 상단 정렬·프리앰블. 익명/미소속이면 org-wide.
       const memberId = (user as { userId?: string } | undefined)?.userId || undefined;
-      return { context: await previewMemberContext(name, memberId) };
-    }),
+      const { full, base } = await memberStartContext(name, memberId);
+      if (full === base || typeof input.harness !== "string") return { context: full };
+      // 담당 에이전트의 글이 따로 가는 세션이면 기본 에이전트의 역할을 뺀 글도 함께 준다. 훅은 그것을 싣고 context 는 캐시에 둔다.
+      const { agentTextFollows } = await import("../../terminal/session-project-routes.js");
+      const follows = await agentTextFollows(user, ctx?.session, input.harness).catch(() => false);
+      return { context: full, ...(follows ? { session_context: base } : {}) };
+    }, false, { harness: z.string().max(40).optional().describe("시작 글을 싣는 하네스. 주면 그 세션에 실을 글이 다를 때 session_context 로 함께 돌려준다") }),
 
   // ── 온보딩 진행상황(SoT) — 웹 '온보딩' 페이지와 하네스 주입(previewMemberContext)이 같은 소스를 소비. ──
   restRead("org_onboarding", "온보딩 진행상황",
@@ -152,7 +157,7 @@ export const orgContentCapabilities: Capability[] = [
       //  이 값은 cron 해석·일자 집계·세션 pane TZ 로 흘러가므로 여기가 유일한 진입 게이트다.
       if (input.timezone !== undefined) {
         const tz = str(input.timezone, "timezone", 64).trim();
-        if (tz && !isValidTimezone(tz)) throw new HttpError(400, `알 수 없는 시간대입니다: '${tz}' (IANA 존 — 예: Asia/Seoul, UTC)`);
+        if (tz && !isValidTimezone(tz)) throw new HttpError(400, `알 수 없는 시간대입니다: ${tz}. Asia/Seoul이나 UTC처럼 입력해 주세요.`);
         patch.timezone = tz || DEFAULT_TZ;
       }
       const profile = await updateOrgProfile(patch, actorOf(user), "web");
@@ -189,21 +194,21 @@ export const orgContentCapabilities: Capability[] = [
       const section = str(input.section, "section", 64).trim().toLowerCase();
       // 섹션 키 = knowledge.name(PK) — 슬러그(소문자·숫자·하이픈, 2–64자)만 허용.
       if (!/^[a-z0-9][a-z0-9-]{1,63}$/.test(section)) {
-        throw new HttpError(400, "섹션 키는 소문자·숫자·하이픈만(2–64자) 허용됩니다");
+        throw new HttpError(400, "문서 키는 영어 소문자, 숫자, 하이픈으로 2~64자여야 합니다.");
       }
       // (#1245) 잠금(제품 소유) 섹션 — 편집을 서버에서 차단(웹·REST·MCP 공통 choke-point). DB 행을 만들어 봤자
       //  본문은 무시되지만, 행 생성 자체를 막아 '편집했는데 반영 안 됨' 혼란과 #537류 동결 재발을 원천 차단한다.
       if (GUIDE_SECTION_DEFAULTS[section] !== undefined) {
-        throw new HttpError(409, `'${section}' 은 제품이 소유하는 가이드입니다(코드 단일 출처 — 릴리스마다 자동 갱신). 편집할 수 없고, 주입 여부만 [세션 주입] 토글(org_runtime_update 의 inject_ontology_guide)로 제어하세요`);
+        throw new HttpError(409, `${section} 문서는 라이블리가 제공하고 업데이트하므로 고칠 수 없습니다. AI에게 전달할지는 [전체 설정]의 [AI 주입 문구]에서 정할 수 있습니다.`);
       }
       // 이름 충돌 차단 — 같은 name 의 '일반 지식'(injection!=always)을 섹션화(덮어쓰기) 금지. 기존 섹션 편집은 OK.
       if (await sectionNameInUse(section) === "knowledge") {
-        throw new HttpError(409, `'${section}' 은 이미 일반 지식 이름입니다 — 다른 섹션 키를 쓰세요`);
+        throw new HttpError(409, `이미 다른 지식이 쓰는 이름입니다: ${section}. 다른 키를 입력해 주세요.`);
       }
       const body = str(input.body_md ?? "", "body_md", 60000);
       // 항상-주입 비용 가드 — 섹션은 매 세션 전문이 실린다. 32KiB 초과 차단(과편집·본문 오입력 방지).
       if (Buffer.byteLength(body, "utf8") > 32 * 1024) {
-        throw new HttpError(400, "섹션이 너무 깁니다(32KiB 초과) — 항상-주입 문서는 짧게 유지하세요");
+        throw new HttpError(400, "문서가 너무 깁니다. AI가 항상 읽는 문서는 32KB까지 저장할 수 있습니다.");
       }
       assertNoHardSecrets(body, "body_md"); // P8: 섹션은 합성 컨텍스트에 항상 실린다 — 평문 시크릿 hard-block(ctx_save 와 동일 choke-point)
       return { section: await updateSection(section, body, actorOf(user), "web") };

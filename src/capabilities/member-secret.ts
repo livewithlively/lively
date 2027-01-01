@@ -59,8 +59,7 @@ export function validateMemberSecret(kind: string, secret: unknown): string | nu
   if (v.length > CREDENTIAL_SECRET_MAX) throw new HttpError(400, `시크릿이 ${CREDENTIAL_SECRET_MAX}자를 초과합니다`);
   if (kind.trim().toLowerCase() === CODEX_AUTH_KIND && v.trim() && !parseCodexAuth(v)) {
     throw new HttpError(400,
-      "codex 로그인 파일(auth.json)로 읽히지 않습니다 — `codex login` 뒤 `~/.codex/auth.json` 의 내용을 통째로 붙여넣으세요"
-      + "(ChatGPT 로그인이면 tokens 가, API 키 방식이면 OPENAI_API_KEY 가 있어야 합니다).");
+      "Codex 로그인 파일(auth.json)의 내용이 아닙니다. codex login을 실행한 뒤 ~/.codex/auth.json의 내용을 모두 붙여 넣어 주세요. ChatGPT 로그인이면 tokens, API 키 방식이면 OPENAI_API_KEY가 들어 있어야 합니다.");
   }
   return v;
 }
@@ -103,7 +102,7 @@ export async function saveOwnCredential(
     // ⚠ aws_role_arn 은 멤버 개인 등록 금지(관리자 org_credential 전용) — 게이트웨이 공용 신원이 가정할 role 을
     //  멤버가 지정하면 confused-deputy/권한상승. AWS 단기자격은 me_aws_credentials 로 발급받는다(role 은 org 만).
     if (v.reason === "admin-only") {
-      throw new HttpError(403, `${String(i.kind).trim().toLowerCase()} 은 개인 자격으로 등록할 수 없습니다 — 관리자가 통합 자격(org)으로만 등록합니다. AWS 단기자격은 me_aws_credentials 로 발급받으세요.`);
+      throw new HttpError(403, `${String(i.kind).trim().toLowerCase()} 인증 정보는 개인이 등록할 수 없습니다. 관리자가 [공용 로그인]에 등록해야 합니다. AWS 임시 인증 정보는 AI에게 발급을 요청해 주세요.`);
     }
     throw new HttpError(400, v.reason === "bad-kind"
       ? "자격 kind 형식 오류(소문자·숫자·_ 1~40자)"
@@ -113,7 +112,7 @@ export async function saveOwnCredential(
   const secret = validateMemberSecret(v.kind, i.secret);
   if (isConnectAccount(v.kind)) await optionalAppGate.assertConnect();
   if (secret !== null && secret.trim() && !secretsEnabled()) {
-    throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
+    throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
   }
   const owner = memberOwner(memberId);
   //  (#6921) 앱 토큰은 **저장하기 전에** 그 앱에 물어 결과를 함께 적는다 — 저장한 뒤에 적으면 그 사이의 연결 상태가 «연결됨» 이고,
@@ -271,7 +270,7 @@ const orgCredentialSet: Capability = {
     const target = s(i.member); // 지정 시 구성원 오버라이드, 아니면 조직 통합
     if (target && isConnectAccount(i.kind)) await optionalAppGate.assertConnect();
     if (i.secret !== undefined && s(i.secret) && !secretsEnabled()) {
-      throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
+      throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
     }
     const owner = target ? memberOwner(target) : GATEWAY_OWNER;
     const cred = await setMemberSecret(

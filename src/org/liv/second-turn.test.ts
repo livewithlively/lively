@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  decideSecondTurn, buildSecondTurnPrompt, turnGroupInputs, SECOND_TURN_MAX_WAIT_MS, TURN1_DELIVERY_TTL_MS, CONNECT_FLOW_MAX_WAIT_MS, UPLOAD_MAX_WAIT_MS, CONNECT_BIND_GRACE_MS,
+  decideSecondTurn, buildSecondTurnPrompt, sentMark, turnGroupInputs, SECOND_TURN_MAX_WAIT_MS, TURN1_DELIVERY_TTL_MS, CONNECT_FLOW_MAX_WAIT_MS, UPLOAD_MAX_WAIT_MS, CONNECT_BIND_GRACE_MS,
   type SecondTurnState, type SecondTurnInput,
 } from "./second-turn.js";
 import { readFileSync } from "node:fs";
@@ -487,4 +487,24 @@ test("C1~C4 연결 대화가 안 묶인 처음 연결 갈래", () => {
   assert.deepEqual(decideSecondTurn(st({ welcome: FW({ flow: "connect" }), session: null, now: DONE + CONNECT_BIND_GRACE_MS })), { action: "skip", reason: "no-kickoff" }, "C3");
   assert.deepEqual(decideSecondTurn(st({ welcome: w, now: DONE + CONNECT_BIND_GRACE_MS })), { action: "fire", partial: false, waitedMin: 10 }, "C4");
   assert.ok(CONNECT_BIND_GRACE_MS < UPLOAD_MAX_WAIT_MS && UPLOAD_MAX_WAIT_MS < TURN1_DELIVERY_TTL_MS, "유예 < 올리기 상한 < 1턴 배달 상한");
+});
+
+// ── #6933 넣은 지시를 리브가 받았나 ─────────────────────────────────────────────
+//   R1 아직 대기열에 있다 · 받았다는 보고를 기다린다 → 표식을 남기지 않는다
+//   R2 받았다 → 확인할 것이 없다(넣은 때와 «일부만 모였다» 는 그대로 둔다)
+//   R3 대기열에서 지웠다 · 보내지 못했다 → 시작하지 못했다(포기 + 까닭)
+//   R4 쳤는데 보고가 없다 → 다시 넣지 않고 확인하지 못했다고만 남긴다
+test("R1~R4 넣은 지시의 결말마다 남길 표식", () => {
+  const at = "2026-12-31T00:00:00.000Z";
+  assert.equal(sentMark("waiting", at), null, "R1");
+  assert.deepEqual(sentMark("received", at), { distill_sent: null }, "R2");
+  for (const lost of ["failed", "cancelled"] as const)
+    assert.deepEqual(sentMark(lost, at), { distill_sent: null, distill_gave_up_at: at, distill_note: "not-delivered" }, "R3 " + lost);
+  assert.deepEqual(sentMark("unknown", at), { distill_sent: null, distill_note: "unconfirmed" }, "R4");
+});
+test("R5 후보 조회가 받았는지 모르는 지시만 다시 보고, 표식 없이 넣은 앞판의 지시는 건드리지 않는다", () => {
+  const SRC = readFileSync(new URL("../store/members.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
+  assert.match(SRC, /AND \(welcome->>'distill_at' IS NULL OR jsonb_typeof\(welcome->'distill_sent'\) = 'object'\)/);
+  assert.deepEqual(decideSecondTurn(st({ welcome: { done_at: new Date(DONE).toISOString(), session_id: "box-a-1", distill_at: "2026-08-30T00:00:00Z" } })),
+    { action: "skip", reason: "already-fired" });
 });

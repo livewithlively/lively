@@ -1,6 +1,7 @@
 // v2 AppInstance 클라이언트(#1780 v2.1) — 상단 탭 하나가 이 실행 인스턴스 하나를 연다.
 // AppPackage 설치와 분리되어 같은 앱을 여러 번, 서로 다른 프로젝트 맥락으로 열 수 있다.
-import { api, el, toast } from '../core.js';
+import { api, el, state, toast } from '../core.js';
+import { productOn, viewOf } from '../lib/product-routes.js';
 import { josa } from '../lib/studio-flow.js';   // «을(를)» 대신 받침으로 고른 조사(점검 7-3)
 
 export interface AppWorkerRuntime {
@@ -63,8 +64,15 @@ export interface AppInstanceRecord {
   };
 }
 
+function instanceEnabled(row: AppInstanceRecord): boolean {
+  return !!row && (row.app?.source?.kind !== 'builtin' || productOn(state.me, row.app_id));
+}
+
 const cache = new Map<string, AppInstanceRecord>();
-export function cachedAppInstance(id: string): AppInstanceRecord | null { return cache.get(id) || null; }
+export function cachedAppInstance(id: string): AppInstanceRecord | null {
+  const row = cache.get(id);
+  return row && instanceEnabled(row) ? row : null;
+}
 function remember(instance: AppInstanceRecord): AppInstanceRecord { cache.set(instance.id, instance); return instance; }
 
 /**
@@ -76,7 +84,7 @@ export async function listAppInstances(): Promise<AppInstanceRecord[]> {
   //   한쪽만 도착한 틱에 «목록에 둠» 과 «치움» 이 서로 다른 시점의 사실로 섞인다.
   //  revalidate(#4989) — 셸이 8초마다 다시 묻는 목록이다. 같은 답이면 서버가 본문 없이 304 로 답한다(lib/net.ts 머리말).
   const out: any = await api('/api/ui/app-instances?dismissed=1', { revalidate: true });
-  const rows: AppInstanceRecord[] = Array.isArray(out?.instances) ? out.instances : [];
+  const rows: AppInstanceRecord[] = Array.isArray(out?.instances) ? out.instances.filter(instanceEnabled) : [];
   for (const r of rows) if (r && r.id) remember(r);
   //  치운 세션 id 는 **그 판의 배열에 묶어** 돌려준다(dismissedRefsOf, #3870). 읽기는 겹쳐 뜬다 — 모듈 변수 하나에 두면
   //   «마지막에 도착한 판» 의 값이 되어, 셸이 제 판을 적을 때 다른 판의 치움과 섞인다(위 «한 왕복» 이 깨진다).
@@ -123,6 +131,7 @@ export async function listDismissedSessions(): Promise<DismissedSession[]> {
 export async function getAppInstance(id: string): Promise<AppInstanceRecord> {
   const out: any = await api('/api/ui/app-instances/' + encodeURIComponent(id));
   if (!out?.instance?.id) throw new Error('앱 화면 정보를 받지 못했어요.');
+  if (!instanceEnabled(out.instance)) throw Object.assign(new Error('이 웍스에서는 이 앱을 사용할 수 없어요.'), { status: 403 });
   return remember(out.instance as AppInstanceRecord);
 }
 
@@ -211,7 +220,15 @@ export async function openInstalledApp(app: {
  *  여러 번 불러도 같은 인스턴스가 돌아온다. 실패는 **삼킨다** — 인스턴스는 정체성·프로젝트 귀속을
  *  주는 것이지 화면을 그리는 조건이 아니다(앱이 아직 안 깔린 게이트웨이에서도 화면은 떠야 한다).
  */
-export async function ensureSingletonAppInstance(appId: string, title: string): Promise<AppInstanceRecord | null> {
+export async function ensureSingletonAppInstance(appId: string, title: string, restored?: AppInstanceRecord): Promise<AppInstanceRecord | null> {
+  // 공유받은 화면은 이미 서버에서 원본과 공개 대상을 확인했다. 소유자와 설정을 합치지 않는다.
+  if (restored) return instanceEnabled(restored) ? restored : null;
+  if (appId === 'passwords' || !productOn(state.me, appId)) return null;
+  if (Array.isArray(state.me?.product_apps)) {
+    if (appId === 'trash') return null;
+    const owner = viewOf(appId);
+    if (owner) { appId = owner.id; title = owner.title; }
+  }
   try { return await createAppInstance(appId, { title }); }
   catch { return null; }
 }

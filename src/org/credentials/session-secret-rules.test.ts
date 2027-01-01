@@ -23,7 +23,7 @@ test("이름 — 환경변수로 쓸 수 있는 글자만, 64자까지", () => {
 test("이름 — 세션이나 셸이 정하는 것은 대소문자를 바꿔도 거절한다", () => {
   for (const bad of ["PATH", "path", "Home", "SHELL", "LANG", "LC_ALL", "LD_PRELOAD", "ld_library_path", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "BASH_ENV", "BASHOPTS", "ENV", "IFS", "_",
     "OPTIND", "UID", "EUID", "PPID", "GROUPS", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "HISTCMD", "DIRSTACK", "FUNCNAME", "PIPESTATUS", "EPOCHSECONDS", "EPOCHREALTIME", "SHELLOPTS",
-    "LIVELY_TOKEN", "LIVELY_ANYTHING", "LVLY_TENANT_SLUG", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "TMUX", "TMUX_PANE", "PYTHONPATH"]) {
+    "LIVELY_TOKEN", "LIVELY_ANYTHING", "LVLY_TENANT_SLUG", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "TMUX", "TMUX_PANE", "PYTHONPATH"]) {
     assert.match(sessionSecretNameProblem(bad) ?? "", /세션이 쓰는 이름/, bad);
   }
   //  비슷하지만 남의 것이 아닌 이름은 막지 않는다.

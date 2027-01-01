@@ -538,7 +538,7 @@ export type WelcomeSnapshot = Awaited<ReturnType<typeof welcomeSnapshot>>;
 export async function welcomeSetup(userId: string, welcome: SetupWelcome | null) {
   const { setupStatus } = await import("../../org/liv/setup-status.js");
   if (!welcome?.done_at || !welcome.upload_started_at) return null;
-  if (!welcome.distill_at) return setupStatus({ welcome, backlog: null, credentialBlocked: false });
+  if (!welcome.distill_at || welcome.distill_sent) return setupStatus({ welcome, backlog: null, credentialBlocked: false });
   const { headlessStatusFor } = await import("../../org/credentials/headless-connect.js");
   //  ⚠ 못 읽은 것을 0 으로 접지 않는다 — 0 은 «끝» 이라 띠가 «정리했어요» 를 말하고 감시를 멈춘다(격리 리뷰 2026-10-30). 실패는 던져
   //   라우트가 오류로 답하고, 화면은 그 단계를 그대로 둔 채 다시 묻는다.

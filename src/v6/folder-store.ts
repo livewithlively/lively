@@ -1,6 +1,7 @@
 // v6 project_folder 데이터 접근 — 폴더(클릭업 Folder). '리스트'(project_list) 위의 순수 정리용 상위 층(#475).
 //  3단계 = 폴더 › 리스트 › 프로젝트. 폴더는 멤버·권한 없이 정리용만 — 멤버·visibility·목록 UI 는 리스트가 담당.
 //  네이티브 전용(외부 PM 미러 없음). 감사 org_content_audit(entity='project_folder'). 리스트의 folder_id 변경은 entity='project_list', op='set_folder'.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
@@ -88,7 +89,7 @@ export async function reorderProjectFolders(ids: number[]): Promise<{ updated: n
   const clean = (ids || []).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
   if (clean.length < 2) return { updated: 0 };
   const tuples = clean.map((_id, i) => `($${i + 1}::int, ${i + 1}::int)`).join(", ");
-  const res = await itemsPool.query(
+  const res = await dataStores.projects(itemsPool).query(
     `UPDATE project_folder AS pf SET sort = v.sort FROM (VALUES ${tuples}) AS v(id, sort) WHERE pf.id = v.id`, clean);
   return { updated: res.rowCount || 0 };
 }
@@ -112,12 +113,12 @@ export async function setProjectFolderMembers(folderId: number, memberIds: strin
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`DELETE FROM project_folder_member WHERE folder_id=$1 AND subject_kind='member'`, [folderId]);
+    await dataStores.projects(client).query(`DELETE FROM project_folder_member WHERE folder_id=$1 AND subject_kind='member'`, [folderId]);
     for (const raw of memberIds) {
       const m = String(raw).trim();
       if (!m || seen.has(m)) continue;
       seen.add(m);
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO project_folder_member(folder_id, subject_kind, member_id) VALUES($1,'member',$2)`, [folderId, m]);
       ids.push(m);
     }
@@ -152,7 +153,7 @@ export async function createProjectFolder(
   if (parentId != null && !(await getProjectFolderRow(parentId))) throw new Error(`상위 폴더 #${parentId} 없음`);
   const settings = isSpace ? '{"kind":"space"}' : (isArchive ? '{"kind":"archive"}' : "{}");
   // 신규 폴더는 맨 뒤로(기존 최대 sort + 1) — 생성 순서 보존, 추후 재정렬 가능.
-  const row: { id: number } = await one(itemsPool,
+  const row: { id: number } = await one(dataStores.projects(itemsPool),
     `INSERT INTO project_folder(name, color, sort, parent_id, settings, created_by, created_at, updated_at)
      VALUES($1,$2,(SELECT COALESCE(MAX(sort),0)+1 FROM project_folder),$3,$4::jsonb,$5,now(),now()) RETURNING id`,
     [input.name, input.color ?? null, parentId, settings, ctx?.actor ?? null]);
@@ -195,7 +196,7 @@ export async function updateProjectFolder(
   if (sets.length) {
     sets.push("updated_at=now()");
     vals.push(id);
-    await itemsPool.query(`UPDATE project_folder SET ${sets.join(", ")} WHERE id=$${vals.length}`, vals);
+    await dataStores.projects(itemsPool).query(`UPDATE project_folder SET ${sets.join(", ")} WHERE id=$${vals.length}`, vals);
   }
   const after = await getProjectFolderRow(id);
   await auditFolder(String(id), "update", before, after, ctx);
@@ -206,7 +207,7 @@ export async function updateProjectFolder(
 export async function deleteProjectFolder(id: number, ctx?: WriteCtx): Promise<ProjectFolderRow> {
   const before = await getProjectFolderRow(id);
   if (!before) throw new Error(`폴더 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM project_folder WHERE id=$1`, [id]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM project_folder WHERE id=$1`, [id]);
   await auditFolder(String(id), "delete", before, null, ctx);
   return before;
 }
@@ -220,7 +221,7 @@ export async function setFolderForList(listId: number, folderId: number | null, 
   const before: { folder_id: number | null } | undefined = await one(itemsPool,
     `SELECT folder_id FROM project_list WHERE id=$1`, [listId]);
   if (!before) throw new Error(`리스트 #${listId} 없음`);
-  const after: { folder_id: number | null } = await one(itemsPool,
+  const after: { folder_id: number | null } = await one(dataStores.projects(itemsPool),
     `UPDATE project_list SET folder_id=$2, updated_at=now() WHERE id=$1 RETURNING folder_id`,
     [listId, folderId]);
   await auditOrgContent("project_list", String(listId), "set_folder", { folder_id: before.folder_id }, { folder_id: after.folder_id }, ctx);

@@ -30,6 +30,8 @@
 //
 //  ⚠ 청/녹 두 슬롯이 같은 작업을 볼 수 있다 — 상태 전이는 전부 store 의 «지금 상태가 이것일 때만» 쓰기로 한 번만 넘어간다.
 import { HttpError } from "../http-error.js";
+import type { Guide } from "../agent-runtime/guidance.js";
+import type { StandaloneJobReport } from "../agent-runtime/standalone-job.js";
 import { kitCounts, type PreparedSettings } from "./prepared.js";
 import { isCodexModelId } from "./model-validation.js";
 import { ceilingWithout } from "../v6/record/denied-tools.js";
@@ -58,6 +60,8 @@ export interface AgentJobDeps {
   policy(): Promise<AgentJobPolicy>;
   /** 작업 판을 띄울 수 있는 배포인가(매니지드 브로커 · 셀프호스트 박스 위 실행면 — surface.ts). */
   available(): Promise<boolean>;
+  /** 미설정 설치형이다. 중앙 도커를 쓸 수 없어도 지정된 컴퓨터의 에이전트 작업은 배정한다. */
+  autoDocker?: boolean;
   /** 못 띄울 때 접수가 돌려줄 문장(501 — 무엇을 켜면 되는지). 없으면 일반 문장. */
   unavailableMessage?(): string;
   /** 판의 첫 말에 줄 자리 — 작업 폴더(판의 자리 기준) · 게이트웨이 주소 · 실을 워크스페이스(surface.paneView). 없으면 행의 작업 폴더와 매니지드 루프백.
@@ -91,6 +95,12 @@ export interface AgentJobDeps {
   /** 하네스의 시스템 지시(#5082 앱 판 지시 — 작업 행에 실린 글 · 앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적는다). 없으면 null.
    *  던지면 그 작업은 돌지 않는다(실린 지시를 못 읽은 채 돌리지 않는다). */
   jobSystem?(job: AgentJobRow): Promise<string | null>;
+  /** 대화·위탁 구간과 분리된 한 번짜리 실행이다. */
+  standalone?: {
+    guide(): Promise<Guide>;
+    prepared(id: number, report: StandaloneJobReport): Promise<void>;
+    read(id: number): Promise<StandaloneJobReport | null>;
+  };
   /** «라이블리 MCP 만» 작업인가(작업 행 mcp_only — 앱 AI 실행이 접수 때 부른 사람의 판의 ai.mcp_only 로 적는다). 그렇다면 판이 내장 도구를 끈다.
    *  던지면 그 작업은 돌지 않는다(내장 도구를 연 채 띄우지 않는다). 필수다 — 배선이 빠지면 그 작업들이 도구를 연 채 돈다(컴파일이 잡게). */
   jobMcpOnly(job: AgentJobRow): Promise<boolean>;
@@ -279,6 +289,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   const me = memberOf(user);
   if (!me) throw new HttpError(401, "인증이 필요합니다");
   await assertMaySubmit(user, via, d);
+  if (d.autoDocker) throw new HttpError(501, "앱에서 직접 보내는 작업을 받으려면 관리자가 LIVELY_AGENT_JOBS=docker로 설정해야 합니다.");
   if (!(await d.available())) throw new HttpError(501, d.unavailableMessage?.() ?? "이 배포에서는 에이전트 작업을 띄울 수 없습니다");
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt) throw new HttpError(400, "prompt 가 비었습니다");
@@ -366,7 +377,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
 export async function enqueueAgentJob(job: NewAgentJob, p: AgentJobPolicy, d: AgentJobDeps): Promise<AgentJobRow> {
   const put = await d.store.insertAgentJob(job, p);
   if ("full" in put) {
-    throw new HttpError(429, `작업 대기열이 찼습니다(대기 ${put.full.queued}건 · 실행 ${put.full.running}건) — 잠시 뒤 다시 보내 주세요`);
+    throw new HttpError(429, `기다리는 작업이 많아 새 작업을 받지 못했습니다. 지금 ${put.full.queued}건이 대기 중이고 ${put.full.running}건이 실행 중입니다. 잠시 뒤 다시 보내 주세요.`);
   }
   logger.info({ job: put.row.id, requester: job.requester, app: job.appId, project: job.projectId, account: job.accountKind }, "[agent-job] 접수");
   //  자리가 있으면 곧바로 띄운다 — 응답을 붙잡지 않게 뒤로 미룬다(같은 테넌트 맥락으로).
@@ -400,14 +411,16 @@ const isTransient = (e: unknown): boolean => !!e && typeof e === "object" && (e 
  *    실패로 끝내고 걷은 뒤 다음 작업을 띄운다.
  */
 export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
-  if (!(await d.available())) return 0;
+  const central = await d.available();
+  if (!central && !d.autoDocker) return 0;
+  const only = d.autoDocker ? (central ? "agents" : "nodes") : undefined;
   const p = await d.policy();
   const sharedSeats = d.sharedSeats ? await d.sharedSeats().catch((e) => {
     logger.warn({ err: (e as Error)?.message }, "[agent-job] 공용 시트 목록을 못 읽었다 — 이번 배차는 시트 계정 하나로 센다");
     return new Set<string>();
   }) : new Set<string>();
   const claimed = await d.store.claimAgentJobs(p, (id) => ({ sessionId: jobSessionId(id, d.hex8()), boot: d.store.newJobSecret() }),
-    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats });
+    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats, only });
   for (const { row, bootSecret } of claimed) {
     logger.info({ job: row.id, session: row.session_id }, "[agent-job] 자리 받음 — 컨테이너를 띄운다");
     d.later(async () => {
@@ -459,7 +472,7 @@ async function authed(id: number, presented: string, which: "boot" | "fail" | "s
   // fail_hash는 첫 박동 뒤 사라진다. 박동 전에 결과부터 오는 짧은 일도 포함한다.
   // 첫 기록이 실패했을 때를 위해 종료 보고에서 한 번 더 확인한다. 이미 확정한 구간은 바꾸지 않는다.
   if (which === "secret" && row.status === "running" && (row.fail_hash || finalReport) &&
-    !isWorkSession(row.session_id) && d.conversation?.received) {
+    d.conversation?.received) {
     try { await d.conversation.received(id); }
     catch { logger.warn({ job: id }, "[agent-job] 실행기의 설정 수신을 기록하지 못했습니다"); }
   }
@@ -515,6 +528,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   let view: PaneView = { cwd: booted.cwd, gateway: BROKER_GATEWAY, workspace: null };
   let transcript: { conv: string; gz: string } | null = null;
   let system: string | null = null;
+  let standalone: StandaloneJobReport | undefined;
+  let guideOnly = false;
   let mcpOnly = false;
   let effort: Effort | null = null;
   let save: RunnerJob["save"] | null = null;
@@ -542,6 +557,16 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
     system = d.jobSystem ? await d.jobSystem(booted) : null;
     mcpOnly = await d.jobMcpOnly(booted);
     effort = await d.jobEffort(booted);
+    if (!live && d.standalone) {
+      const { standaloneOpening } = await import("../agent-runtime/standalone-job.js");
+      const prepared = standaloneOpening(booted, {
+        guide: booted.bare ? null : await d.standalone.guide(), system, mcpOnly, effort, toolCeiling,
+        toolCount: t.toolCount, recordAgent: (await d.jobRecordAgent?.(booted)) ?? null,
+      });
+      guideOnly = !system && !!prepared.system;
+      system = prepared.system;
+      standalone = prepared.report;
+    }
     if (booted.harness === "codex") {
       if (!live || mcpOnly || booted.bare || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
       //  모두의 기본값으로 온 훅은 kit 이 이미 뺐다(left). 남아 있으면 이 에이전트에게 정해 주었거나 필수로 정한 것이다 — 그것 없이 돌리지 않는다.
@@ -570,7 +595,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, ...(kit.left?.length ? { hooksLeft: kit.left } : {}), computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   const payload: RunnerJob = {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, guideOnly, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
     prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
     ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
@@ -581,7 +606,10 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
     ...(transcript ? { transcript } : {}),
     ...(save ? { save } : {}),
   };
-  if (counts && d.conversation?.prepared) {
+  if (standalone && d.standalone) {
+    try { await d.standalone.prepared(booted.id, standalone); }
+    catch { logger.warn({ job: booted.id }, "[agent-job] 작업에 전달한 설정을 기록하지 못했습니다"); }
+  } else if (counts && d.conversation?.prepared) {
     // 계정 권한은 대기 중에도 바뀐다. 실제 발급한 상한을 쓴다.
     const tools = booted.bare ? 0 : t.toolCount;
     try {
@@ -961,7 +989,8 @@ export async function getAgentJobFor(id: number, user: LivelyUser, d: AgentJobDe
   const position = row.status === "queued" ? await d.store.queuePosition(row.id).catch(() => null) : null;
   const own = row.requester === memberOf(user);
   const steps = own ? await d.store.agentJobSteps(row.id).catch(() => null) : null;
-  return publicJob(row, { own, withPrompt: true, position, steps });
+  const settings = own && d.standalone ? await d.standalone.read(row.id) : null;
+  return { ...publicJob(row, { own, withPrompt: true, position, steps }), ...(settings ? { settings } : {}) };
 }
 
 export async function listAgentJobsFor(f: { app_id?: unknown; status?: unknown; limit?: unknown }, user: LivelyUser, d: AgentJobDeps): Promise<Record<string, unknown>> {

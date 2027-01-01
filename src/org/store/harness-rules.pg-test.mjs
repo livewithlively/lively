@@ -229,6 +229,10 @@ try {
   const ext = await outer("hr-ext", "ops", WHO, true), bot = await outer("hr-bot", "ops", BOT, false), inside = await outer("hr-in", "ops", WHO, false), livExt = await outer("hr-ext-liv", liv.key, WHO, true);
   chk("★ H7b 다른 조직 사람이 보거나 구성원이 맡기지 않은 일에는 워크스페이스의 시작 문구 · 스킬 · 훅이 새로 실리지 않는다 — 제 것과 배정한 것만", [ext, bot].every((x) => x.tone === false && J(x.assets) === J(["hr-all", "hr-owned"]) && J(x.skills) === J(["hr-all", "hr-owned"])) && inside.tone === true && inside.assets.includes("hr-hook"), [ext, bot, inside]);
   chk("★ H7b 기본 에이전트는 전과 같이 어디서나 함께 받는다", livExt.tone === true && livExt.assets.includes("hr-hook"), livExt);
+  const outsideKit=await P.runKit("hr-ext-liv",{harness:"claude",hooks:true});
+  chk("★ H7b 기본 담당에게 배정해도 외부 대화에서는 훅과 짝스킬을 실행하지 않는다",
+    livExt.assets.includes("hr-guard") && livExt.assets.includes("hr-risky") && J(livExt.skills)===J(["hr-twin-a","hr-twin-b"]) &&
+    outsideKit.hooks===null && outsideKit.files.length===0,{livExt,outsideKit});
   await sql(`DELETE FROM org_harness_asset WHERE id = ANY($1)`, [Object.keys(TRAPS).filter((id) => id !== "hr-risky")]);
 
   // ── H7c 정기 업무 · 지금 깨우기 — 등록된 에이전트가 맡은 일로 도는 길. 사람 없이 돌아도 구성원의 세션과 같은 것을 받는다(#6818). 제 손발만 쓰는 에이전트(like_member 꺼짐)에는 배정한 도구만 는다 ──

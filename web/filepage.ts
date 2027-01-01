@@ -26,7 +26,7 @@ import { TOKEN_KEY, api, apiUrl, el, errorNote, personDisplayName, replaceKids, 
 import { iconPath } from './lib/icon-paths.js';
 import { copyFileLink, fileLinkHash, joinRel, shareLinkIcon, shareRootLabel } from './lib/sharelink.js';
 import { buildFilePreview } from './lib/file-preview.js';   // 미리보기 판정·렌더의 단일 소유(세 화면 공용)
-import { dashFileThumb, dashFolderThumb } from './dash/icons.js';
+import { fileLabelThumb, folderThumb } from './projects/files-icons.js';
 import { fmtFileDateFull, fmtSize } from './projects/files-format.js';
 
 /** 셸마다 다른 것 — 새 셸만 꽂는다(클래식엔 자료 앱 · 앱 화면이 없다). 없으면 그 문을 그리지 않는다. */
@@ -135,7 +135,7 @@ async function paintFileView(host, params, env: FileViewEnv): Promise<void> {
   const side = el('aside', { class: 'fpg-info', 'aria-label': '정보', hidden: true });
   const acts = el('div', { class: 'fpg-acts' });
   const crumbBox = el('div', { class: 'fpg-crumbbox' }, crumb(root, rel, null));
-  const icon = el('span', { class: 'fpg-ic' }, rel ? dashFileThumb(name) : dashFolderThumb());
+  const icon = el('span', { class: 'fpg-ic' }, rel ? fileLabelThumb(name) : folderThumb());
   const titleEl = el('h1', { class: 'fpg-name', title: name, text: name });
   const head = el('header', { class: 'fpg-head' },
     el('div', { class: 'fpg-idbox' }, el('div', { class: 'fpg-titlerow' }, icon, titleEl), crumbBox),
@@ -198,7 +198,7 @@ async function paintFileView(host, params, env: FileViewEnv): Promise<void> {
     if (own) titleEl.textContent = own;
   }
   if (entry.type === 'dir') {
-    replaceKids(icon, dashFolderThumb());
+    replaceKids(icon, folderThumb());
     await showDir(root, rel, stage, acts);
     return;
   }
@@ -358,7 +358,7 @@ function nearBox(root: string, items: SameName[]): any {
       const at = it.path.includes('/') ? it.path.slice(0, it.path.lastIndexOf('/')) : '';
       const nm = it.path.split('/').pop() || it.path;
       return el('a', { class: 'fpg-row fpg-near-row', href: fileLinkHash(root, it.path), title: shareRootLabel(root) + ' / ' + it.path },
-        el('span', { class: 'fpg-row-ic' }, it.type === 'dir' ? dashFolderThumb() : dashFileThumb(nm)),
+        el('span', { class: 'fpg-row-ic' }, it.type === 'dir' ? folderThumb() : fileLabelThumb(nm)),
         el('span', { class: 'fpg-row-nm' }, el('b', { text: nm }), el('span', { class: 'fpg-near-at', text: at ? at + '/' : shareRootLabel(root) })),
         el('span', { class: 'fpg-row-dt', text: fmtFileDateFull(it.mtime) }));
     }));
@@ -421,7 +421,7 @@ async function showDir(root: string, rel: string, stage, acts): Promise<void> {
     const childRel = joinRel(rel, it.name);
     const isDir = it.type === 'dir';
     list.append(el('a', { class: 'fpg-row' + (isDir ? ' is-dir' : ''), href: fileLinkHash(root, childRel), title: it.name },
-      el('span', { class: 'fpg-row-ic' }, isDir ? dashFolderThumb() : dashFileThumb(it.name)),
+      el('span', { class: 'fpg-row-ic' }, isDir ? folderThumb() : fileLabelThumb(it.name)),
       el('span', { class: 'fpg-row-nm', text: it.name }),
       el('span', { class: 'fpg-row-sz', text: isDir ? '' : fmtSize(it.size) }),
       el('span', { class: 'fpg-row-dt', text: fmtFileDateFull(it.mtime) }),
@@ -463,7 +463,7 @@ async function showFile(root: string, rel: string, name: string, entry: Entry, s
       bridgeNs: 'f:' + root + ':' + rel,
     });
   } catch (e: any) {
-    replaceKids(stage, el('div', { class: 'fpg-msg', text: '미리보기를 불러오지 못했습니다. ' + ((e && e.message) || e) }));
+    replaceKids(stage, el('div', { class: 'fpg-msg', say: '미리보기를 불러오지 못했습니다. ' + ((e && e.message) || e) }));
     return;
   }
   replaceKids(acts, ...out.tools, ...tail);

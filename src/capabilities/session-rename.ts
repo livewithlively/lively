@@ -50,7 +50,7 @@ const sessionRename: Capability = {
     const foreign = await foreignSessionCaller(sid, ctx);
     if (foreign) return { ok: true, applied: false, reason: "foreign-harness", note: foreign.note };
     // 출처는 **항상 agent** 다. 사람이 고치는 길은 웹 편집(editSession → human)이고, 그건 이 툴이 못 덮는다.
-    return await relabelSession(user, sid, input.name, "agent");
+    return await relabelSession(user, sid, input.name, "agent", ctx?.readOnly);
   },
 };
 

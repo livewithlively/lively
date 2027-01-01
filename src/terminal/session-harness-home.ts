@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { constants, promises as fsp, type BigIntStats } from "node:fs";
-import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
+import { sessionIsolationReason, supportsSessionIsolation, type SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import type { ExecAt } from "./terminal-member-fs.js";
 import { HARNESS_EXIT } from "./catalog.js";
 
@@ -14,30 +14,33 @@ interface SessionHomeInput {
   profile?: string | null;
   workspace?: string | null;
   manifestHome?: string;
-  scope?: Partial<Pick<SessionAssetScope, "fileKinds" | "activeHookIds" | "requiredHooks" | "requiredEvents" | "requiredByEvent">>;
+  scope?: Partial<Pick<SessionAssetScope, "sharedHome" | "fileKinds" | "activeHookIds" | "requiredHooks" | "requiredEvents" | "requiredByEvent">>;
+  platform?: NodeJS.Platform;
 }
 
 const digest = (...parts: (string | null)[]) => crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const viewPath = (home: string, workspace: string, id: string, nonce: string) =>
   path.join(home, ".lively", "session-views", digest(workspace, id, nonce).slice(0, 32));
 
-export function sessionHarnessHome({ harness, home, sessionId, profile, workspace, manifestHome, scope }: SessionHomeInput) {
-  if (!scope) return null;
+export function sessionHarnessHome({ harness, home, sessionId, profile, workspace, manifestHome, scope, platform = process.platform }: SessionHomeInput) {
+  // 고른 것이 없는 대화는 구성원의 설정 폴더를 그대로 쓴다. 꼭 실행할 훅만 있는 대화도 같다.
+  if (!scope || scope.sharedHome) return null;
   // 설치본은 세션 선택표에 없을 수 있다. 시작 뒤 목록을 못 받아도 실행기가 차단할 짝훅만 인정한다.
   // 구판은 이벤트가 하나일 때만 필수 훅과 이벤트의 대응을 알 수 있다.
   const { fileKinds: kinds = [], activeHookIds = [], requiredHooks = [], requiredEvents = [], requiredByEvent } = scope;
   const requiredPairs = activeHookIds.filter(id => requiredHooks.includes(id) && (requiredByEvent
     ? requiredEvents.some(event => requiredByEvent[event]?.includes(id))
     : requiredEvents.length === 1));
-  if (harness !== "claude" && harness !== "codex") {
-    throw new Error("이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.");
-  }
+  if (!supportsSessionIsolation(harness)) throw new Error(sessionIsolationReason);
   const source = profile || path.join(home, "." + harness);
   const key = harness === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
   const nonce = crypto.randomBytes(16).toString("hex");
   return {
     key, home, source, harness, kinds, requiredPairs, workspace: workspace || "primary",
     history: path.join(source, harness === "claude" ? "projects" : "sessions"),
+    // 클로드는 로그인을 갱신할 때 파일을 새로 바꿔 넣으므로 링크로는 원래 자리에 남지 않는다. 로그인할 자리만 따로 알린다.
+    // 맥의 키체인은 폴더를 정하지 않은 것과 기본 폴더를 적은 것을 서로 다른 항목으로 본다. 프로필이 없으면 빈 값을 준다.
+    login: harness !== "claude" ? undefined : !profile && platform === "darwin" ? "" : source,
     claudeState: path.join(profile || home, ".claude.json"),
     manifest: path.join(manifestHome || home, ".lively", "managed-harness-assets.json"),
     nonce, dir: viewPath(home, workspace || "primary", sessionId || "", nonce),
@@ -45,7 +48,8 @@ export function sessionHarnessHome({ harness, home, sessionId, profile, workspac
 }
 type Home = NonNullable<ReturnType<typeof sessionHarnessHome>>;
 export type SessionHome = Home | null;
-export const sessionHomeEnv = (view: Home) => [view.key + "=" + view.dir, "LIVELY_SESSION_HISTORY_ROOT=" + view.history, "LIVELY_NO_AUTO_UPDATE=1"];
+export const sessionHomeEnv = (view: Home) => [view.key + "=" + view.dir, "LIVELY_SESSION_HISTORY_ROOT=" + view.history, "LIVELY_NO_AUTO_UPDATE=1",
+  ...(view.login === undefined ? [] : ["CLAUDE_SECURESTORAGE_CONFIG_DIR=" + view.login])];
 
 /** 노드에서는 판을 띄우기 전에 중앙에서 발급한 전용 훅으로 공개 번호를 정한다.
  *  인증용 해시와 다른 값이다. 자격 전체를 확인하기 전에는 신원을 판정하는 데 쓸 수 없다. */
@@ -61,42 +65,42 @@ export function sessionHomeLaunch(view: SessionHome, launch: string[], attempt =
     ...(attempt ? ["LIVELY_SESSION_ATTEMPT=" + attempt] : []), ...launch];
 }
 
-// 명시 종료와 하네스 자체 종료는 같은 실경로·장치·파일 번호·생성 시각을 대조한다.
-const DISPOSE = String.raw`function stamp(dir) {
-  const st = fs.lstatSync(dir, { bigint: true });
-  if (!st.isDirectory()) throw { code: "REPLACED" };
-  return [fs.realpathSync(dir), String(st.dev), String(st.ino), String(st.birthtimeNs)].join("\n");
+// 명시 종료와 하네스 자체 종료는 같은 실경로와 표식을 대조한다. 표식은 폴더를 만들 때 그 폴더와 상위 폴더에 적는 임의의 값이다.
+// 관리형 서버의 대화 컨테이너와 파일 도우미는 같은 폴더의 장치·파일 번호를 다르게 보고, 다른 대화에서 같은 번호가 다시 나온다.
+const DISPOSE = String.raw`function stamp(dir, name) {
+  if (!fs.lstatSync(dir).isDirectory()) throw { code: "REPLACED" };
+  return fs.realpathSync(dir) + "\n" + fs.readFileSync(path.join(dir, name), "utf8");
 }
+const stampBase = dir => stamp(path.dirname(dir), ".lively-views");
 function dispose(dir, created, checkOnly) {
-  const parent = path.dirname(dir);
-  const base = stamp(parent);
-  const proof = "\n" + base;
-  const sameParent = created.endsWith(proof);
   // 상위 경로가 사라졌거나 바뀐 경우, 권한 오류, 연결 실패는 «이 실행의 경로가 없다»는 증거가 아니다.
-  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) {
-    return { absent: sameParent && base === stamp(parent) };
-  }
-  if (checkOnly || stamp(dir) + (sameParent ? proof : "") !== created) return { removed: false };
+  const base = stampBase(dir);
+  if (!created.endsWith("\n" + base)) return { removed: false };
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return { absent: base === stampBase(dir) };
+  if (checkOnly || created !== ["v2", stamp(dir, ".lively-view"), base].join("\n")) return { removed: false };
   fs.rmSync(dir, { recursive: true });
   return { removed: true };
 }`;
 
 // 하네스가 스스로 끝나면 그 파일을 읽던 계정이 직접 정리한다. 서버에 삭제를 요청하거나
 // 종료 보고의 사용자·경로를 신뢰하지 않는다. 실행기가 준비한 값은 셸 구문과 분리한다.
-const ON_EXIT = String.raw`const fs = require("node:fs"), path = require("node:path");
+// 관리형 서버의 중계는 4,096자를 넘는 인자를 거절한다. 정리 코드를 런처 본문에 합치면 그 길이를 넘어 대화가 열리지 않으므로 인자 하나로 따로 넘긴다.
+// ⚠ 끝에 «;» 를 붙이지 않는다. tmux 는 «;» 로 끝나는 인자를 명령의 끝으로 읽는다.
+const onExit = (made: { id: string; key: string; dir: string; created: string }) => String.raw`const fs = require("node:fs"), path = require("node:path");
 ${DISPOSE}
-const { id, key, dir, created } = JSON.parse(Buffer.from(process.argv[1], "base64url").toString("utf8"));
-if (process.env.LIVELY_SESSION_ID === id && process.env[key] === dir) dispose(dir, created);`;
+const { id, key, dir, created } = ${JSON.stringify(made)};
+if (process.env.LIVELY_SESSION_ID === id && process.env[key] === dir) dispose(dir, created)`;
+const EXIT_WITH_CLEANUP = `on_exit=$1; shift
+lively_finish() { node -e "$on_exit" >/dev/null 2>&1 || :; exit "$1"; }`;
 
 export function bindSessionHomeExit(args: string[], launch: readonly string[], id: string, view: SessionHome, created?: string) {
   if (!created || !view || viewPath(view.home, view.workspace, id, view.nonce) !== view.dir ||
       launch[0] !== "sh" || launch[1] !== "-c" || launch[3] !== "lively-launch" || !launch[2]?.includes(HARNESS_EXIT)) return args;
   const at = args.findIndex((arg, i) => arg === launch[2] && args[i - 1] === "-c" && args[i - 2] === "sh" && args[i + 1] === "lively-launch");
   if (at < 0) return args;
-  const encoded = Buffer.from(JSON.stringify({ id, key: view.key, dir: view.dir, created })).toString("base64url");
-  const command = `lively_finish() { node -e '${ON_EXIT}' '${encoded}' >/dev/null 2>&1 || :; exit "$1"; }`;
   const wrapped = args.slice();
-  wrapped[at] = launch[2].replace(HARNESS_EXIT, () => command);
+  wrapped[at] = launch[2].replace(HARNESS_EXIT, () => EXIT_WITH_CLEANUP);
+  wrapped.splice(at + 2, 0, onExit({ id, key: view.key, dir: view.dir, created }));   // «lively-launch» 바로 뒤가 본문의 $1 이다
   return wrapped;
 }
 
@@ -243,7 +247,8 @@ function populate(plan) {
   if (claude) assets(plan, "commands", ["command"], files);
 
   // 대화는 하네스의 원래 기록 위치에 남아야 이어 열 수 있다. 첫 대화일 때만 빈 기록 폴더를 만든다.
-  fs.mkdirSync(join(source, claude ? "projects" : "sessions"), { recursive: true, mode: 0o700 });
+  // 플러그인도 원래 자리에 받는다. 이 폴더에만 받으면 대화마다 다시 내려받는다.
+  for (const name of claude ? ["projects", "plugins"] : ["sessions"]) fs.mkdirSync(join(source, name), { recursive: true, mode: 0o700 });
   for (const name of fs.readdirSync(source)) {
     if (["skills", "agents", "commands", "tmp", "locks", ".claude.json"].includes(name)) continue;
     const from = join(source, name), to = join(dir, name);
@@ -257,17 +262,48 @@ function populate(plan) {
     } else link(from, to);
   }
   if (claude && fs.existsSync(plan.claudeState)) link(plan.claudeState, join(dir, ".claude.json"));
+  // 코덱스는 링크를 따라가 저장한다. 아직 로그인하지 않았으면 이 대화에서 로그인한 값이 원래 자리에 생기게 미리 잇는다.
+  if (!claude && !fs.existsSync(join(source, "auth.json"))) {
+    try { fs.symlinkSync(join(source, "auth.json"), join(dir, "auth.json"), "file"); } catch {} // 링크를 만들 수 없는 컴퓨터는 이 대화에만 로그인한다.
+  }
 }
 
 ${DISPOSE}
 
+// 표식이 없던 때의 기록은 만들 때 적은 장치·파일 번호와 생성 시각으로 대조한다.
+function disposeOld(dir, created, checkOnly) {
+  const number = at => {
+    const st = fs.lstatSync(at, { bigint: true });
+    if (!st.isDirectory()) throw { code: "REPLACED" };
+    return [fs.realpathSync(at), String(st.dev), String(st.ino), String(st.birthtimeNs)].join("\n");
+  };
+  const parent = path.dirname(dir), base = number(parent), sameParent = created.endsWith("\n" + base);
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return { absent: sameParent && base === number(parent) };
+  if (checkOnly || number(dir) + (sameParent ? "\n" + base : "") !== created) return { removed: false };
+  fs.rmSync(dir, { recursive: true });
+  return { removed: true };
+}
+
+// 상위 폴더의 표식은 처음 만든 값을 계속 쓴다. 동시에 연 다른 대화가 아직 적는 중이면 잠깐 기다린다.
+function markBase(base) {
+  const file = join(base, ".lively-views");
+  const token = require("node:crypto").randomBytes(16).toString("hex");
+  try { fs.writeFileSync(file, token, { mode: 0o600, flag: "wx" }); return; }
+  catch (e) { if (e.code !== "EEXIST") throw e; }
+  const written = () => /^[0-9a-f]{32}$/.test(read(file) ?? "");
+  for (let i = 0; i < 50 && !written(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  if (!written()) fs.writeFileSync(file, token, { mode: 0o600 });
+}
+
 function run({ plan, created, checkOnly }) {
   const { dir } = plan, base = path.dirname(dir);
-  if (created) return dispose(dir, created, checkOnly);
+  if (created) return (created.startsWith("v2\n") ? dispose : disposeOld)(dir, created, checkOnly);
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   if (!fs.lstatSync(base).isDirectory()) throw { code: "REPLACED" };
+  markBase(base);
   fs.mkdirSync(dir, { mode: 0o700 });
-  const proof = stamp(dir) + "\n" + stamp(base);
+  fs.writeFileSync(join(dir, ".lively-view"), require("node:crypto").randomBytes(16).toString("hex"), { mode: 0o600, flag: "wx" });
+  const proof = ["v2", stamp(dir, ".lively-view"), stampBase(dir)].join("\n");
   try {
     populate(plan);
     return { created: proof };

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { transferNotice, turnTransition, type RunningTurn, type TurnNotice } from "./turn-life.js";
+import { leftOpen, transferNotice, turnTransition, type RunningTurn, type TurnNotice } from "./turn-life.js";
 
 const active: RunningTurn = { state: "running", event: "01", agent: "liv", harness: "claude", node: "one", audience: "private" };
 const submit = { ...active, action: "submit" as const, event: "02" };
@@ -12,6 +12,39 @@ test("한 실행에 보충과 승인 결과를 합치고 같은 사건은 끝난
   assert.equal(turnTransition({ ...active, state: "waiting" },submit), "approval");
   assert.equal(turnTransition(active,{ ...submit, event: "01" }), "ignore");
   assert.equal(turnTransition(null,{ ...submit, repeated: true }), "ignore");
+});
+test("신규 요청은 서로 독립이고 응답은 앞선 요청의 상태에만 적용한다",()=>{
+  const current={...active,request:"r1"};
+  assert.equal(turnTransition(current,{...submit,request:"r2",kind:"request"}),"start");
+  assert.equal(turnTransition({...current,state:"waiting"},{...submit,request:"r2"}),"start");
+  assert.equal(turnTransition({...current,state:"finishing"},{...submit,request:"r2"}),"start");
+  assert.equal(turnTransition(current,{...submit,request:"r1",kind:"supplement"}),"supplement");
+  assert.equal(turnTransition({...current,state:"waiting"},{...submit,request:"r1",kind:"approval"}),"approval");
+  assert.equal(turnTransition(current,{...submit,request:"r2",kind:"supplement"}),"ignore");
+  assert.equal(turnTransition(current,{...submit,request:"r1",kind:"approval"}),"ignore");
+  assert.equal(turnTransition(null,{...submit,request:"r1",kind:"supplement"}),"ignore");
+  assert.equal(turnTransition(current,{action:"phase",request:"r2",phase:"idle"}),"ignore");
+});
+test("하네스가 새 턴을 알리면 실행 중으로 남은 앞 턴만 닫는다", () => {
+  const turn={...active,request:"r1"}, next={...submit,request:"r2"};
+  assert.equal(leftOpen(turn,next),true);
+  assert.equal(leftOpen(active,next),true,"번호를 적지 않던 때의 행이다");
+  assert.equal(leftOpen(turn,{...submit,request:"r1"}),false,"같은 턴이다");
+  assert.equal(leftOpen(turn,submit),false,"번호가 없으면 하던 일의 보충일 수 있다");
+  for (const kind of ["request","supplement","approval"] as const) assert.equal(leftOpen(turn,{...next,kind}),false,"따로 보낸 요청이나 답이다");
+  for (const state of ["waiting","finishing"] as const) assert.equal(leftOpen({...turn,state},next),false);
+  for (const delivery of ["accepted","delivered"]) assert.equal(leftOpen({...turn,delivery},next),false,"아직 하네스가 받지 않은 예약이다");
+  assert.equal(leftOpen({...turn,delivery:"received"},next),true);
+  assert.equal(leftOpen({...turn,attempt:"here"},{...next,attempt:"earlier"}),false,"옮기기 전 자리의 보고다");
+  assert.equal(leftOpen({...turn,attempt:"here"},{...next,attempt:"here"}),true);
+  assert.equal(leftOpen(turn,phase("busy")),false);
+});
+test("번호가 없어도 사람이 멈춘 뒤에 보낸 말은 새 요청이다", () => {
+  assert.equal(turnTransition(active,{...submit,cut:true}),"replace");
+  assert.equal(turnTransition(active,{...submit,cut:false}),"supplement");
+  assert.equal(turnTransition(null,{...submit,cut:true}),"start");
+  assert.equal(turnTransition({...active,state:"waiting"},{...submit,cut:true}),"replace","거부한 승인에 대한 답이 아니다");
+  assert.equal(turnTransition({...active,state:"waiting"},{...submit,cut:true,kind:"approval"}),"approval");
 });
 test("자리를 옮기거나 재시도하면 구간만 바꾼다. 끝난 일을 되살리지 않는다", () => {
   assert.equal(turnTransition(active,{ ...submit, harness: "codex" }), "move");
@@ -30,6 +63,13 @@ test("종료된 구간의 뒤늦은 신호는 현재 구간을 닫지 않는다"
     assert.equal(turnTransition(active,{ action, event: "old" }), "ignore");
     assert.equal(turnTransition(active,{ action }), action);
     assert.equal(turnTransition(null,{ action }), "ignore");
+  }
+  // 대화가 통째로 닫혀도 답을 마치고 맡긴 작업만 남은 요청은 끝난 것이다. 그 요청 하나를 멈춘 것은 다르다.
+  const answered={...active,state:"finishing"} as const;
+  for (const action of ["cancel","failed","done"] as const) {
+    assert.equal(turnTransition(answered,{ action }), "done");
+    assert.equal(turnTransition(answered,{ action, event: active.event }), action);
+    assert.equal(turnTransition({...active,state:"waiting"},{ action }), action);
   }
   assert.equal(turnTransition(active, { action: "phase", event: "old", phase: "idle" }), "ignore");
   assert.equal(turnTransition(active,phase("waiting")), "waiting");

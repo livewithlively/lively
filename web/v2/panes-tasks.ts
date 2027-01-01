@@ -19,8 +19,9 @@ import { api, el, renderMarkdown, replaceKids, toast } from '../core.js';
 import { lsGet, lsSet, pnIcon, seedSessName } from './panes-kit.js';
 import { bindCtx, copyLinkRow, requestOpenRoute, windowRow } from './ctx-registry.js';
 import { copyText, showCtxMenu, type CtxRow } from './ctx-menu.js';
-import { confirmDialog } from '../ui-primitives.js';
+import { confirmTaskDeletion } from '../deletion-preview.js';
 import { spawnSession } from './quick-session.js';
+import { canChooseAgent, pickTaskRun } from './session-start.js';
 import { pickRunNode } from './node-pick.js';
 import { runPrefs } from './run-prefs.js';
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
@@ -445,11 +446,12 @@ export function tasksPart(ctx: PartCtx): Part {
     const tid = Number(t && t.id);
     if (!(tid > 0) || opening) return;
     const p = runPrefs();
-    const node = await pickRunNode(anchor && anchor.isConnected ? anchor : null, { title: '이 태스크로 세션 열기', name: String(t.name || ''), harness: await runAi(p) });
+    const node = canChooseAgent() ? await pickTaskRun('이 태스크로 세션 열기', String(t.name || ''))
+      : await pickRunNode(anchor && anchor.isConnected ? anchor : null, { title: '이 태스크로 세션 열기', name: String(t.name || ''), harness: await runAi(p) });
     if (node === null || opening) return;
     opening = tid; paintList(true);
     try {
-      const made = await spawnSession('', { projectId: ctx.id, taskId: tid, ...(typeof node === 'string' ? { node } : {}) });
+      const made = await spawnSession('', { projectId: ctx.id, taskId: tid, ...(typeof node === 'string' ? { node } : node ? { run: node } : {}) });
       if (!made) return;
       seedSessName(made.id, String(t.name || ''));
       ctx.onSessionCreated?.(made.session);
@@ -574,15 +576,10 @@ export function tasksPart(ctx: PartCtx): Part {
   };
   //  보드의 태스크 삭제(projects/detail-task-actions.ts pjvDeleteTask)와 같은 물음 — 무엇이 되살아나고 무엇이 안 되살아나는지 말한다(#3778).
   async function deleteTask(t: any): Promise<void> {
-    const subs = Array.isArray(t.subtasks) ? t.subtasks.length : 0;
-    if (!await confirmDialog({
-      title: `「${String(t.name || '이 태스크')}」 태스크를 삭제할까요?`, danger: true, confirmText: '삭제',
-      message: '체크리스트, 댓글, 시간 기록, 태그, 연결이 함께 지워지고 되살릴 수 없습니다.' + (subs ? ` 하위 태스크 ${subs}개도 함께 삭제됩니다.` : ''),
-      lines: ['이름과 본문은 휴지통의 [프로젝트] 탭에서 되살릴 수 있습니다.'],
-    })) return;
+    if (!await confirmTaskDeletion(t)) return;
     try {
       await api('/api/ui/v6/tasks/' + Number(t.id) + '/delete', { method: 'POST', body: JSON.stringify({}) });
-      toast('태스크를 삭제했습니다. 이름과 본문은 휴지통에서 되살릴 수 있습니다.');
+      toast('태스크를 삭제했습니다.');
       changed();
     } catch (e: any) { toast('태스크를 삭제하지 못했습니다. ' + (e?.message || e), true); }
   }
@@ -911,12 +908,12 @@ export function tasksPart(ctx: PartCtx): Part {
     if (!all.length) {
       tops.push(el('div', { class: 'pn-empty' }, pnIcon(projGlyph(26), 'pn-i big'),
         el('b', { text: '태스크가 아직 없습니다.' }),
-        el('p', { class: 'pn-fine', text: '이 프로젝트에서 세션을 열면 그 세션의 태스크가 자동으로 생깁니다. 아래 [새 태스크]로 직접 추가해도 됩니다.' })));
+        el('p', { class: 'pn-fine', say: '이 프로젝트에서 세션을 열면 그 세션의 태스크가 자동으로 생깁니다. 아래 [새 태스크]로 직접 추가해도 됩니다.' })));
     } else if (newMode) {
       const ext = externalTasks(all, new Set(), busyOf);
       const tag = picks.length ? el('span', { class: 'pj-picked-n', text: `${picks.length}개 담음 · 순서는 글칸에서` }) : null;
       tops.push(groupHead('이 프로젝트의 태스크', ext.open.length + ext.done.length, tag));
-      if (!picks.length) tops.push(el('p', { class: 'pj-hint', text: '[담기]로 새 세션이 맡을 태스크를 고르세요. 입력칸에 번호로 표시되고, 그 순서대로 진행합니다.' }));
+      if (!picks.length) tops.push(el('p', { class: 'pj-hint', say: '[담기]로 새 세션이 맡을 태스크를 고르세요. 입력칸에 번호로 표시되고, 그 순서대로 진행합니다.' }));
       kids.push(...pinFirst(ext.open, justAdded).flatMap((t) => extRow(t, 'new', picks.indexOf(Number(t.id)) + 1)));
       if (ext.done.length) {
         kids.push(groupHead('완료', ext.done.length, null, { open: doneOpen, toggle: () => { lsSet(DONE_OPEN_KEY, doneOpen ? '0' : '1'); paintList(true); } }));

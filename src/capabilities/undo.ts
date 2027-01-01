@@ -13,6 +13,7 @@ import { z } from "zod";
 import { HttpError } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
+import type { WriteCtx } from "../v6/content-audit.js";
 import { listContentAudit, type ContentAuditRow } from "../org/store.js";
 import { anyInjectedDoc } from "../org/store/sections.js";
 import { isAdmin } from "./principal.js";
@@ -38,7 +39,8 @@ const rec = (v: unknown): Record<string, any> => (v && typeof v === "object" ? (
 
 // ── 핸들러 행렬 — apply(row, dir): '그 방향의 상태를 다시 쓴다'. dir='before'=실행취소, 'after'=다시실행. ──
 //  각 항목은 검증된 감사 페이로드 형태에만 의존한다(모르는 op 는 행렬에 없음 = 픽커가 건너뜀).
-type Apply = (row: Row, dir: Dir, ctx: CapabilityCtx) => Promise<void>;
+type UndoCtx = CapabilityCtx & WriteCtx;
+type Apply = (row: Row, dir: Dir, ctx: UndoCtx) => Promise<void>;
 
 // 프로젝트 행 스냅샷(전체 행)에서 update 계열이 만지는 편집 필드만 뽑는다 — 미변경 필드도 같은 값 재기록(no-op).
 const projPatch = (s: Record<string, any>) => ({
@@ -323,7 +325,8 @@ const contentUndo: Capability = {
     if (ctx?.source === "mcp") throw new HttpError(403, "실행 취소는 사람(웹)만 가능합니다");
     const me = ctx?.actor ?? user?.userId ?? null;
     if (!me) throw new HttpError(401, "인증 필요");
-    const writeCtx: CapabilityCtx = { ...ctx, actor: me, source: "undo" }; // channel 'unknown' → 픽커(channel=web)에서 리버트 행 자연 제외
+    // channel 'unknown' → 픽커(channel=web)에서 리버트 행 자연 제외. 되돌리기도 사람이 바꾼 것이라 구독한 업무에 알린다(origin).
+    const writeCtx: UndoCtx = { ...ctx, actor: me, source: "undo", origin: { user } };
 
     // ── 다시 실행(redo) — 프론트가 기억하는 '방금 되돌린 원본 감사 행'의 after 를 재적용. ──
     if (input.reapply != null) {

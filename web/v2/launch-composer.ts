@@ -10,7 +10,7 @@ import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프�
 import { composerMention } from './compose-mention.js';
 import { isCreatingQuickSession, openQuickSession, type SpawnOpts } from './quick-session.js';
 import { nativeGlass } from '../lib/native-glass.js';
-import { createRunPicker } from './run-picker.js';
+import { createRunPicker, type InitialAgent } from './run-picker.js';
 import type { Proj } from './views.js';   // 모양만 — 값을 들이면 위 까닭이 무너진다
 
 /** 새 작업 창의 «여는 곳» 후보 한 줄(#3778) — 정렬은 사이드바와 **같은 순서**여야 하므로 main.ts 가 projectOrder 로 만들어 넘긴다.
@@ -30,7 +30,9 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
     const agent = run.querySelector<HTMLSelectElement>('.v2-run-agent')?.selectedOptions[0];
     const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
     const place = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
-    where.textContent = agent?.value ? agent.text.replace(/^담당 · /, '') + ' · ' + place : place;
+    const person = agent?.text.replace(/^담당 · /, '').replace(/^기본 담당 · (.+)$/, '$1 · 기본');
+    where.textContent = person && person !== '기본 담당' ? person + ' · ' + place : place;
+    button.title = [agent?.text, place, provider].filter(Boolean).join(' · ');
     which.textContent = provider ? '· ' + provider : '';
   };
   const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
@@ -59,9 +61,11 @@ export interface LaunchComposer {
   att: ComposerAttach;
   /** 그린 뒤 한 번 — 글 칸 높이를 맞추고(손가락 기기가 아니면) 커서를 둔다. */
   settle(): void;
+  destroy(): void;
 }
 export interface LaunchOpts {
   dests?: HomeDest[];
+  initialAgent?: InitialAgent;
   /** 쓰다 만 지시(#2037) — 탭에 얹어 두는 초안. */
   draft?: { text: string; onChange(v: string): void };
   /** 글 칸의 첫 값 — 공유 시트가 받은 글 · 링크. 초안이 있으면 초안이 이긴다. */
@@ -200,7 +204,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
   //  (#6324) 홈을 다시 그리면 앞 칸은 버려진다 — 다시 보임을 지켜보던 것을 놓는다(탭마다 칸 하나).
   homePickers.get(host)?.destroy();
-  const runPicker = createRunPicker({ chooseAgent: true });
+  const runPicker = createRunPicker({ chooseAgent: true, prompt: () => ta.value, initialAgent: o.initialAgent });
   homePickers.set(host, runPicker);
   const runControl = homeRunControl(runPicker.el);
   // 첨부(#1870) — 프로젝트 칸의 새 세션 자리와 **같은 모듈**(v2/compose-attach.ts). 홈은 프로젝트가 없으므로
@@ -290,6 +294,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
 
   return {
     destWrap, card, att,
+    destroy() { runPicker.destroy(); if (homePickers.get(host) === runPicker) homePickers.delete(host); },
     settle() {
       grow();
       if (!touchOnly()) ta.focus();

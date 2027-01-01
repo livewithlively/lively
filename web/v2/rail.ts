@@ -23,9 +23,10 @@
 //  ⚠ 구역은 **사람이 고를 때만** 바뀐다. 주소를 따라 저절로 바꾸면, 홈 목록에서 세션 하나를 여는 순간
 //   사이드바가 통째로 [AI 세션]으로 갈아엎여 방금 보던 목록이 사라진다. 슬랙도 DM 탭에서 대화를 열어도
 //   탭은 DM 에 머문다. 그래서 구역은 이 모듈의 상태이고 브라우저에 기억한다.
-import { el, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast } from '../core.js';
+import { el, sayInto, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast } from '../core.js';
 import { deviceStore, shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 레일 순서는 계정, 접힘은 이 기기
-import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, setPadDockRows, type AppDef } from './apps.js';
+import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, setPadDockRows, visibleApps, type AppDef } from './apps.js';
+import { viewOf } from '../lib/product-routes.js';
 import { icon } from './icons.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 메뉴의 등장 · 퇴장
 import { PHONE_MQ } from '../lib/phone-layout.js';
@@ -56,6 +57,8 @@ export interface RailHooks {
   activeKey?: () => string;
   /** #4632 지금 화면의 사이드바 주인(lib/side-owner) — 앱 화면이면(구역 목록이 아니면) 구역 칸은 켜지지 않는다. 없으면 종전대로. */
   sideOwner?: () => SideOwner;
+  /** 지금 화면에 서는 목록의 활성 키(lib/side-owner sideKeyOfRoute) — 통합한 앱의 목록 없는 화면에서는 그 앱에서 보던 목록의 것. 없으면 활성 키. */
+  sideKey?: () => string;
   /** #5011 지금 화면이 설치한 앱(#/i/<인스턴스>)이면 그 앱 id — 활성 키는 'app:' 뿐이라 어느 앱인지 모른다. 레일의 그 앱 칸을 켠다. */
   installedAppId?: () => string | null;
   /** 구역이 바뀌었다 — 사이드바를 다시 그리고 그 구역의 첫 화면으로 간다. */
@@ -75,7 +78,7 @@ const SECTIONS: SecDef[] = [
   //  'inbox'(확인할 것)는 #4180 에서 뺐다 — 저장된 구역·순서에 남은 옛 키는 init()·normalizeOrder 가 조용히 떨어뜨린다.
   { key: 'sess', label: '세션 목록', tab: 'terminal', icon: 'chat' },   // 말풍선 — 사이드바 세션 행과 같은 붓(원준 2026-08-26). 이름은 #4233(원준 2026-09-27)에서 「AI 세션」에서 바뀌었다 — 이 구역은 «지금까지 만든 세션을 모아 보고 찾는 자리» 다
   { key: 'proj', label: '프로젝트', tab: 'projects2', icon: 'proj' },
-  { key: 'wiki', label: '위키', tab: 'knowledge', icon: 'wiki' },
+  { key: 'wiki', label: '지식', tab: 'knowledge', icon: 'wiki' },
 ];
 //  구역이 아닌 '갈 곳' — 누르면 그 화면으로 가지만 사이드바는 바뀌지 않는다. 활성은 주소(activeKey)로 판정.
 interface LinkDef { key: string; label: string; route: string; tab: string | null; icon: string }
@@ -237,7 +240,7 @@ export function reloadRailPrefs(): void {
 //   되살아난 탭이 홈 자리로 기록돼 [홈] 이 기억하던 세션을 잃었다.
 export function railSection(): RailSection { init(); return section; }
 /** 지금 화면에 **서는** 구역 — 기억한 구역에서 이 화면의 것이 아닌 구역만 비킨다(lib/side-owner sectionShown). 사이드바 · 레일 켜짐 · 폰 탭 바가 같은 값을 쓴다. */
-export function railShownSection(): RailSection { init(); return sectionShown(hooks.activeKey?.() || '', section); }
+export function railShownSection(): RailSection { init(); return sectionShown((hooks.sideKey || hooks.activeKey)?.() || '', section); }
 /** 레일이 숨겨져 있는가 — 좁은 폭에선 늘 '아니오'(거기선 CSS 가 레일을 아이콘으로 세운다). */
 export function railIsHidden(): boolean { return hidden && !window.matchMedia(NARROW_MQ).matches; }
 
@@ -288,7 +291,8 @@ function recentForRail(n: number): AppDef[] {
   //  #4769 설치한 앱(구성원 앱 — 팀 채널 · 장표 수정)도 선다. 앱 표 뒤에 서고, 기록(`i:` 키)에 있는 것만 들어온다(railRecentKeys 가 거른다).
   //  #5011 독에 고정한 설치 앱은 최근 칸에 또 서지 않는다(앱 표의 앱과 같은 규칙).
   //  #5319 — 구역과 같은 문(세션 목록 · 프로젝트 · 위키)도 이제 최근 칸에 선다. (#5550 부터는 기록에 있을 때만 — 아래.)
-  const eligible = [...APPS.filter((a) => appShown(a) && !order.includes(a.key)),
+  keys = keys.map(key => viewOf(key)?.key || key);
+  const eligible = [...visibleApps().filter((a) => !order.includes(a.key)),
     ...installedAppDefs().filter((a) => !order.includes(a.key))];
   //  #5550 — 기록에 있는 앱만 선다. 기록이 모자라도 표 순서로 **채우지 않는다**(원준 «최근 앱도 처음엔 아무것도 안 뜨게») —
   //   처음 로그인한 사람의 레일엔 고정한 둘(홈 · 수집·증류)만 선다. 다른 앱은 ⊞ 앱 찾기에서 열면 그때 여기 선다.
@@ -301,12 +305,17 @@ function litKey(): string {
   //  #4632 — 앱 화면(설정 · 확인할 것 · 앱 인스턴스처럼 레일에 제 칸이 없는 앱)에선 구역 칸을 켜지 않는다(owner — lib/rail-lit).
   //  #5011 — 설치한 앱의 화면(#/i/…)은 활성 키가 'app:' 하나라, 셸이 알려 준 앱 id 로 그 앱의 칸(`i:<id>`)을 켠다.
   const inst = hooks.installedAppId?.() || null;
-  const ak = inst ? installedRecentKey(inst) : hooks.activeKey?.() || '';
+  const at = hooks.activeKey?.() || '';
+  //  앱별 휴지통은 그 앱의 칸을, 웹 브라우저 안의 암호 관리는 웹 브라우저 칸을 켠다.
+  const ak = inst ? installedRecentKey(inst) : at === 'trash' ? hooks.sideKey?.() || at : at === 'passwords' ? installedRecentKey('browser') : at;
   return railLitKey(ak, railShownSection(), LINKS.map((l) => l.key),
     [...APPS.filter((a) => !a.hidden).map((a) => a.key), ...installedAppDefs().map((a) => a.key)], hooks.sideOwner?.());
 }
 /** 이 칸(앱 키)이 켜졌나 — 구역과 같은 문의 앱은 그 구역이 켜져도 켜진다(#5319 — 구역 칸이 레일에서 빠지고 최근 칸의 앱이 그 자리를 맡는다). */
-function appLit(key: string, lit: string): boolean { return lit === key || (!!SEC_OF_APP[key] && SEC_OF_APP[key] === lit); }
+function appLit(key: string, lit: string): boolean {
+  return lit === key || (!!SEC_OF_APP[key] && SEC_OF_APP[key] === lit)
+    || (!order.includes(lit) && viewOf(lit)?.key === key);
+}
 /** 레일 칸의 앱을 연다 — 구역과 같은 문이면 구역을 고르고(사이드바가 바뀐다), 아니면 그 앱 주소로 간다. */
 function openRailApp(a: AppDef): void {
   const sec = SEC_OF_APP[a.key];
@@ -565,7 +574,7 @@ function exitForm(box: HTMLElement, opts: { lines: string[]; extra?: HTMLElement
     onclick: async () => {
       (go as HTMLButtonElement).disabled = true; note.textContent = '';
       try { await opts.run(); }
-      catch (e: any) { (go as HTMLButtonElement).disabled = false; note.textContent = String(e?.message || e); }
+      catch (e: any) { (go as HTMLButtonElement).disabled = false; sayInto(note, String(e?.message || e)); }
     } });
   box.append(
     ...opts.lines.map((t) => el('p', { class: 'v2-wspop-exit-l', text: t })),
@@ -668,7 +677,7 @@ function openCreatePanel(anchor: HTMLElement): void {
       //  만들자마자 그리로 — 빈 목록 앞에서 헤매지 않게. 매니지드는 **새 테넌트**라 주소가 다르므로
       //  계정 서버가 준 enter_url 로 이동한다(그 주소가 로그인까지 태워 준다).
       switchWorkspace(w.slug, w.enter_url);
-    } catch (e: any) { note.textContent = e?.message || String(e); go.disabled = false; }
+    } catch (e: any) { sayInto(note, e?.message || String(e)); go.disabled = false; }
   };
   go.onclick = () => void submit();
   name.onkeydown = (e) => { if (e.key === 'Enter' && !(e as any).isComposing) { e.preventDefault(); void submit(); } };
@@ -737,7 +746,10 @@ function isSecKey(k: string): boolean { return (MAIN_SECS as readonly string[]).
 //   부팅마다 고정이 지워진다. 목록에 없는 키(지운 앱 · 아직 목록이 안 옴)는 순서에 남되 그리지 않는다(mainEntries).
 function canPin(k: string): boolean { return isInstalledRecentKey(k) || (!isSecKey(k) && APPS.some((a) => a.key === k && !a.hidden)); }   // #5319 구역과 같은 문(terminal …)도 독에 고정할 수 있다   // hidden 은 저장된 순서에서도 떨어진다(normalizeOrder)
 /** 앱 표의 앱 또는 설치한 앱 — 레일 칸의 키로 찾는다. */
-function appOf(key: string): AppDef | null { return APPS.find((a) => a.key === key) || installedAppDefs().find((a) => a.key === key) || null; }
+function appOf(key: string): AppDef | null {
+  return visibleApps().find(a => a.key === key) || APPS.find(a => a.key === key)
+    || installedAppDefs().find(a => a.key === key) || null;
+}
 /** 저장된 순서에서 믿을 수 있는 것만 남기고, 표에 새로 생긴 구역은 뒤에 잇는다. */
 function normalizeOrder(list: unknown): string[] {
   const seen = new Set<string>(); const out: string[] = [];

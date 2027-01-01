@@ -227,6 +227,21 @@ async function PAGE_MAIN() {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await sleep(200);
     E.h.destroy && E.h.destroy(); E.box.remove();
+
+    // ── F. 담당과 실행 이력을 열 수 있는 세션(#6933) ──
+    R.doors = []; R.doorsClosed = [];
+    const F = mount(live("box-modal-f"), { terminalSrc: () => null, onRename: async () => {}, onPickProject: () => {},
+      doors: (t) => ({ agent: () => R.doors.push("담당 " + t.id), runs: () => R.doors.push("이력 " + t.id) }) });
+    await sleep(1200);
+    for (const name of ["세션 담당", "실행 이력"]) {
+      await openMore(F.box);
+      R.viewF = snap();
+      const line = [...panel().querySelectorAll(".v2set-row")].find((r) => txt(r.querySelector(".n")) === name);
+      if (line) line.querySelector("button").click();
+      await sleep(200);
+      R.doorsClosed.push(!panel());
+    }
+    F.h.destroy && F.h.destroy(); F.box.remove();
   } catch (e) { R.err = String(e && e.stack || e); }
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -295,6 +310,10 @@ check(pd.modal === false && pd.title === "컴퓨터 바꾸기" && eq(pd.names, [
   "M19 [바꾸기] → 설정 창이 닫히고 «컴퓨터 바꾸기» 창이 뜬다 · Esc 로 그만두면 요청이 없다", { pick: pd, posts: R.placePosts });
 check((f.btns || [1])[3] === "" && eq(ve.rows, ROWS) && (ve.btns || [1])[3] === "" && (ve.vals || [])[3] === "중앙 컴퓨터",
   "M20 바꿀 수 없는 세션(404) · 다른 컴퓨터가 없는 세션 → 이름만 있고 [바꾸기] 없음", { a: f.btns, e: ve.btns });
+const vf = R.viewF || {};
+check(eq(vf.rows, ["세션 이름", "프로젝트", "세션 담당", "사용하는 AI", "사용하는 컴퓨터", "질문 목록", "실행 이력", "링크 복사"])
+  && eq(R.doors, ["담당 box-modal-f", "이력 box-modal-f"]) && eq(R.doorsClosed, [true, true]) && flat(vf.plainH) && (vf.overflow || [1]).length === 0,
+  "M21 담당과 실행 이력을 열 수 있는 세션 → 두 줄이 서고, 누르면 이 창을 닫고 그 세션의 창을 연다", { rows: vf.rows, doors: R.doors, closed: R.doorsClosed, h: vf.plainH, over: vf.overflow });
 check(!(R.pageErrors || []).length && !R.err && !R.fatal, "W 페이지 오류 없음", R.pageErrors || R.err || R.fatal);
 console.log(`\n${pass} passed, ${fail} failed — 세션 설정 창(#5577)`);
 process.exit(fail ? 1 : 0);

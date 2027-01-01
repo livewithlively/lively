@@ -41,6 +41,9 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     return { status: r.status, summary: r.summary, out: Object.fromEntries(rows.map((t) => [t.marker, [...new Set([...t.prompt.matchAll(/\b(9\d{3})\b/g)].map((m) => Number(m[1])))].sort()])) };
   };
 
+  //  이미 증류하던 두 웍스다. 처음 증류하는 웍스는 first-agent.pg-test.mjs 가 본다.
+  for (const ws of [W1, W2]) await sql(ws, `INSERT INTO org_stranded_seen(source_id) VALUES(1)`);
+
   // ── 맡길 것이 없거나 맡길 수 없는 곳 ──
   await step("★ 증류기도 증류 정기 작업도 없는 곳에는 에이전트를 만들지 않는다", async () => {
     await upkeep();
@@ -319,7 +322,7 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   });
   await step("앱은 옛 이름으로도 제 도구를 만들지 못한다 — 부르면 새 이름의 도구로 바뀌는 이름이다", async () => {
     const { assertToolName } = await import(`${D}/org/asset-id.js`);
-    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /빌트인 도구와 충돌/, n);
+    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /기본 도구가 쓰는 이름/, n);
   });
 
   // ── 물러남 ──

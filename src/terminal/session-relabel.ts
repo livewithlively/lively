@@ -24,6 +24,7 @@ import { sessionNameFromAgent } from "./session-name.js";
 import { nodeOfSession, nodeRpc } from "../node/registry.js";
 import { getOpt, tmux } from "./tmux-exec.js";
 import { renameShellProjectForSession } from "../project/first-prompt-project.js";
+import { sessionTaskAccess } from "../v6/session-task-access.js";
 import { ensureSessionTask, renameSessionTaskForLabel, sessionTaskOf, type SessionTask } from "../v6/session-task.js";
 
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -62,7 +63,7 @@ function withTask(r: RelabelResult, task: (SessionTask & { created: boolean }) |
  *  ⚠ throw 는 신원·형식 문제일 때만(남의 세션·id 형식) — 그 밖은 전부 정상 반환이다.
  */
 export async function relabelSession(
-  u: LivelyUser, id: string, rawName: string, source: LabelSource,
+  u: LivelyUser, id: string, rawName: string, source: LabelSource, readOnly = false,
 ): Promise<RelabelResult> {
   if (!SID_RE.test(id)) throw new HttpError(400, "세션 id 형식 오류");
   const me = idOf(u);
@@ -71,10 +72,6 @@ export async function relabelSession(
   // 길이 초과·따옴표·마침표는 **거절하지 않고 다듬는다**(#1979 윤상민: "글자수 초과 이런건 걍 trim").
   const label = sessionNameFromAgent(rawName);
   if (!label) return { ok: true, applied: false, label: "", source, reason: "empty" };
-  const taskNow = async () => {
-    const t = await sessionTaskOf(id, me).catch(() => null);
-    return t ? { ...t, created: false } : null;
-  };
 
   // 소유권을 **쓰기 전에** 확정한다 — setSessionProject 와 같은 순서·같은 근거(남의 세션 id 를 DB 에 먼저
   //  claim 하게 두면 RPC 가 거부돼도 그 행이 공격자 소유로 남는다).
@@ -89,11 +86,16 @@ export async function relabelSession(
   }
 
   // ① 걸쇠 — 원자적. 지면 여기서 끝(tmux 미접촉).
+  // 자기 대화의 제목은 기록 권한과 무관하게 지을 수 있다. 과업·프로젝트 제목은 별도다.
+  const access = await sessionTaskAccess(u, id, readOnly).catch(() => null);
   const won = await claimSessionLabel(id, label, source, me);
   if (!won) {
     // 미러 행이 아예 없을 수도 있다(구 세션·managed·미러 실패) — 그건 '졌다'와 다르지만 결과는 같다: 그냥 둔다.
     const exists = await getSessionState(id).then((s) => !!s).catch(() => false);
-    return withTask({ ok: true, applied: false, label, source, reason: exists ? "taken" : "unknown" }, await taskNow());
+    const result: RelabelResult = { ok: true, applied: false, label, source, reason: exists ? "taken" : "unknown" };
+    if (!access?.writable) return result;
+    const task = await sessionTaskOf(id, me).catch(() => null);
+    return withTask(result, task?.project_id === access.projectId ? { ...task, created: false } : null);
   }
 
   // ② 화면 반영 — best-effort. 죽은 세션·꺼진 노드는 **정상**이다(DB 가 정본이고, 복원본이 이 이름으로 뜬다).
@@ -110,7 +112,9 @@ export async function relabelSession(
   //  사람이 손댄 프로젝트는 AUTO_CREATED_MARK 가 없어 걸러진다(판정은 shouldRenameShellProject 한 곳).
   //  출처(agent·human)로 가르지 않는다: 어느 쪽이든 기계로 자른 제목보다 낫고, 판정 근거는 '껍데기인가'다.
   //  실패·미소속·못 찾음은 전부 조용한 no-op — 이름은 부가정보고 이 함수는 실패를 만들지 않는다(파일 머리말 ②).
-  await renameShellProjectForSession({ executionId: id, owner: me, name: label }).catch(() => { /* 비치명 */ });
+  if (!access?.writable || !access.projectId) return { ok: true, applied: true, label, source };
+  const projectId = access.projectId;
+  await renameShellProjectForSession({ executionId: id, owner: me, name: label, expectProjectId: projectId }).catch(() => { /* 비치명 */ });
   // ④ 세션 = 태스크(#4084 · 원준님 2026-09-19: "그 제목으로 하드하게 태스크를 만들도록").
   //  ★ 만드는 자리는 여기가 **아니다**(2026-09-20 정정) — 세션이 프로젝트에 붙는 순간 관문이 만든다
   //   (session-launch.ts attachLaunchTask). 그 자리는 서버가 반드시 지나지만 여기는 «AI 가 툴을 불러 주면» 이라
@@ -122,8 +126,8 @@ export async function relabelSession(
   //  ⚠ 순서 — **보장(이어받기 포함) 먼저, 승계는 그다음**(#4418). 새 id 로 되살린 세션은 옛 세션의 태스크를 ensureSessionTask 가
   //   이어받기 전까지 맡은 태스크가 없다 — 승계를 먼저 부르면 «태스크 없음» 으로 건너뛰어, 이어받은 태스크가 첫 지시를 자른 이름에
   //   남는다. 방금 이 이름으로 만든 태스크면 승계는 같은 이름이라 아무것도 안 한다.
-  const ensured = await ensureSessionTask({ sessionId: id, owner: me, name: label });
-  const renamed = await renameSessionTaskForLabel({ sessionId: id, owner: me, name: label }).catch(() => null);
+  const ensured = await ensureSessionTask({ sessionId: id, owner: me, name: label, user: u, projectId }).catch(() => null);
+  const renamed = ensured ? await renameSessionTaskForLabel({ sessionId: id, owner: me, name: label, user: u, projectId, expectedTaskId: ensured.id }).catch(() => null) : null;
   const task = ensured && renamed && renamed.id === ensured.id ? { ...ensured, name: renamed.name } : ensured;
   return withTask({ ok: true, applied: true, label, source }, task);
 }

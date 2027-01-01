@@ -238,6 +238,11 @@ try {
     // fields 를 싣기 전에 쌓인 옛 삭제 스냅샷(fields 키 없음)도 복원된다 — 그 경우 fields 는 기본값.
     const { fields: _f, ...legacy } = snap;
     await itemsPool.query(`DELETE FROM knowledge WHERE name=$1`, [TRASHED]);
+    await assert.rejects(restoreKnowledge(legacy, { actor: INSIDER, source: "web" }), error => error.status === 409,
+      "같은 이름의 복원이 끝난 뒤 예전 삭제 기록을 바꿔 쓸 수 없다");
+    // 과거 삭제 기록에는 fields가 없다. 이력과 전달한 원문이 실제로 일치하는 경우만 복원한다.
+    const { auditOrgContent } = await import(`${DIST}/v6/content-audit.js`);
+    await auditOrgContent("knowledge", TRASHED, "delete", legacy, null, { actor: INSIDER, source: "web" });
     await restoreKnowledge(legacy, { actor: INSIDER, source: "web" });
     const legacyBack = await row(TRASHED);
     chk("F13 fields 없는 옛 스냅샷도 복원된다(fields 는 기본값)", legacyBack?.body_md === BODY && JSON.stringify(legacyBack.fields) === "{}",

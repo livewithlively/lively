@@ -16,6 +16,7 @@
 // ⚠ 그래서 어느 쪽으로도 **단언하면 틀린다**: "되돌릴 수 없다"도 거짓이고, "대화록은 항상 남는다"도
 //  조직이 세션 공유를 안 켰거나 그 하네스가 캡처 대상이 아니면(관리탭 [세션 공유]의 하네스 목록 — 기본 claude·codex) 거짓이다. 확인창을 그리기
 //  직전에 서버에 정책을 물어(sessionLogPolicy) 그 조직·그 세션에서 참인 문장만 쓴다.
+import { sayInto } from './lib/say.js';
 import { api, el, toast } from './core.js';
 // ⚠ confirmDialog 는 **정의처(ui-primitives)에서 직접** 가져온다 — admin.ts 배럴을 거치면 이 leaf 가
 //  페이지 모듈을 역방향으로 끌어와 순환이 된다(admin-collector-presets.ts 와 같은 이유).
@@ -352,7 +353,7 @@ export async function trashProjectsFlow(list: Array<{ id: number; name?: string 
 }
 
 // ── 보관(reclaim=1) ── tmux 만 내리고 desired-state 는 남긴다. 잃는 것은 **돌던 실행뿐**이고,
-//  설정·대화 좌표가 DB 에 남아 [되살리기](POST …/restore)가 --resume 으로 그 대화를 이어 붙인다.
+//  설정·대화 좌표가 DB 에 남아 [이어서 열기](POST …/restore)가 --resume 으로 그 대화를 이어 붙인다.
 //  그래서 이 약속만은 조직의 세션공유 설정과 무관하게 참이다(중앙 기록이 아니라 desired-state + 로컬 대화록에 기댄다).
 export async function confirmSessionArchive(opts: { title: string; working: boolean }): Promise<boolean> {
   return confirmDialog({
@@ -360,7 +361,7 @@ export async function confirmSessionArchive(opts: { title: string; working: bool
     message: opts.working ? '지금 실행 중인 작업은 바로 멈춥니다.' : '실행 중인 터미널을 끕니다.',
     lines: [
       '설정과 대화는 그대로 남습니다.',
-      '[보관한 세션]에서 [되살리기]를 누르면 그 대화를 계속할 수 있습니다.',
+      '[에이전트]의 [지난 세션]에서 [이어서 열기]를 누르면 대화를 계속할 수 있습니다.',
     ],
   });
 }
@@ -487,7 +488,7 @@ async function purgeDialog(opts: {
     const message = boxes[0].box.closest('.ov-confirm')?.querySelector('.ov-confirm-msg');
     if (message) {
       message.setAttribute('aria-live', 'polite');
-      message.textContent = empty ? opts.clearedMessage : opts.message;
+      sayInto(message, empty ? opts.clearedMessage : opts.message);
     }
   };
   if (clear) {

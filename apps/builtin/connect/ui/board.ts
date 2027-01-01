@@ -78,7 +78,7 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
     let d: BoardData;
     try { d = await loadBoard(); }
     catch (e) {
-      host.replaceChildren(el('p', { class: 'cn-bd-note', style: 'color:var(--warn-text)', text: `구성원 연결을 불러오지 못했습니다. ${(e as Error)?.message || e}` }));
+      host.replaceChildren(el('p', { class: 'cn-bd-note', style: 'color:var(--warn-text)', say: `구성원 연결을 불러오지 못했습니다. ${(e as Error)?.message || e}` }));
       return;
     }
     const nameOf = (id: string): string => d.names.get(id) || id;
@@ -107,7 +107,7 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
             ? el('details', { class: 'cn-rt-more' }, el('summary', { text: `모으는 곳 ${units.length}곳 보기 · 공개범위와 모을지 정하기` }),
               el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, d, nameOf, paint, opts.onChanged))))
             : el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, d, nameOf, paint, opts.onChanged))))
-          : el('span', { class: 'cn-bd-note', text: '아직 없습니다. 연결한 뒤 [연결 도와줘]를 누르면 AI가 수집할 곳을 찾아 제안합니다.' })),
+          : el('span', { class: 'cn-bd-note', say: '아직 없습니다. 연결한 뒤 [연결 도와줘]를 누르면 AI가 수집할 곳을 찾아 제안합니다.' })),
       //  ⚠ replaceChildren 에 null 을 직접 넘기면 글자 «null» 이 찍힌다(lib/dom.ts replaceKids 머리말) — 있을 때만 펼친다.
       ...(d.hidden ? [el('p', { class: 'cn-bd-note', text: `다른 구성원만 볼 수 있는 곳 ${d.hidden}곳은 이름을 보여 드리지 않습니다.` })] : []),
       ...notes);

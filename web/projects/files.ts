@@ -3,6 +3,7 @@
 //  뷰어 · UpItem 파이프라인(수집→정규화→전송→토스트) · 폴더 그리드 오버레이 + 사람/팀 피커.
 //  ⚠ 썸네일 지연로딩 IntersectionObserver(_thumbObserver)는 이 모듈이 **단독 소유**한다(모듈 전역 1개, 밖으로 새지 않는다).
 import { api, busy, el, errorNote, personFace, state, toast } from '../core.js';
+import { canPick, matchesName, memberDirectory, personName, pickName, type Person } from './people-pick.js';
 import { avatarColor, initials } from '../lib/avatar.js'; // R29b: 구 로컬 사본(바이트 동일)을 지우고 단일 정의로 — 아래에서 그대로 재수출
 import { overlayBox, skeletonRows } from '../learn.js';
 import { fileSortApply, fileSortBtn, fileSortLoad, fileSortSave } from './files-format.js';
@@ -31,7 +32,7 @@ function pjvTeamPicker(preselected, onChange?) {
       row.onclick = toggle;
       row.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       return row;
-    }) : [el('div', { class: 'proj-mp-empty', text: '팀이 없습니다. [전체 설정]의 [팀]에서 먼저 만들어 주세요' })]));
+    }) : [el('div', { class: 'proj-mp-empty', say: '팀이 없습니다. [전체 설정]의 [팀]에서 먼저 만들어 주세요' })]));
   };
   paint();
   api('/api/ui/teams').then((d) => { all = (d && d.teams) || []; paint(); }).catch(() => { /* 조회 실패해도 폼은 살아있다 */ });
@@ -43,11 +44,12 @@ function pjvTeamPicker(preselected, onChange?) {
   };
 }
 
+//  opts.agents — 에이전트도 함께 고른다(프로젝트 팀원 · 리스트 공개 대상). 원문 공개 규칙과 대시보드 폴더는 사람만 고른다.
 function memberPicker(preselected, opts?) {
   opts = opts || {};
   const selected = new Set(preselected || []);
   const fire = () => { try { opts.onChange && opts.onChange(); } catch (_) { /* */ } };
-  let all: any[] = [];
+  let all: Person[] = [];
   // 단일 목록 — 선택된 사람도 위쪽 별도 chips 없이 이 목록에서 체크로 표시하고 클릭으로 토글(해제)한다(#475: 중복 표시 제거).
   const searchIn = el('input', { type: 'text', class: 'proj-mp-search', placeholder: '이름으로 검색…' });
   const count = el('div', { class: 'proj-mp-count' });
@@ -59,24 +61,23 @@ function memberPicker(preselected, opts?) {
   function paintResults() {
     const n = selected.size;
     count.textContent = n ? n + '명 참여 중' : '참여 멤버를 골라 추가하세요';
-    if (!all.length) { results.replaceChildren(el('span', { class: 'admin-hint', text: '등록된 사람 구성원이 없습니다.' })); return; }
-    const q = searchIn.value.trim().toLowerCase();
-    const cand = all.filter((m) => !q || (m.display_name || m.id).toLowerCase().includes(q));
+    if (!all.length) { results.replaceChildren(el('span', { class: 'admin-hint', text: '등록된 구성원이 없습니다.' })); return; }
+    const cand = all.filter((m) => matchesName(m, searchIn.value));
     // 선택된 사람을 위로(선택 상태 한눈에), 그 안/밖은 이름순 유지.
     cand.sort((a, b) => (selected.has(b.id) ? 1 : 0) - (selected.has(a.id) ? 1 : 0));
-    if (!cand.length) { results.replaceChildren(el('div', { class: 'proj-mp-empty', text: q ? '일치하는 사람이 없습니다.' : '구성원이 없습니다.' })); return; }
+    if (!cand.length) { results.replaceChildren(el('div', { class: 'proj-mp-empty', text: '찾는 이름이 없습니다' })); return; }
     results.replaceChildren(...cand.map((m) => {
       const on = selected.has(m.id);
       return el('div', { class: 'proj-mp-row' + (on ? ' on' : ''), role: 'button', 'aria-pressed': on ? 'true' : 'false',
         onclick: () => { if (on) selected.delete(m.id); else selected.add(m.id); paintResults(); searchIn.focus(); fire(); } },
-        personFace(m.id, 'proj-mp-ava', m.display_name || m.id),
-        el('span', { class: 'proj-mp-name', text: m.display_name || m.id }),
+        personFace(m.id, 'proj-mp-ava', personName(m)),
+        pickName(m, 'proj-mp-name'),
         el('span', { class: 'proj-mp-check' + (on ? ' on' : ''), 'aria-hidden': 'true', glyph: on ? '✓' : '' }));
     }));
   }
   searchIn.addEventListener('input', paintResults);
-  api('/api/ui/dash/members').then((d) => {
-    all = (d && d.members) || [];
+  memberDirectory().then((list) => {
+    all = list.filter((m) => (m.kind !== 'agent' || opts.agents) && (canPick(m) || selected.has(m.id)));
     // 생성 폼 기본값: 나(생성자)를 디폴트 선택 — 활성 구성원 목록에 실제 있을 때만(유령 id 방지). 다시 눌러 해제 가능.
     if (opts && opts.includeMe) {
       const meId = state.me && state.me.userId;

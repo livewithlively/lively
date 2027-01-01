@@ -28,11 +28,16 @@ async function run(itemsPool, database) {
   assert.deepEqual(await agentAppReference(), fk);
   const expected = registeredTables().filter(t => t.storage === "public").map(t => t.table).sort();
   assert.deepEqual(await tables(), expected);
+  const indexes=["knowledge_category_single_uq","org_member_email_lc_uniq","project_category_single_uq"];
+  assert.deepEqual((await rows("SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname=ANY($1)",[indexes])).map(x=>x.indexname).sort(),indexes);
   const isolation = steps.findIndex(s => s.phase === "isolate");
   assert.ok(isolation > 0 && isolation < steps.length - 1);
   assert.ok(steps.slice(0, isolation).every(s => s.phase === "schema"));
   assert.ok(steps.slice(isolation + 1).every(s => s.phase === "migrate"));
-  for (const owner of ["projects", "company-brain", "passwords"]) {
+  const ownership=steps.filter(s=>s.phase==="schema").flatMap(s=>s.tables.map(table=>s.owner+"/"+table));
+  const required=registeredTables().filter(t=>t.storage==="public").map(t=>t.owner+"/"+t.table);
+  assert.deepEqual([...new Set(ownership)].sort(),required.sort());
+  for (const owner of ["projects", "company-brain", "agent-record","browser"]) {
     assert.ok(steps.some(s => s.phase === "schema" && s.owner === owner && s.tables.length));
   }
   const [{ id }] = await rows("INSERT INTO project(name, created_by) VALUES ('자료 보존 시험', 'test-owner') RETURNING id");

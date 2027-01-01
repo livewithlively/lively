@@ -25,6 +25,7 @@
 //  계정 쪽 이름이라 «codex» 가 아니다). 두 제공자의 줄은 서로 건드리지 않는다 — 읽기 · 쓰기 · removed 판정이 모두 provider 로 좁힌다.
 //  제공자마다 다른 것은 **«받은 목록에서 무엇이 그 제공자의 앱인가»** 하나다(connectorsOfProvider). 제공자를 생략한 호출은 claude 다
 //  (이 축이 생기기 전부터 부르던 자리와 잠긴 연결 스킬이 그대로 돌게).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { audit, type WriteCtx } from "./audit.js";
@@ -205,7 +206,7 @@ export async function recordMemberAiConnectors(input: MemberAiConnectorScanInput
     const prevAt = prev.rows[0]?.scanned_at ? new Date(prev.rows[0].scanned_at as string | Date).getTime() : null;
     if (prevAt === null || prevAt <= at.getTime()) {
       // ON CONFLICT 타깃에 tenant_id — ensureTenantColumn 이 PK 를 (tenant_id, …) 로 재작성한다(session-apps 와 같은 규약).
-      await client.query(
+      await dataStores.connect(client).query(
         `INSERT INTO member_ai_connector_scan(member_id, provider, scanned_at, origin, ok, error, connected)
            VALUES($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (tenant_id, member_id, provider) DO UPDATE SET
@@ -214,7 +215,7 @@ export async function recordMemberAiConnectors(input: MemberAiConnectorScanInput
         [memberId, provider, at, input.origin, ok, error, connected]);
       if (ok) {
         for (const a of apps) {
-          await client.query(
+          await dataStores.connect(client).query(
             `INSERT INTO member_ai_connector(member_id, provider, app, status, origin, first_seen_at, seen_at, status_at)
                VALUES($1,$2,$3,$4,$5,$6,$6,$6)
              ON CONFLICT (tenant_id, member_id, provider, app) DO UPDATE SET
@@ -224,7 +225,7 @@ export async function recordMemberAiConnectors(input: MemberAiConnectorScanInput
         }
         //  이번 목록에 없는 앱 = 그 계정에서 끊은 것. 줄은 지우지 않고 removed 로 내린다 — 언제 끊었는지가 남는다.
         //   provider 로 좁힌다 — 한 제공자의 목록이 다른 제공자의 줄을 내리지 않는다.
-        await client.query(
+        await dataStores.connect(client).query(
           `UPDATE member_ai_connector SET status='removed', origin=$3, status_at=$4
             WHERE member_id=$1 AND provider=$2 AND status <> 'removed' AND NOT (app = ANY($5::text[]))`,
           [memberId, provider, input.origin, at, apps.map((a) => a.app)]);
@@ -369,7 +370,7 @@ export async function setMemberAiConnectorsAllowed(allowed: boolean, ctx: WriteC
   const r = await itemsPool.query(`SELECT allow_member_ai_connectors FROM org_runtime_config WHERE id=1`);
   const before = r.rows[0]?.allow_member_ai_connectors !== false;
   if (before === allowed) return false;
-  await itemsPool.query(`UPDATE org_runtime_config SET allow_member_ai_connectors=$1 WHERE id=1`, [allowed]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET allow_member_ai_connectors=$1 WHERE id=1`, [allowed]);
   await audit("org_runtime_config", "1", "allow_member_ai_connectors", before, allowed, ctx.actor, ctx.source);
   return true;
 }

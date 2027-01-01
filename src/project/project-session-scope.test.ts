@@ -33,8 +33,11 @@ test("P4 projectId 없는 옛 로컬 행 — 경로 보조(폴더 자체 · 하�
 test("P5 배선 — 라우트가 local · restorable 둘 다 이 판정을 쓴다(경로만 보던 옛 거르기가 남지 않는다)", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const src = readFileSync(path.join(here, "project-routes.ts").replace(`${path.sep}dist${path.sep}`, `${path.sep}src${path.sep}`), "utf8");
-  const i = src.indexOf("`${prefix}/:id/sessions`, auth");
-  const body = src.slice(i, src.indexOf("res.json({ sessions: rows })", i));
+  const i = src.indexOf("export async function projectSessions(");
+  assert.ok(i>=0);
+  const body = src.slice(i, src.indexOf("return { sessions: rows }", i));
+  const entry=readFileSync(path.join(here,"../capabilities/project-sessions.ts").replace(`${path.sep}dist${path.sep}`,`${path.sep}src${path.sep}`),"utf8");
+  assert.match(entry,/projectSessions\(user,\s*id\)/);
   assert.match(body, /projectSessionBelongs\(/);
   assert.match(body, /const local = all\.filter\(mine\)/);
   assert.match(body, /\.filter\(mine\);/);

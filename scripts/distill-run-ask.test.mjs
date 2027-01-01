@@ -87,7 +87,7 @@ test('W2 「지금 수집·증류」 도 같은 확인을 지나고, 고른 값�
   assert.match(map, /if \(opt === null\) return;/, '사람이 멈춰도 돈다');
   assert.ok(map.indexOf('if (opt === null) return;') < map.indexOf("'/api/ui/org/pipeline/run-now'"), '실행 뒤에 묻는다');
   assert.match(map, /distill_job_ids: ids, \.\.\.opt/, '고른 값을 안 보낸다');
-  assert.match(map, /runNowButtons\(collectors, \[st\.distill\?\.job, fill\?\.job\], \(\) => panel\.reload\(\), st\.distill\?\.job\?\.id\)/, '증류 잡을 안 넘긴다');
+  assert.match(map, /runNowButtons\(cut \? \[\] : collectors, \[st\.distill\?\.job, fill\?\.job\], \(\) => panel\.reload\(\), st\.distill\?\.job\?\.id, cut\)/, '증류 잡을 안 넘긴다');
 });
 
 test('W3 계획은 실행 경로가 아니라 이름이 다른 경로로 읽는다 — 옛 게이트웨이는 모르는 인자를 떨구고 실제로 실행한다', () => {

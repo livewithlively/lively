@@ -25,6 +25,14 @@ const requireMember = (user: LivelyUser): string => {
   return id;
 };
 
+// 개인의 연결 상태는 본인에게만 보인다. 대여한 자격과 앱 서버는 소유자를 대신할 수 없다.
+function ownList(user:LivelyUser,ctx?:CapabilityCtx) {
+  if (ctx?.source==="mcp" && (user.appId || user.appServer || user.entrustedBy || user.run || user.toolCeiling!=null)) {
+    throw new HttpError(403,"본인 대화에서만 웍스 연결을 확인할 수 있습니다.");
+  }
+  return requireMember(user);
+}
+
 const linkView = (l: LinkedWorkspace) => ({
   scope_key: l.scope_key, base_url: l.base_url, name: l.name, kind: l.kind,
   remote_member_id: l.remote_member_id, remote_display_name: l.remote_display_name,
@@ -74,11 +82,14 @@ export const workspaceLinkCapabilities: Capability[] = [
   restRead("workspace_links_list", "연결한 워크스페이스 목록",
     "지금 내가 (이 개인 워크스페이스에서) 지식·프로젝트를 올릴 수 있는 팀 워크스페이스 연결 목록. 대기 중인 승격 요청 수도 함께.",
     [{ method: "GET", paths: ["/api/ui/me/linked-workspaces"], parse: () => ({}) }],
-    async (_input: unknown, user: LivelyUser) => {
-      const id = requireMember(user);
+    async (_input: unknown, user: LivelyUser,ctx?:CapabilityCtx) => {
+      const id = ownList(user,ctx);
       const [links, pending] = await Promise.all([listLinkedWorkspaces(id), countPendingPromotions(id)]);
-      return { links: links.map(linkView), pending_promotions: pending };
-    }, false),
+      const shown=ctx?.source==="mcp"
+        ? links.map(({scope_key,name,kind,auto_promote,state})=>({scope_key,name,kind,auto_promote,state}))
+        : links.map(linkView);
+      return { links: shown, pending_promotions: pending };
+    }, true),
 
   restWork("workspace_link_set", "워크스페이스 연결 등록·수정",
     "팀 워크스페이스를 연결한다. url = 그 워크스페이스의 라이블리 게이트웨이 주소, token = 거기서 발급한 **내 토큰**(memory·context 스코프). " +
@@ -123,9 +134,9 @@ export const workspaceLinkCapabilities: Capability[] = [
       if (!targetRef) throw new HttpError(400, "ref(지식 name 또는 프로젝트 id)가 필요합니다");
       const scopeKey = String(input.link ?? input.scope_key ?? "").trim();
       const links = await listLinkedWorkspaces(id);
-      if (!links.length) throw new HttpError(400, "연결한 팀 워크스페이스가 없습니다 — 먼저 workspace_link_set 으로 연결하세요");
+      if (!links.length) throw new HttpError(400, "연결한 팀 워크스페이스가 없습니다. 먼저 [연결한 팀]에서 팀을 연결해 주세요.");
       const link = scopeKey ? links.find((l) => l.scope_key === scopeKey) : (links.length === 1 ? links[0] : null);
-      if (!link) throw new HttpError(400, scopeKey ? `연결 '${scopeKey}' 가 없습니다` : "연결이 여러 개입니다 — link=scope_key 로 올릴 팀을 지정하세요");
+      if (!link) throw new HttpError(400, scopeKey ? "연결한 팀을 찾을 수 없습니다. 연결이 끊겼을 수 있습니다. [연결한 팀]에서 확인해 주세요." : "연결한 팀이 여러 개입니다. 올릴 팀을 선택해 주세요.");
 
       // 대상이 실제로 있는지 먼저 확인(없는 걸 큐에 넣지 않게).
       let title: string | null = null;
@@ -161,10 +172,12 @@ export const workspaceLinkCapabilities: Capability[] = [
   restRead("workspace_promotions_list", "승격 요청 목록",
     "내가 낸 승격 요청 목록(대기·완료·거절·실패). 승인 화면·배지가 읽는다.",
     [{ method: "GET", paths: ["/api/ui/me/promotions"], parse: (req) => ({ state: req.query?.state ? String(req.query.state) : undefined }) }],
-    async (input: Record<string, unknown>, user: LivelyUser) => {
-      const id = requireMember(user);
-      return { promotions: await listPromotions(id, { state: input.state ? String(input.state) : undefined }) };
-    }, false, { state: z.enum(["pending", "approved", "rejected", "done", "failed"]).optional() }),
+    async (input: Record<string, unknown>, user: LivelyUser,ctx?:CapabilityCtx) => {
+      const id = ownList(user,ctx);
+      const entries=await listPromotions(id, { state: input.state ? String(input.state) : undefined });
+      return { promotions: ctx?.source==="mcp" ? entries.map(({id,link_scope,kind,state,created_at,decided_at,done_at})=>
+        ({id,link_scope,kind,state,created_at,decided_at,done_at})) : entries };
+    }, true, { state: z.enum(["pending", "approved", "rejected", "done", "failed"]).optional() }),
 
   restWork("workspace_promotion_resolve", "승격 요청 승인·거절",
     "대기 중인 승격 요청을 처리한다. decision='approve' 면 지금 팀 워크스페이스로 올리고(state→done|failed), 'reject' 면 취소(state→rejected). **사람이 웹에서 누르는 경로**가 기본이다.",

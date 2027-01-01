@@ -18,6 +18,8 @@ import {
   archiveLeftoverAppFolder, listAppFolderArchives, clearAppFolderArchives, restoreAppFolderArchive, archiveOrphanAppFolders,
 } from "../apps/app-folder-archive.js";   // #4778 앱 폴더 보관
 import { isBuiltinSource } from "../apps/store-ddl.js";
+import { isRequiredProduct, isBuiltinModule, packageOf } from "../apps/product-packages.js";
+import { previewHere } from "../preview/preview-scope.js";
 import { restartWorkersForApp, stopWorkersForApp, stopWorkersForMemberApp } from "../apps/worker-service.js";
 import { editDenial, harnessComponentsOf, memberAppViolations } from "../apps/member-app.js";
 import { permits } from "../auth/permissions.js";
@@ -174,22 +176,24 @@ const appsIndex: Capability = {
     const all = await store.listApps();
     const byId = new Map(all.map((a) => [a.id, a]));
     const session = input.session == null ? "" : String(input.session).trim();
-    let rows = all.filter((a) => listsAppFor(a, who));
+    let rows = all.filter((a) => listsAppFor(a, who) && (a.id !== "previews" || !isBuiltinModule(a) || previewHere()));
     if (session) rows = rows.filter((a) => a.build_session === session && (isAppOwner(a, who) || isAdminViewer(who)));
     else if (input.include_empty !== true) rows = rows.filter((a) => !isEmptyDraftApp(a));
     //  공개 판을 볼 사람의 앱만 판 머리를 한 번에 읽는다 — 초안이 없는 앱(거의 전부)은 추가 조회가 없다.
     const heads = await store.listPublishedHeads(rows.filter((a) => appViewFor(a, who) === "published").map((a) => a.id));
     //  #4785 앱 폴더 상한 · 사용량 — 한 번에 읽는다(CP 가 재어 보낸 것. 셀프호스트엔 없다).
     const usage = await appFolderUsageForView(rows.map((a) => a.id));
-    return {
-      apps: rows.map((a) => {
+    const modules: Record<string, unknown>[] = [], products: Record<string, unknown>[] = [];
+    for (const a of rows) {
         const v0 = appViewFor(a, who);
         const head = v0 === "published" ? heads.get(a.id) : undefined;
         const view: AppView = v0 === "published" && !head ? "installed" : v0;
-        return { ...appRow(a, head ? asPublished(a, head) : a, who, view, a.origin_app_id ? byId.get(a.origin_app_id) ?? null : null),
+        const entry = { ...appRow(a, head ? asPublished(a, head) : a, who, view, a.origin_app_id ? byId.get(a.origin_app_id) ?? null : null),
           folder: folderFields(a, usage.get(a.id), isAppOwner(a, who) || isAdminViewer(who)) };
-      }),
-    };
+        if (isBuiltinModule(a)) modules.push({ ...entry, product: packageOf({kind: "builtin", id: a.id})?.key ?? null });
+        else products.push(entry);
+    }
+    return { apps: products, modules };
   },
 };
 
@@ -230,7 +234,7 @@ async function snapshotCurrentVersion(app: store.OrgApp, by: { saved_by: string 
   //  #4481 여러 파일 앱은 DB 에 매니페스트·entry HTML 만 남는다 — 거기서 되살린 판은 dist/ 를 잃은 «깨진 판» 이다. 떠 두지 않고 알린다.
   //  #5082 작업별 지시 파일(ai.instructions)을 선언한 앱도 같다 — 지시 파일은 판 묶음에만 있다.
   if (from === "db" && (webRootOf(app.manifest) !== null || declaresAiInstructions(app.manifest))) {
-    throw new HttpError(409, `「${app.title || app.id}」 의 지금 상태를 판으로 떠 둘 파일 묶음이 없습니다 — 앱 폴더에서 다시 저장해 주세요(app_save {dir})`);
+    throw new HttpError(409, `「${app.title || app.id}」의 지금 상태를 버전으로 남길 파일이 없습니다. 앱을 다시 저장해 주세요.`);
   }
   return recordVersion(app.id, {
     origin: originOfCurrent(app.source), version: app.version, manifest: app.manifest,
@@ -365,7 +369,7 @@ function publishTouchesTables(app: store.OrgApp): boolean {
 async function publishCurrent(appId: string, who: Viewer, w: WriteCtx): Promise<{ version_no: number | null; changed: boolean; tables?: AppTableReport }> {
   const app = await store.getApp(appId);
   if (!app || !canSeeApp(app, who)) throw new HttpError(404, `앱 없음: ${appId}`);
-  if (isEmptyDraftApp(app)) throw new HttpError(409, `「${app.title || app.id}」 은(는) 아직 첫 판이 없어 공개할 것이 없습니다 — 먼저 app_save 로 저장하세요`);
+  if (isEmptyDraftApp(app)) throw new HttpError(409, `「${app.title || app.id}」에 저장된 버전이 없어 공개할 수 없습니다. 먼저 앱을 저장해 주세요.`);
   const why = publishDenial(app, who, editDenial(app, who, safeManifest(app)));
   if (why) throw new HttpError(403, why);
   if (app.visibility === "all" && !app.draft_by) return { version_no: app.published_version_no ?? app.current_version_no, changed: false };
@@ -392,8 +396,8 @@ async function publishCurrent(appId: string, who: Viewer, w: WriteCtx): Promise<
     //  다시 공개하면 표는 이미 맞아 응답 tables 가 비므로, 이번에 한 일(지운 칸 · 보관 자리)을 여기서 남긴다(격리 리뷰).
     const did = tables.dropped_columns.map((d) => `${d.table}.${d.column}${d.archived_as ? ` → ${d.archived_as}` : ""}`);
     logger.error({ err, id: app.id, no, tables }, "표는 새 공개 판에 맞췄는데 공개 표시를 못 했다");
-    throw new HttpError(503, `표는 새 공개 판(${no}판)에 맞췄지만 공개 표시를 하지 못했습니다 — 같은 공개를 다시 하면 이어서 됩니다`
-      + `${did.length ? ` (지운 칸: ${did.join(" · ")})` : ""}(${(err as Error)?.message ?? err})`, { cause: err, body: { tables } });
+    throw new HttpError(503, `버전 ${no}의 공개를 마치지 못했습니다. 다시 공개하면 이어서 진행합니다.`
+      + `${did.length ? ` 지운 칸은 ${did.join(", ")}입니다.` : ""} (${(err as Error)?.message ?? err})`, { cause: err, body: { tables } });
   }
   clearAppContextCache();   // #5100 — 공개 판이 바뀌면 앱 주소 · 앱 서버의 맥락 범위가 이 게이트웨이에선 곧바로 새 판 것이 되게(다른 게이트웨이는 5초 안에)
   if (old && !isBuiltinSource(app.source)) {
@@ -414,7 +418,7 @@ async function publishCurrent(appId: string, who: Viewer, w: WriteCtx): Promise<
 async function previewPublish(appId: string, who: Viewer, versionNo: number | null): Promise<PublishPreview> {
   const app = await store.getApp(appId);
   if (!app || !canSeeApp(app, who)) throw new HttpError(404, `앱 없음: ${appId}`);
-  if (isEmptyDraftApp(app)) throw new HttpError(409, `「${app.title || app.id}」 은(는) 아직 첫 판이 없어 공개할 것이 없습니다 — 먼저 app_save 로 저장하세요`);
+  if (isEmptyDraftApp(app)) throw new HttpError(409, `「${app.title || app.id}」에 저장된 버전이 없어 공개할 수 없습니다. 먼저 앱을 저장해 주세요.`);
   const base: PublishPreview = {
     app_id: app.id, kind: versionNo == null ? "publish" : "revert", version_no: versionNo ?? app.current_version_no ?? null,
     published_version_no: app.visibility === "all" ? app.published_version_no ?? null : null,
@@ -482,7 +486,7 @@ async function tryPublish(id: string, who: Viewer, w: WriteCtx): Promise<{ pub: 
 }
 function publishFailed(saved: string, e: unknown): HttpError {
   const st = (e as { status?: unknown })?.status;
-  return new HttpError(typeof st === "number" ? st : 500, `${saved} — 공개는 하지 못했습니다: ${(e as Error)?.message ?? String(e)}`,
+  return new HttpError(typeof st === "number" ? st : 500, `${saved} (${(e as Error)?.message ?? String(e)})`,
     { cause: e, body: e instanceof HttpError ? e.body : undefined });
 }
 
@@ -610,6 +614,9 @@ const appSetEnabled: Capability = {
       const app = await requireVisibleApp(id, who);
       const denied = enabledDenial(app, who);
       if (denied) throw new HttpError(403, denied);
+      if (!input.enabled && isRequiredProduct(app)) {
+        throw new HttpError(409, "필수 앱은 끌 수 없습니다. 앱 안에서 사용하지 않을 기능을 꺼 주세요.");
+      }
       if (input.enabled && !app.enabled) {
         const current = await viewAppFor(app, who);
         if (current.view !== appViewFor(app, who)) throw new HttpError(409, "공개 판을 확인한 다음 다시 켜 주세요.");
@@ -788,7 +795,7 @@ const appInstall: Capability = {
       //  #5806 — 스킬 · 외부 도구 서버 · HTTP 도구를 까는 패키지는 «하네스 설정» 고치기(옛 주체는 runtime)가 필요하다. 아무것도 쓰기 전에 본다.
       const harnessParts = harnessComponentsOf(loaded.items);
       if (harnessParts.length && !permits(user, "runtime", { perm: "harness", level: "write" })) {
-        throw new HttpError(403, `이 앱은 구성원 컴퓨터 · 모든 세션에 닿는 것을 깔아서 «하네스 설정» 고치기 권한이 필요합니다: ${harnessParts.slice(0, 5).join(" · ")}${harnessParts.length > 5 ? " …" : ""} — 그 권한이 있는 사람에게 설치를 부탁하세요`);
+        throw new HttpError(403, `이 앱은 구성원의 컴퓨터와 모든 세션에 적용되는 기능을 설치하므로 [하네스 설정]을 고치는 권한이 필요합니다: ${harnessParts.slice(0, 5).join(", ")}${harnessParts.length > 5 ? " 등" : ""}. 그 권한이 있는 사람에게 설치를 요청해 주세요.`);
       }
       let previousHash: string | null = null;
       const actor = actorOf(user);
@@ -801,7 +808,7 @@ const appInstall: Capability = {
         const before = await store.getApp(loaded.manifest.id);
         //  같은 id 의 남의 나만 보는 앱 위에는 깔지 않는다 — 관리자 목록엔 그 앱이 서지 않으니 덮는 줄 모르고 남의 앱 코드를 바꾸게 된다(격리 리뷰 2-1).
         if (before && before.visibility === "me" && !isAppOwner(before, viewerOf(user))) {
-          throw new HttpError(409, `앱 id '${before.id}' 는 다른 사람이 만들고 있는 앱(공개 전)이 쓰고 있습니다 — 다른 id 로 설치하거나, 책임자에게 넘겨받은 뒤(app_owner_set) 설치하세요`);
+          throw new HttpError(409, `다른 사람이 만들고 있는 앱에서 쓰는 앱 id입니다: ${before.id}. 다른 id로 설치하거나, 그 앱의 책임자에게 앱을 넘겨받은 뒤 설치해 주세요.`);
         }
         previousHash = before?.content_hash ?? null;
         //  #4667 — 관리자 설치는 곧 모두의 판이다. 공개 앱에 초안이 걸려 있었으면 옛 공개 판 머리를 먼저 읽어 둔다(설치 뒤엔 그 판이 선언했던 표를
@@ -998,7 +1005,7 @@ const appSave: Capability = {
       if (r.pub?.changed) for (const m of await attachedMembers(id)) if (m !== ownerFor(who)) publishAppEvent(m, { kind: "updated", app_id: id, session: null, version_no: versionNo, note, source: ctx?.source });
       const app = await store.getApp(r.outcome.id);
       const state = app?.visibility === "me" ? "me" : app?.draft_by ? "draft" : "published";
-      if (r.pubError) throw publishFailed(state === "me" ? `${versionNo}판을 나만 보는 앱으로 저장했습니다` : `${versionNo}판을 초안으로 저장했습니다(저장한 사람만 봅니다)`, r.pubError);
+      if (r.pubError) throw publishFailed(state === "me" ? `나만 보는 앱의 버전 ${versionNo} 저장은 마쳤지만 공개하지 못했습니다.` : `비공개 버전 ${versionNo} 저장은 마쳤지만 공개하지 못했습니다. 저장한 사람만 볼 수 있습니다.`, r.pubError);
       const deferredNow = state === "draft" ? (r.outcome.tables?.deferred ?? []) : [];
       //  #4724 publish:true — 설치가 미뤄 둔 변경은 이어진 공개가 바로 적용했다(그 일을 보고서에 합치고 «미룸» 은 비운다).
       const tables = r.outcome.tables ?? null;
@@ -1320,7 +1327,7 @@ const appRevert: Capability = {
     if (result.published) for (const m of await attachedMembers(id)) if (m !== ownerFor(who)) publishAppEvent(m, { kind: "updated", app_id: id, session: null, version_no: target, note: `되돌림 → ${target}판`, source: ctx?.source });
     const after = result.app;
     if ("pubError" in result && result.pubError) {
-      throw publishFailed(after?.visibility === "me" ? `${target}판으로 되돌렸습니다` : `${target}판으로 되돌렸습니다(초안 — 되돌린 사람만 봅니다)`, result.pubError);
+      throw publishFailed(after?.visibility === "me" ? `버전 ${target}의 내용으로 되돌렸지만 공개하지 못했습니다.` : `버전 ${target}의 내용으로 되돌렸지만 공개하지 못했습니다. 되돌린 사람만 볼 수 있습니다.`, result.pubError);
     }
     //  #4724 공개 판이 쓰는 칸이라 공개할 때로 미룬 표 변경 — app_save 응답의 tables.deferred 와 같은 모양.
     const deferred = "deferred" in result ? result.deferred : [];
@@ -1381,7 +1388,7 @@ const appVisibilitySet: Capability = {
       //  초안이 걸려 있으면 막는다 — 「나만」 의 판은 하나(설치된 상태)라 남의 초안이 책임자의 판이 되고, 다시 공개하면 아무도 「공개하기」 를 누르지 않은
       //   그 초안이 나간다(격리 리뷰 2-3). 초안을 공개하거나 공개 판으로 되돌린 뒤(app_revert) 바꾸게 한다.
       if (app.draft_by) {
-        throw new HttpError(409, `「${app.title || id}」 에 ${ownsDraft(app, who) ? "내" : `${app.draft_by} 님의`} 초안이 걸려 있어 「나만」 으로 바꿀 수 없습니다 — 초안을 공개하거나, 판 목록에서 공개 판(${app.published_version_no ?? "?"}판)으로 되돌린 뒤 바꾸세요`);
+        throw new HttpError(409, `「${app.title || id}」에 ${ownsDraft(app, who) ? "내" : `${(await getMember(app.draft_by))?.display_name || app.draft_by} 님의`} 비공개 버전이 있어 [나만]으로 바꿀 수 없습니다. 그 버전을 공개하거나 버전 이력에서 공개 버전으로 되돌린 뒤 바꿔 주세요.`);
       }
       await store.markAppPrivate(id, wctx(user, ctx));
       //  조직 동의는 모두가 보는 앱에 한 것이다 — 「나만」 으로 되돌리면 함께 거둔다. 남겨 두면 다시 공개하는 순간 관리자가 모르는 사이에 예전 동의가 되살아난다(격리 리뷰).
@@ -1497,7 +1504,7 @@ const appBuildStart: Capability = {
         return { app_id: id, created: true, bound: true, build_session: sid, visibility: "me", empty: true };
       }
     }
-    throw new HttpError(503, "앱 id 를 정하지 못했습니다 — 다시 시도해 주세요");
+    throw new HttpError(503, "앱 id를 정하지 못했습니다. 다시 시도해 주세요.");
   },
 };
 
@@ -1544,7 +1551,7 @@ const appDraftRemove: Capability = {
     const who = viewerOf(user);
     return store.withAppInstallLock(id, async () => {
       const app = await requireVisibleApp(id, who);
-      if (app.visibility !== "me") throw new HttpError(409, `「${app.title || id}」 은(는) 공개한 앱이라 관리자가 지웁니다(org_app_remove) — 먼저 「나만」 으로 되돌리면(app_visibility_set visibility:'me') 여기서 지울 수 있습니다`);
+      if (app.visibility !== "me") throw new HttpError(409, `「${app.title || id}」 앱은 공개한 앱이라 관리자만 지울 수 있습니다. 공개 범위를 [나만]으로 바꾸면 여기서 지울 수 있습니다.`);
       if (isBuiltinSource(app.source)) throw new HttpError(409, `기본 앱(빌트인) '${id}' 은 지울 수 없습니다`);
       if (!isAppOwner(app, who) && !isAdminViewer(who)) throw new HttpError(403, `「${app.title || id}」 은(는) 책임자와 관리자만 지울 수 있습니다`);
       return { ok: true, removed: id, ...(await removeInstalledApp(app, wctx(user, ctx), "discard")) };
@@ -1637,8 +1644,8 @@ const appActivityCap: Capability = {
  */
 function noUiPage(id: string, manifest: unknown, appUrl: string | null): HttpError {
   return new HttpError(404, serverDeclOf(manifest) && appServerEnv()
-    ? `앱 '${id}' 은(는) 서버가 화면을 만드는 앱이라 이 화면에서는 열 수 없습니다 — 새 탭에서 앱 주소${appUrl ? `(${appUrl})` : ""}로 열어 주세요`
-    : `앱 '${id}' 에 UI 페이지가 없습니다`);
+    ? `${id} 앱은 이 화면에서 열 수 없습니다. 새 탭에서 앱 주소${appUrl ? `(${appUrl})` : ""}로 열어 주세요.`
+    : `${id} 앱에는 화면이 없습니다.`);
 }
 
 // ── 앱 UI 페이지 서빙(#1780 PR5) — 샌드박스 srcdoc iframe 용 entry HTML ──

@@ -159,10 +159,10 @@ export const knowledgeRevert: Capability = {
     //  memory 스코프만 가진 사람이 같은 문서를 되돌릴 수 있다 — 게이트에 구멍이 생긴다.
     const asSection = await getSection(name);
     if (asSection) {
-      if (!isAdmin(user)) throw new HttpError(403, "항상-주입 섹션(규칙·페르소나)은 관리자만 되돌릴 수 있습니다 — 전 구성원의 매 세션 프롬프트가 바뀝니다");
+      if (!isAdmin(user)) throw new HttpError(403, "AI가 항상 읽는 문서는 관리자만 되돌릴 수 있습니다. 되돌리면 모든 구성원의 세션에 적용됩니다.");
       // (#1245) 제품 소유 가이드는 편집 자체가 막혀 있다 — 되돌리기도 같은 문에서 막는다(우회 경로 금지).
       if (GUIDE_SECTION_DEFAULTS[name] !== undefined) {
-        throw new HttpError(409, `'${name}' 은 제품이 소유하는 가이드입니다(코드 단일 출처) — 편집도 되돌리기도 할 수 없습니다`);
+        throw new HttpError(409, `${name} 문서는 라이블리가 제공하는 안내 문서라 고치거나 되돌릴 수 없습니다.`);
       }
     }
 
@@ -173,8 +173,8 @@ export const knowledgeRevert: Capability = {
       // insert 의 before, delete 의 after 는 '그 시점엔 문서가 없었다'는 뜻이다. 되돌리면 삭제가 되는데,
       //  삭제는 별도 표면(휴지통·knowledge_delete)의 일이라 여기서 조용히 수행하지 않는다.
       throw new HttpError(400, dir === "before"
-        ? "이 변경 이전엔 문서가 없었습니다(최초 생성) — 되돌릴 이전 버전이 없습니다."
-        : "이 변경은 삭제였습니다 — 되돌릴 이후 버전이 없습니다.");
+        ? "이때 문서를 처음 만들었습니다. 되돌릴 이전 버전이 없습니다."
+        : "이때 문서를 지웠습니다. 되돌릴 이후 버전이 없습니다.");
     }
     // #5801 — **되돌릴 판**이 주입 문구였으면 관리자만. 위 검사는 «지금 행» 만 본다 — 지운 주입 문구와 같은 이름으로 일반 지식을
     //  만든 뒤 옛 이력으로 되돌리면, 스냅샷의 injection='always'(지식 축) 또는 섹션 경로(섹션 축 — updateSection 이 always 로 쓴다)를
@@ -182,7 +182,7 @@ export const knowledgeRevert: Capability = {
     if (!isAdmin(user) && (entity === "org_section" || snapshot.injection === "always")) {
       throw new HttpError(403, INJECTED_DOC_ADMIN_ONLY);
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
 
     // ── org_section 축 스냅샷은 **모양이 다르다** → 섹션 경로로 되돌린다(#1562). ──
     //  담긴 컬럼이 좁을 뿐 아니라(injection·provenance·type 이 없다) **키 이름부터 다르다** — 섹션 스토어는
@@ -198,7 +198,7 @@ export const knowledgeRevert: Capability = {
       const body = String(snapshot.body_md);
       // 항상-주입 비용 가드 — org_update_section 과 같은 문(32KiB). 되돌리기가 그 한도의 우회로가 되면 안 된다.
       if (Buffer.byteLength(body, "utf8") > 32 * 1024) {
-        throw new HttpError(400, "그 버전의 섹션 본문이 32KiB 를 넘습니다 — 항상-주입 문서 한도를 우회할 수 없습니다");
+        throw new HttpError(400, "그 버전은 32KB를 넘어 되돌릴 수 없습니다. AI가 항상 읽는 문서는 32KB까지 저장할 수 있습니다.");
       }
       const sec = await updateSection(name, body, writeCtx.actor ?? undefined, writeCtx.source);
       return {

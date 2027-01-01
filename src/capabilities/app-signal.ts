@@ -6,8 +6,10 @@ import { HttpError } from "../http-error.js";
 import { signalSchema, TriggerError } from "../agent-runtime/work-trigger.js";
 
 const receipt = { id: z.string().regex(/^work:[a-f0-9]{64}$/) };
-function caller(user: LivelyUser) {
-  if (!user.appId || !user.userId || user.appAddress === "draft" || user.toolCeiling != null || user.run || user.appCallId || user.appJobId) {
+function caller(user: LivelyUser, event = false) {
+  const delegated = user.appJobId != null || user.appCallId != null;
+  if (!user.appId || !user.userId || user.appAddress === "draft" || user.toolCeiling != null || user.run ||
+    (delegated && !(event && user.appServer && user.appAddress === "pub"))) {
     throw new HttpError(403, "공개한 앱에서 구성원의 동의로 직접 요청해 주세요.");
   }
   return user.appId;
@@ -23,14 +25,14 @@ const publish: Capability = {
   input:signalSchema.shape,
   expose:{mcp:true,rest:[{method:"POST",paths:["/api/ui/app-signal"],parse:req=>parse(signalSchema.shape,req.body)}]},
   handler:async (raw,user) => {
-    const appId=caller(user);
-    const { enqueueSignal,scheduleNext } = await import("../agent-runtime/event-queue.js");
+    const message=parse(signalSchema.shape,raw);
+    const appId=caller(user,message.kind === "event");
+    const { enqueueSignal,wakeSignalPump } = await import("../agent-runtime/event-queue.js");
     try {
-      const { ids,replayed }=await enqueueSignal(appId,user.userId,parse(signalSchema.shape,raw));
+      const { ids,replayed }=await enqueueSignal(appId,user.userId,message,user.appJobId,user.appCallId);
       if (ids.length) {
-        const { later,agentRuntime } = await import("../agent-runtime/live.js");
         // 접수 거래와 잠금에서 지난 시간을 다시 기다리지 않는다. 재전송도 기존 예약만 확인한다.
-        await scheduleNext(async req => (await agentRuntime()).startWork(req),later);
+        await wakeSignalPump();
       }
       return { ids,replayed };
     } catch(e) {

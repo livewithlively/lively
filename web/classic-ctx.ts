@@ -36,7 +36,7 @@ export function mountClassicCtx(): void {
   registerCtxSurface('classic', () => {
     const h = location.hash || '';
     const rows: CtxRow[] = [];
-    if (/^#\/(knowledge|k)\b/.test(h)) rows.push({ label: '새 문서', icon: 'plus', run: () => requestOpenRoute('#/knowledge/new') }, { label: '위키 첫 화면', icon: 'wiki', run: () => requestOpenRoute('#/knowledge') });
+    if (/^#\/(knowledge|k)\b/.test(h)) rows.push({ label: '새 문서', icon: 'plus', run: () => requestOpenRoute('#/knowledge/new') }, { label: '지식 첫 화면', icon: 'wiki', run: () => requestOpenRoute('#/knowledge') });
     rows.push({ label: '새로고침', icon: 'refresh', run: () => location.reload() });
     return rows;
   });

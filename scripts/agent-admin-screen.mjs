@@ -31,11 +31,11 @@ const sheets = [...read('public/index.html').matchAll(/<link rel="stylesheet" hr
   .map(x => read('public/' + x[1])).concat(read('apps/builtin/distill/ui/distill.css'), read('apps/builtin/agent-record/ui/agents.css')).join('\n');
 const html = '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<style>' + sheets + '</style><body><main id="detail" style="max-height:100dvh;overflow:auto"></main><script src="/app.js"></script></body></html>';
-const assign = '/api/ui/org/distillers/agent', recommend = '/api/ui/record/recommendations/distill';
+const assign = '/api/ui/org/distillers/agent', recommend = '/api/ui/record/recommendations/company-brain';
 await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, define, verifyDbToken, scopes }) => {
   const { createSession, revokeSession, sessionCookie } = await import(D + '/auth/sessions.js');
   const { seedBuiltinApps } = await import(D + '/apps/seed.js');
-  await inW(W1, () => seedBuiltinApps(undefined, undefined, { only: ['agent-record','distill'] }));
+  await inW(W1, () => seedBuiltinApps(undefined, undefined, { only: ['agent-record','company-brain','distill'] }));
   await define(W1, { key: 'keeper', name: '기존 담당', charter_md: '공지 사항을 확인합니다.', sponsor_member: 'boss',
     requesters: [{kind:'member', id:'u1'}] });
   const current = async () => (await sql(W1,'SELECT agent_key FROM org_distill_agent WHERE id=1'))[0]?.agent_key;
@@ -194,16 +194,16 @@ await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, def
     await click('취소',confirm());
     chk('담당이 지정된 웍스는 설정을 다시 열어도 그대로다', await current() === initial && writes.length===1);
     await page.evaluate(()=>ui.openLaunchpad());
-    const tile = page.locator('.v2-pad a[href="#/app/context"],.v2-pad a[href="#/context"]').first();
+    const tile = page.locator('.v2-pad a[href="#/app/company-brain"],.v2-pad a[href="#/app/knowledge"]').first();
     await tile.hover();
     await tile.getByRole('button',{name:/더 보기/}).press('Enter');
     await page.getByRole('menuitem',{name:'앱 속성'}).click();
     await page.getByRole('button',{name:'지식 정리 검토'}).waitFor();
-    chk('수집·증류의 앱 메뉴로 원본 추천을 찾고 조회만으로 설정을 바꾸지 않는다', writes.length===1);
+    chk('컴퍼니 브레인의 앱 메뉴로 추천을 찾고 조회만으로 설정을 바꾸지 않는다', writes.length===1);
     const existing = await review('existing');
     const saved = (await sql(W1,'SELECT charter_md, requesters FROM agent WHERE key=$1',[existing]))[0];
     chk('기존 담당은 기존 역할을 보존하고 앱의 업무 요청만 추가한다', saved.charter_md === '공지 사항을 확인합니다.'
-      && saved.requesters.some(a=>a.kind==='app' && a.id==='distill') && saved.requesters.some(a=>a.kind==='member' && a.id==='u1'));
+      && saved.requesters.some(a=>a.kind==='app' && a.id==='company-brain') && saved.requesters.some(a=>a.kind==='member' && a.id==='u1'));
     const fresh = await review('new');
     const created = (await sql(W1,'SELECT sponsor_member,stage,name FROM agent WHERE key=$1',[fresh]))[0];
     chk('추천으로 새 에이전트를 만들어도 증류의 기존 담당을 바꾸지 않는다', created?.stage==='learning'

@@ -7,6 +7,7 @@
 //  테스트가 브라우저 없이 순수 판정 함수를 직접 import 할 수 있는 이유).
 'use strict';
 
+import { sessionFontSize } from './session-font.js';
 import { el, renderMarkdown } from './md.js';
 import { CODEX_AUTO_NAME, codexTheme } from './codex-theme.js';
 import { liteMenu } from './ctx-lite.js';   // #3784 터미널 우클릭 메뉴(의존 0 — 이 번들은 셸 밖에서 뜬다)
@@ -877,8 +878,8 @@ function withKR(ff) {
 export function prefs() {
   let p: any = {};
   try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); } catch (_) { /* default */ }
-  // 폰트 기본값·mobileDock 은 main 의 모바일 대응(IS_MOBILE), theme 기본값 'auto' 는 #1683 — 둘 다 살린다.
-  const merged: any = Object.assign({ fontFamily: FONTS[0].v, fontSize: IS_MOBILE ? 12 : 14, theme: 'auto', cursorStyle: 'bar', scrollSpeed: 3, padGain: 3, mobileDock: true }, p);
+  const merged: any = Object.assign({ fontFamily: FONTS[0].v, theme: 'auto', cursorStyle: 'bar', scrollSpeed: 3, padGain: 3, mobileDock: true }, p);
+  merged.fontSize = sessionFontSize(merged.fontSize);
   // 옛 저장값 1회 이관(#1683) — 종전 기본은 '브라우저가 다크면 dark, 아니면 light' 였다. 그 두 값은 사람이
   //  고른 게 아니라 **자동 판정 결과가 굳은 것**이라, 앱 테마 따름(auto)으로 옮겨야 지금 기대(앱과 함께 바뀐다)에 맞는다.
   //  Dracula·Nord 처럼 이름 있는 테마는 사람이 고른 것이므로 건드리지 않는다. 이관 표시를 남겨 한 번만 한다 —
@@ -1693,7 +1694,7 @@ let fontReadyPromise = null;
 function loadTermFonts(family?) {
   if (!(document.fonts && document.fonts.load)) return Promise.resolve();
   if (!family && fontReadyPromise) return fontReadyPromise;
-  const sz = (term && term.options.fontSize) || 14;
+  const sz = sessionFontSize(term?.options.fontSize);
   const fam = String(family || (term && term.options.fontFamily) || '');
   // 한글은 항상 D2Coding(폴백)에 의존 → 정자/볼드 둘 다 한글 샘플로 로드.
   const want = [['가힣글꼴', "'D2Coding'"], ['가힣글꼴', "bold 'D2Coding'"]];
@@ -4948,7 +4949,7 @@ function openSettingsMobile() {
     el('div', { class: 'mset-t' }, el('span', { class: 'n', text: label }), desc ? el('span', { class: 'd', text: desc }) : null), ctl);
   //  글자 크기 — 숫자 칸은 누르면 자판이 올라와 설정 창을 덮는다. − 값 ＋ 로 바꾼다.
   const sizeV = el('span', { class: 'mstep-v', text: String(np.fontSize) });
-  const step = (d) => { np.fontSize = Math.max(9, Math.min(30, (Number(np.fontSize) || 14) + d)); sizeV.textContent = String(np.fontSize); commit(); };
+  const step = (d) => { np.fontSize = Math.max(9, Math.min(30, sessionFontSize(np.fontSize) + d)); sizeV.textContent = String(np.fontSize); commit(); };
   const sizeCtl = el('div', { class: 'mstep' },
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 작게', text: '−', onclick: () => step(-1) }), sizeV,
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', glyph: '+', onclick: () => step(1) }));
@@ -4981,7 +4982,7 @@ function openHelpMobile() {
       line('키보드의 줄바꿈은 줄만 바꿉니다. 보내지 않습니다.'),
       line('쓰던 글은 화면을 다시 열어도 남아 있습니다.')),
     sec('사진·파일 주기',
-      line('입력칸 왼쪽 [+]를 누르면 사진 보관함, 사진 찍기, 파일 선택이 나옵니다. 고른 파일을 올리고 그 경로를 입력칸에 적습니다. 무엇을 할지 덧붙여 보내세요.'),
+      line('입력칸 왼쪽의 + 단추를 누르면 사진 보관함, 사진 찍기, 파일 선택이 나옵니다. 고른 파일을 올리고 그 경로를 입력칸에 적습니다. 무엇을 할지 덧붙여 보내세요.'),
       line('사진 앱에서 복사한 사진은 글 상자에 붙여넣어도 됩니다.')),
     sec(ai + '가 번호로 물을 때',
       line('번호를 고르는 질문이 나오면 입력 단추 줄 맨 앞에 번호 단추가 나옵니다. 번호를 누르면 바로 선택됩니다.'),
@@ -5017,7 +5018,7 @@ function openSettings() {
   const selI = el('input', { type: 'checkbox', checked: p.lineSelect !== false ? '' : null, style: 'width:auto' });
   let curFamily = p.fontFamily;
   const apply = () => {
-    const np = { fontFamily: fontSel.value, fontSize: Number(sizeI.value) || 14, theme: themeSel.value, cursorStyle: cursorSel.value, scrollSpeed: Math.max(1, Math.min(12, Number(speedI.value) || 1)), padGain: Math.max(0.5, Math.min(6, Number(gainI.value) || 3)), mobileDock: !!dockI.checked, lineSelect: !!selI.checked };
+    const np = { fontFamily: fontSel.value, fontSize: sessionFontSize(sizeI.value), theme: themeSel.value, cursorStyle: cursorSel.value, scrollSpeed: Math.max(1, Math.min(12, Number(speedI.value) || 1)), padGain: Math.max(0.5, Math.min(6, Number(gainI.value) || 3)), mobileDock: !!dockI.checked, lineSelect: !!selI.checked };
     term.options.fontFamily = np.fontFamily; term.options.fontSize = np.fontSize; term.options.cursorStyle = np.cursorStyle;
     term.options.theme = themeFor(np.theme);
     scrollSpeed = np.scrollSpeed; padGain = np.padGain;
@@ -6752,6 +6753,11 @@ export async function connectNow() {
     if (AUTOSEND && !autosendDone) { autosendDeadline = Date.now() + 12000; autosendLastOut = Date.now(); scheduleAutosend(); }
   };
   sock.onmessage = (e) => {
+    //  #6933 — 담당이 바뀐 대화라 서버가 Enter를 넘기지 않았다(서버의 submit-gate). 하네스의 출력은 바이너리로만 온다.
+    if (typeof e.data === 'string' && e.data.startsWith('{"t":"held"')) {
+      toast('담당이 바뀌어 보내지 않았습니다. 세션 담당에서 대화를 다시 열어야 합니다. 쓴 글은 입력칸에 남아 있으니 다시 열기 전에 복사하세요.');
+      return;
+    }
     const bytes = (e.data instanceof ArrayBuffer) ? new Uint8Array(e.data) : (typeof e.data === 'string' ? new TextEncoder().encode(e.data) : null);
     if (!bytes) return;
     denyRetries = 0;   // 서버가 실제로 바이트를 보냈다 = 입장 허가 확정(onopen 은 4403 거부에서도 뜬다 — 위 머리말)

@@ -20,7 +20,7 @@ async function requireSelf(user: LivelyUser, ctx: CapabilityCtx | undefined): Pr
 }
 /** 배포 중이라 표가 아직 없다 — 새 판이 먼저 뜨고 표가 뒤에 생긴다. 읽기는 «적힌 것이 없다» 로 되지만 쓰기는 기다려야 한다. */
 /** 배포하는 몇 분은 새 표가 아직 없다 — 쓰는 요청은 잠시 뒤 다시 하라고 한다. */
-export const notYet = (e: unknown): never => { throw missingTable(e) ? new HttpError(503, "아직 준비하고 있어요. 잠시 뒤 다시 해 주세요", { body: { code: "not_ready" } }) : e; };
+export const notYet = (e: unknown): never => { throw missingTable(e) ? new HttpError(503, "새 버전을 적용하는 중입니다. 잠시 뒤 다시 시도해 주세요.", { body: { code: "not_ready" } }) : e; };
 const id = z.string().max(260).describe("계정의 id — 목록이 준 값 그대로");
 /** 바꾸는 것 하나 — 끝나면 새 목록을 돌려준다. */
 const write = (name: string, title: string, description: string, path: string, input: Capability["input"], run: (i: Record<string, unknown>, me: string) => Promise<unknown>): Capability => ({
@@ -30,7 +30,7 @@ const write = (name: string, title: string, description: string, path: string, i
 /** 할당 · 해제는 실행 코어의 창구를 지난다 — 그 에이전트가 있는지, 해제할 자격이 있는지를 거기서 본다. */
 async function assign(agent: unknown, account: unknown, me: string, on: boolean): Promise<void> {
   const { agentAccounts } = await import("../v6/record/agent-account.js"), port = agentAccounts(), key = typeof agent === "string" ? agent.trim() : "";
-  if (!port) throw new HttpError(409, "이 판에서는 에이전트에 계정을 할당할 수 없습니다", { body: { code: "not_connected" } });
+  if (!port) throw new HttpError(409, "이 버전에서는 에이전트에 계정을 할당할 수 없습니다.", { body: { code: "not_connected" } });
   if (!key) throw new HttpError(400, "에이전트를 고르세요");
   const a = manage.parseAccountId(account);
   await (on ? port.assign(key, a, me) : port.unassign(key, a, me));

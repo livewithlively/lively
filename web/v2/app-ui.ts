@@ -26,7 +26,7 @@ import { putIntoSession } from './sess-input.js';   // #4594 멈춘 세션에 �
 //   앱 화면 묶음이 커지고, 창이 없는 곳에서 이 모듈을 실으면 그 묶음이 터진다(scripts/session-app-pane.test.mjs 가 잡았다).
 //   대신 셸이 듣는 같은 오리진 신호(OMNI_MSG, 가벼운 lib/omni-chord.ts 에 한 벌)를 이 창에 보낸다 — 셸의 bindOmniKey 가 받아 연다.
 import { OMNI_MSG } from '../lib/omni-chord.js';
-import { isIosApp, savePhoneFile } from '../lib/phone-save.js';   // #6565 아이폰 앱 — 앱 화면의 내려받기를 셸이 공유 창으로 저장한다
+import { isPhoneApp, savePhoneFile } from '../lib/phone-save.js';
 import { faceFor, loadPeopleAvatars, onPeopleChanged, peopleFaces } from '../lib/avatar.js';   // #5918 앱에 주는 얼굴 = 워크스페이스 얼굴(lively.people)
 let lastOmniAsk = 0;   // 앱이 보낸 «통합검색 열기» 의 마지막 때(1초에 한 번)
 
@@ -336,9 +336,9 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
       return;
     }
     if (msg.method === 'ui/saveFile') {
-      // 알림(id 없음)이라 답하지 않는다. 아이폰 앱 — 앱 화면이 내려보낸 파일을 셸이 대신 저장한다(#6565). 다른 브라우저의 SDK 는 보내지 않고, 보내도 버린다.
+      // 알림(id 없음)이라 답하지 않는다. 휴대폰 앱 안에서만 셸이 파일을 대신 저장한다.
       const p = (msg.params ?? {}) as { name?: unknown; blob?: unknown };
-      if (isIosApp() && p.blob instanceof Blob) savePhoneFile(String(p.name ?? ''), p.blob);
+      if (isPhoneApp() && p.blob instanceof Blob) savePhoneFile(String(p.name ?? ''), p.blob);
       return;
     }
     if (msg.method === 'ui/omniOpen') {
@@ -480,7 +480,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
         session: opts?.sessionId ?? null,
       } }));
     } else if (msg.method === 'ui/people') {
-      // #5918 워크스페이스의 얼굴 명부(lively.people) — [{ id, name, image, char, color, kind? }]. 워크스페이스가 그리는 얼굴과 같은 값이다.
+      // #5918 워크스페이스의 얼굴 명부(lively.people) — [{ id, name, image, char, color, kind?, active? }]. 워크스페이스가 그리는 얼굴과 같은 값이다.
       //  도구 선언 · 동의 없이 쓴다(lively.me 와 같다 — 이 사람이 라이블리 화면에서 이미 보는 명부다).
       void peopleFaces()
         .then((people) => reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { people } }))

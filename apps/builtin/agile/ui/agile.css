@@ -656,7 +656,10 @@
 .aj-page .aj-pl-focus p { margin: 0; font-size: 15px; line-height: 1.7; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .aj-page .aj-pl-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .aj-page .aj-kpi.aj-t-watch b { color: var(--amber); }
-.aj-page .aj-pl-viewbar { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.aj-page .aj-pl-viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.aj-page .aj-pl-scope { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+.aj-page .aj-pl-scope .aj-pl-link { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aj-page .aj-pl-scope .aj-mini { flex: none; }
 
 /* 보드 — 스크럼 팀 보기(요일별)와 같은 판: 종이 한 장, 칸 머리 줄, 칸 사이는 가는 선. 칸에 색을 칠하지 않는다. */
 .aj-page .aj-pl-boardc { overflow-x: auto; overscroll-behavior-x: contain; }

@@ -211,7 +211,7 @@ export async function handleAppFrontApi(
   if (!(await d.workspaceAccess(member.id).catch(() => false))) return { status: 403, json: { error: "이 워크스페이스의 구성원만 앱을 쓸 수 있습니다" } };
   if (app.status !== "active" || !app.enabled) return { status: 409, json: { error: `앱 '${app.id}' 이(가) 지금 활성 상태가 아닙니다` } };
   //  주소의 판 — 초안 주소는 그 초안을 고친 사람만(남의 초안은 없는 판). 공개 주소는 모두에게 공개 판(초안을 고친 사람에게도).
-  if (addressViewFor(app, { userId: member.id, scopes: member.scopes }, act.var) === "none") return { status: 404, json: { error: `앱 '${app.id}' 에 열 수 있는 초안 판이 없습니다` } };
+  if (addressViewFor(app, { userId: member.id, scopes: member.scopes }, act.var) === "none") return { status: 404, json: { error: `${app.id} 앱에 열 수 있는 비공개 버전이 없습니다.` } };
   const who = memberPrincipal(member, act.var);
   let base: string | null | undefined;
   const consentUrl = (): string | null => consentUrlFor(base ?? null, tenant.slug, app.id, act.var, input.env);

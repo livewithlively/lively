@@ -20,6 +20,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
@@ -32,12 +33,20 @@ const CSS = [...INDEX.matchAll(/<link rel="stylesheet" href="\.\/styles\/([^"]+\
 //  앱 셸의 몸(#gate · #app · #view · #toasts) — 모듈 스크립트 태그 앞까지.
 const BODY = INDEX.slice(INDEX.indexOf("<body>") + "<body>".length, INDEX.indexOf('<script type="module"'));
 
+// 프로젝트 첫 진입이 앱으로 옮겨졌다. 셸과 실제 프로젝트 코드가 같은 상태를 쓰도록 함께 묶고,
+// 동적 주소에는 그 입구만 돌려준다. 옛 트리에는 프로젝트 앱이 없다.
+const dynamic = existsSync(path.join(ROOT, "apps/builtin/projects/ui/main.ts"));
+const assets = dynamic ? {
+  "/apps/projects/ui/main.js": "export const mount = window.projectEntry;",
+  "/apps/projects/ui/main.css": "",
+} : {};
 const js = buildSync({
   stdin: { contents: `import './web/main.ts';
+    ${dynamic ? "export { mount } from './apps/builtin/projects/ui/main.ts';" : ""}
     export { pjvOpenProjectModal } from './web/projects.ts'; export { pjvOpenTaskModal } from './web/taskmodal.ts';
     export { openTranscriptWindow } from './web/sessions.ts'; export { openFileViewer } from './web/projects/files-cards.ts';`, resolveDir: ROOT, loader: "ts" },
   //  앱은 ES 모듈로 실린다 — iife 로 묶으면 import.meta.url 이 비어 gen-watch 가 던진다. 스탬프 없는 진입 주소를 준다(세대 감시는 꺼진 채).
-  define: { "import.meta.url": JSON.stringify("http://127.0.0.1/app/main.js") },
+  define: { "import.meta.url": "location.href" }, alias: livelyNames(ROOT),
   bundle: true, format: "iife", globalName: "APP", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -71,6 +80,7 @@ async function PAGE_MAIN() {
   //  클래식 셸로 프로젝트 화면에서 부팅한다(번들이 실리는 순간 main.ts 가 boot() 를 부른다).
   history.replaceState(null, "", location.pathname + "?shell=classic#/projects2/p/1");
   const APP = (new Function(document.getElementById("src").textContent + "\n;return APP;"))();
+  window.projectEntry = APP.mount;
 
   const q = (s, root) => (root || document).querySelector(s);
   const shown = (s) => { const n = q(s); return !!n && n.isConnected && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== "hidden"; };
@@ -187,7 +197,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <body>${BODY}<pre id="out" style="position:fixed;left:-9999px">PENDING</pre>
 <script type="text/plain" id="src">${js.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "task-window-stacking-", virtualTimeBudget: 90000, timeoutMs: 60000, args: ["--window-size=1400,900"], copy: CSS });
+const dom = await dumpDom(chrome, { html: page, serve: true, assets, prefix: "task-window-stacking-", virtualTimeBudget: 90000, timeoutMs: 60000, args: ["--window-size=1400,900"], copy: CSS });
 const res = readOut(dom);
 if (res.text === null) { console.error(`FAIL  페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)}): ${dom.slice(0, 400)}`); process.exit(1); }
 const R = JSON.parse(res.text);
