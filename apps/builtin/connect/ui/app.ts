@@ -2821,7 +2821,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         loginBox.dataset.demo = p;
         line.textContent = gpt ? (p === 'out' ? HUB_COPY.teamDemoOutCode : HUB_COPY.teamDemoDoCode) : p === 'out' ? HUB_COPY.teamDemoOut : HUB_COPY.teamDemoDo;
         const opener = loginBox.querySelector('.ob-gs-open');
-        if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기' : '브라우저 열기';
+        if (gpt && drive?.personalWeb && personalRun()) {
+          line.textContent = p === 'out' ? 'ChatGPT에 코드를 붙여넣고 승인을 마쳐 주세요' : '코드를 복사해 ChatGPT에 붙여넣으세요';
+        } else if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기' : '브라우저 열기';
       };
       teamLoginHead.replaceChildren(line, demo.node);
       teamDemoPhase('do'); demo.play();
@@ -3076,7 +3078,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const row = aiList.row(c.icon);
     if (!row || (row.loggedIn === true && !c.again)) return;   // 목록을 아직 못 그렸다 · 방금 로그인했다(다음 읽기가 칸을 넘긴다)
     loginTried = c.key;
-    aiList.openCentral(c.icon, { resume: RUN.loginRun === c.key, again: c.again === true, chain: false,   // 승인은 이 창의 차례가 잇는다(checkApproval)
+    aiList.openCentral(c.icon, {
+      copyDeviceCode: !!drive?.personalWeb && personalRun() && c.icon === 'codex',
+      resume: RUN.loginRun === c.key, again: c.again === true, chain: false,   // 승인은 이 창의 차례가 잇는다(checkApproval)
       onDone: () => {
         if (gone || !RUN.plan.includes(c) || RUN.skipped.has(c.key)) return;
         if (RUN.flow?.ai === c.icon && RELOGIN_WHY.has(RUN.flow.why ?? '')) reloginMark(RUN.flow);
@@ -3146,6 +3150,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const team = guided() && !flowDone;
     askSafe.replaceChildren(...(personalRun() ? PERSONAL_COPY.askSafe : HUB_COPY.teamAskSafe).map((t) => el('li', { text: t }) as HTMLElement));
     sheetEl.dataset.team = team ? 'true' : 'false';
+    sheetEl.dataset.psnLogin = drive?.personalWeb && personalRun() && team && lg && it?.kind === 'login' ? 'true' : 'false';
     miniBtn.hidden = team;
     sheetEl.classList.toggle('ds3', team);
     const intro = team && teamIntroNow();

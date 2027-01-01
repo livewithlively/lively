@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alertPrompt, previousSources, defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
+import { alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
 
 test("명령 전체가 일치해야 내 알림이 바뀐다", () => {
   assert.deepEqual(ruleCommand("알림 켜기"), { rule: defaultRule });
@@ -56,4 +56,15 @@ test("인용과 결과에 든 연락처·인증 번호와 채널 호출을 가�
   const text = privateText("문의 sample@example.test 010-0000-0000 확인 코드 234567 <!channel> 오후 3시");
   assert.doesNotMatch(text, /example|010-|234567|!channel/);
   assert.match(text,/오후 3시/);
+});
+
+test("미처리 대화는 24건씩 넘기고 그 뒤의 정정과 취소도 먼저 확인한다", () => {
+  const rows = Array.from({length:31}, (_,i)=>({id:40+i,body:"확인",at:"오늘",room:"제품"}));
+  assert.equal(alertWindow(rows,40),64);
+  assert.equal(alertWindow([...rows].reverse(),40),64);
+  assert.equal(alertWindow([...rows,...rows],40),64);
+  assert.equal(alertWindow(rows,69),70);
+  assert.equal(alertWindow(rows,71),71);
+  assert.match(alertPrompt(40,"출시",[],64), /64.*취소/);
+  assert.equal(localTime(new Date("2026-12-31T15:05:00Z")), "2027-01-01 00:05");
 });

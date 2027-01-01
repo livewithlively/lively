@@ -113,13 +113,15 @@ export function visibleAiRows(accounts: readonly AiAccountRow[]): AiAccountRow[]
   return AI_ORDER.map((k) => byKey.get(k)).filter((a): a is AiAccountRow => !!a && a.installed !== false);
 }
 
+type CentralOpen = { resume?: boolean; again?: boolean; onDone?: () => void; chain?: boolean; copyDeviceCode?: boolean };
+
 export interface AiList {
   close?(): void;
   reload(): Promise<void>;
   /** (#6237) 그 AI 의 **중앙 컴퓨터** 로그인 칸을 편다(내 컴퓨터가 이미 연결돼 있어도). 펴지 못했으면(없는 AI · 이미 중앙 로그인) 거짓.
    *  resume(#5999) — 하던 로그인을 잇는다(화면을 새로 세웠다): 도는 로그인을 새로 띄우지 않아, 사람이 이미 연 주소 · 받은 코드가 그대로 산다.
    *  again — 이미 로그인돼 있어도 편다(곧 끝남 · 다시 로그인). onDone — 이 칸에서 로그인이 새로 됐다. */
-  openCentral(key: string, o?: { resume?: boolean; again?: boolean; onDone?: () => void; chain?: boolean }): boolean;
+  openCentral(key: string, o?: CentralOpen): boolean;
   focusAction?(key: string): void;
   /** (#6324) 그 AI 의 로그인 칸이 있으면(닫아 둔 것도) 다시 편다. */
   show?(key: string): void;
@@ -232,13 +234,13 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   //   답할 때까지는 시작 요청을 다시 보내고, 그래도 연속 SEAT_MISS_MAX 번 못 시작하면(끊김 · absent) 실패처럼 «다시 해 보기» 를 보인다.
   //   첫 요청은 retry — 사람이 직접 누른 것이라 방금 실패 뒤의 5분 막음도 푼다(로그인 시작 awaitMemberSeat 와 같은 정책).
   const SEAT_MISS_MAX = 13;
-  const seatFail = (key: string, msg: string): void => {
+  const seatFail = (key: string, msg: string, central?: CentralOpen): void => {
     note.innerHTML = `${msg} 관리자에게 알려 주세요 — 그동안은 아래 «PC에서 쓰는 AI로» 를 쓰실 수 있어요. <button type="button" class="ob-linkbtn ob-ai-seat-retry">다시 해 보기</button>`;
     const again = note.querySelector<HTMLButtonElement>('.ob-ai-seat-retry')!;
-    again.onclick = () => { seatThenOpen(key); };
+    again.onclick = () => { seatThenOpen(key, central); };
     again.focus();
   };
-  const seatThenOpen = (key: string, central = false): void => {
+  const seatThenOpen = (key: string, central?: CentralOpen): void => {
     if (seating) return;
     note.innerHTML = '이 서버에서 쓰실 개인 계정을 만들고 있어요 — 처음 한 번만, 보통 20초쯤(느리면 1~2분) 걸려요. 다 되면 바로 이어서 로그인을 열어 드릴게요.';
     note.hidden = false;
@@ -250,17 +252,17 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
         const st = await askSeat(ask);
         if (!hooks.alive()) return;
         if (st === 'ready' || st === 'none') break;
-        if (st === 'failed') { seatFail(key, '이 서버에서 쓰실 개인 계정을 만들지 못했어요.'); return; }
+        if (st === 'failed') { seatFail(key, '이 서버에서 쓰실 개인 계정을 만들지 못했어요.', central); return; }
         if (st === 'preparing') { ask = {}; misses = 0; }          // 서버가 만들고 있다 — 이제 묻기만
         else {                                                      // 못 물었거나(끊김) · 아직 시작이 안 됐다(absent) — 다시 시작을 부탁한다
           ask = { start: true };
-          if (++misses >= SEAT_MISS_MAX) { seatFail(key, '이 서버에서 쓰실 개인 계정 만들기를 시작하지 못했어요.'); return; }
+          if (++misses >= SEAT_MISS_MAX) { seatFail(key, '이 서버에서 쓰실 개인 계정 만들기를 시작하지 못했어요.', central); return; }
         }
         await new Promise((z) => setTimeout(z, PREP_POLL_MS));
       }
       await reload();
       const it = items.get(key);
-      if (it && hooks.alive() && it.a.loggedIn !== true) { if (central) openCentral(key); else openLogin(it); }
+      if (it && hooks.alive() && it.a.loggedIn !== true) { if (central) openCentral(key, central); else openLogin(it); }
     })().finally(() => { seating = null; if (hooks.alive()) setGoDisabled(false); });
     setGoDisabled(true);
   };
@@ -344,18 +346,18 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
    * (#6237) 그 AI 의 중앙 컴퓨터 로그인 칸을 편다 — 새 세션이 중앙에서 열리려다 로그인이 없어 넘어온 사람(가져오기 ?login=) ·
    *  줄의 [중앙 컴퓨터에도 연결]. 내 컴퓨터가 이미 연결된 줄이라 [연결] 단추가 없어도 편다. 서버 개인 계정이 아직 없으면 그것부터 만든다.
    */
-  const openCentral = (key: string, o: { resume?: boolean; again?: boolean; onDone?: () => void; chain?: boolean } = {}): boolean => {
+  const openCentral = (key: string, o: CentralOpen = {}): boolean => {
     const it = items.get(key);
     if (!it || it.a.disabled || (it.a.loggedIn === true && !o.again)) return false;
     it.onDone = o.onDone ?? null;
     if (it.panel) { showPanel(key); return true; }
-    if (it.a.pending) { seatThenOpen(key, true); return true; }
+    if (it.a.pending) { seatThenOpen(key, o); return true; }
     if (!confirmSharedLogin(it.a)) return false;
     asked.add(key);
     it.central = true; it.again = o.again === true;
     //  (#6324) 가져오기의 큰 창이 연 로그인(o.chain false)은 그 창의 차례가 승인을 잇는다 — 이 칸에서 잇지 않는다.
     const then = o.chain === false || !hooks.afterLogin ? undefined : (x: { pc: boolean; peek?: boolean }) => hooks.afterLogin!(key, x);
-    it.panel = aiLoginPanel(it.a, () => { asked.add(key); return reload(); }, { guide: true, central: true, then, onDone: () => { it.again = false; it.onDone?.(); } });
+    it.panel = aiLoginPanel(it.a, () => { asked.add(key); return reload(); }, { guide: true, central: true, then, copyDeviceCode: o.copyDeviceCode, onDone: () => { it.again = false; it.onDone?.(); } });
     it.wrap.append(it.panel.panel);
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
     if (go) go.hidden = true;

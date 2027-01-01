@@ -42,10 +42,10 @@ export function ruleCommand(question: string, savedRule?: string | null) {
   return { rule: privateText(rule) };
 }
 
-export type Evidence = { id: number; room: string; body: string; at: string; author?: string; revision?: string };
+export type Evidence = { id: number; room: string; body: string; at: string; author?: string; mine?: boolean; revision?: string };
 export function evidenceKey(rows: Evidence[]) {
   const ordered = rows.slice().sort((a,b) => a.id-b.id)
-    .map(r => [r.id, r.room, r.body, r.at, r.author, r.revision]);
+    .map(r => [r.id, r.room, r.body, r.at, r.author, r.revision, ...(r.mine ? [true] : [])]);
   return createHash("sha256").update(JSON.stringify(ordered)).digest("hex");
 }
 
@@ -65,9 +65,25 @@ export function previousSources(groups: unknown): number[] {
   return [...new Set(ids.filter(n => Number.isSafeInteger(n) && n > 0))];
 }
 
-export function alertPrompt(cursor: number, rule: string, previous: number[]) {
+// 같은 시간대를 쓰는 SQL의 at과 대조한다. "어제"나 "금요일"은 발언일 기준이다.
+export function localTime(date = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Seoul", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23",
+  }).format(date);
+}
+
+export const alertBatch = 24;
+
+/** 뒤쪽 정정 사실을 같이 읽더라도 검토를 마친 범위까지만 넘긴다. */
+export function alertWindow(rows: Evidence[], cursor: number) {
+  const pending = [...new Set(rows.map(row => row.id).filter(id => id > cursor))].sort((a,b) => a-b);
+  return pending.slice(0, alertBatch).at(-1) ?? cursor;
+}
+
+export function alertPrompt(cursor: number, rule: string, previous: number[], through?: number) {
   return [
     `새 대화(번호 ${cursor} 초과)를 이전 대화와 대조하세요. 사용자가 정한 알림 조건은 ${JSON.stringify(privateText(rule))}입니다.`,
+    through == null ? "" : `이번에는 번호 ${cursor} 초과 ${through} 이하인 글이 적어도 하나는 근거에 포함돼야 합니다. 뒤에 온 정정, 해결, 취소도 함께 확인하세요.`,
     "사용자가 직접 도울 일과 팀 누구라도 놓칠 수 있는 실수를 함께 살피세요. 기한, 담당, 약속, 공지의 변경과 취소를 발언 순서대로 확인하세요.",
     "지금 알려야 결과가 달라지고 근거가 분명한 일만 고르세요. 해결됐거나, 담당자가 이미 처리 중이거나, 알고 미뤘거나, 답을 기다리기로 한 때가 지나지 않았다면 보내지 마세요.",
     previous.length ? `앞서 알린 근거는 대화 번호 ${previous.join(", ")}입니다. 같은 문제는 위험이 커지거나 기한이 닥치는 등 달라진 점이 있을 때만 그 변화를 밝혀 다시 알리세요.` : "",

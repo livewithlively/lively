@@ -2185,3 +2185,40 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
   .cnh .cnh-sheet[data-personal="true"][data-screen="rooms"] .cnh-now { padding: 13px 16px; }
   .cnh .cnh-psn-rooms .cnh-sg-go { min-width: 0; padding-inline: 14px; font-size: 14px; max-width: 100%; }
 }
+
+/* 개인용 웹 가입에서는 작은 화면에서도 로그인 입력과 재시도를 한 번에 읽을 수 있게 한다. */
+.cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .aiacct-note {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  white-space: normal;
+  line-height: 1.6;
+  text-align: center;
+}
+.cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .aiacct-foot:has(.aiacct-note:not(:empty)) {
+  display: flex; flex-direction: column; width: 100%; gap: 12px; box-sizing: border-box;
+}
+.cnh .cnh-sheet[data-psn-login="true"] .aiacct-foot .aiacct-note { order: -1; }
+.cnh .cnh-sheet[data-psn-login="true"] .aiacct-foot button:first-child {
+  align-self: center; width: min(100%, 320px); margin-inline: auto; padding: 11px 26px; min-height: 44px; border-radius: 22px; background: var(--d3-primary);
+  color: var(--d3-on-primary); font-size: 15px; font-weight: 700; text-decoration: none;
+}
+.cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo]:has([data-device-failed]) { justify-content: safe center; }
+.cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo]:has([data-device-failed]) > .cnh-tlh > :is(.dm, .cnh-tlh-do) { display: none; }
+.cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .aiacct-code { white-space: nowrap; min-width: 0; padding-inline: 5px; }
+@media (max-width: 860px) {
+  .cnh .cnh-sheet[data-psn-login="true"][data-team="true"] > .cnh-sh-b { display: flex; flex-direction: column; overflow-y: auto; }
+  .cnh .cnh-sheet[data-psn-login="true"][data-team="true"] > .cnh-sh-b > .cnh-sh-left { flex: none; max-height: none; overflow: visible; gap: 6px; padding: 4px 14px 8px; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-sh-left :is(.cnh-plan-h, .cnh-tai-list, .cnh-plan-list li:not([aria-current]), .cnh-now-h, .cnh-tprog) { display: none; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-sh-left .cnh-plan { padding: 4px 10px; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-sh-left .cnh-plan-list { margin: 0; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-sh-left .cnh-now { padding: 14px 18px; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-sh-left .cnh-now-t { margin: 0; }
+  .cnh .cnh-sheet[data-psn-login="true"][data-team="true"] > .cnh-sh-b > .cnh-login[data-demo]:not([hidden]) { flex: 1 0 auto; overflow: visible; height: auto; max-height: none; padding: 16px 16px 8px; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] > .cnh-tlh > .dm { width: 100%; height: auto; flex: none; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .dm-say { font-size: 15px; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .aiacct-code { font-size: clamp(15px, 5vw, 20px); letter-spacing: .04em; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .aiacct-copy { min-width: 68px; }
+  .cnh .cnh-sheet[data-psn-login="true"] .cnh-login[data-demo] .ob-gs[data-step="1"] .ob-gs-open { padding-inline: 8px; font-size: 15px; }
+}

@@ -196,13 +196,24 @@ try {
     UPDATE source SET fields='{"author_is_bot":true}' WHERE id=105;
     UPDATE source SET fields='{"container_name":"liv-12ab34cd"}' WHERE id=106;
     UPDATE source SET lifecycle='removed' WHERE id=107;
-    UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시"}' WHERE id=109;
+    UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시","author_external_id":"UAPPROVED"}' WHERE id=109;
   `);
   const evidence = async (...args) => (await personalEvidence("me", "CAPPROVED", 0, ...args)).map(r=>r.id).sort();
   assert.deepEqual(await evidence(),[101,109]);
   assert.deepEqual(await evidence([101,102,103,104,105,106,107,108,109]),[101,109]);
   assert.deepEqual(await evidence(undefined,"홍보"),[101,109]);
-  console.log("PASS owner, channel, organization, source metadata, visibility and active version agree");
+  const own=await personalEvidence("me","CAPPROVED",0,[101,109],undefined,"UAPPROVED");
+  assert.equal(own[1].mine,true);
+  assert.ok(!own[0].mine);
+  assert.ok(!JSON.stringify(own).includes("UAPPROVED"));
+  assert.ok(!(await personalEvidence("me","CAPPROVED",0,[109],undefined,"UOTHER"))[0].mine);
+  // 첫 묶음을 기다리는 동안 그 뒤에 해결 소식이 와도 가장 최근 글을 같이 본다.
+  await query(`INSERT INTO source(id,external_system,external_id) SELECT n,'slack','C000001:'||n FROM generate_series(201,250) n;
+    INSERT INTO collect_unit_source SELECT 1,n,true FROM generate_series(201,250) n;`);
+  const range=await evidence();
+  assert.ok(range.includes(101)&&range.includes(250));
+  assert.ok(range.length<=36);
+  console.log("PASS owner, channel, organization, source metadata, visibility, latest context and active version agree");
   const late=async (unitId,ref,provider="chatgpt")=>storeUnitItems(unitId,
     [{provenance:{external_id:ref+":123.456"},container_ref:ref,body:"변경 뒤 도착한 글"}],
     {member:"me",personalProvider:provider});
