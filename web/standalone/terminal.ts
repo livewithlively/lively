@@ -1017,8 +1017,9 @@ function toastStyle(at: NoticeSpot | null): string {
 //  꼴은 셸의 알림(web/lib/overlay.ts · 03-components.css .toast)과 같다 — 상태 그림 · 제목 · 본문 · 닫기(#6919). 한 번에 하나만 띄운다.
 let toastEl: any = null;      // 자리를 잡는 상자(.tnote-at). 안의 .tnote 가 움직인다 — 상자가 입력칸 쪽을 잘라, 드나드는 동안에도 치던 글을 덮지 않는다
 let toastSpot: NoticeSpot | null = null, toastDeaf: (() => void) | null = null;
+let toastTall = 0;            // 단추가 있는 알림은 두 줄짜리(NOTICE_ROOM)보다 이만큼 더 높다
 function toastFollow(): void {
-  const now = noticeSpot(cardRoom());
+  const now = noticeSpot(cardRoom() + toastTall);
   if (toastEl && noticeMoves(toastSpot, now)) { toastSpot = now; toastEl.setAttribute('style', toastStyle(now)); }
 }
 /** how — off: 들어온 길로 나간다 · swap: 다음 알림에 자리를 내주며 그 자리에서 옅어진다. 다 옅어진 뒤에 지운다. */
@@ -1026,19 +1027,26 @@ function toastBye(t: any, how: 'off' | 'swap'): void {
   if (toastEl === t) { toastEl = null; if (toastDeaf) toastDeaf(); toastDeaf = null; }
   t.className += ' ' + how; setTimeout(() => t.remove(), 200);
 }
-function toast(msg, isErr?) {
+function toast(msg, isErr?, action?: { label: string; mark: string; run: () => void }) {
   if (toastEl) toastBye(toastEl, 'swap');
   const text = toastTidy(msg), { title, body } = toastSplit(text), kind = toastKind(title, !!isErr);
   const mark = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', error: 'M10 5.9v5M10 13.9h.01' }[kind as string];
   const plain = (s) => s.replace(/\[([^\]\n]{1,40})\]/g, '$1');   // 단추 이름의 대괄호는 떼고 보인다(셸은 굵은 글자)
-  toastSpot = noticeSpot(cardRoom());
-  const note = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind }), t = el('div', { class: 'tnote-at', 'data-side': toastSpot ? toastSpot.side : 'bottom', style: toastStyle(toastSpot) }, note);
+  //  입력칸에 뜬 표시(action.mark)는 대괄호까지 그대로, 줄 가운데서 끊지 않고 보인다
+  const said = (s) => { const i = action ? s.indexOf(action.mark) : -1; return i < 0 ? [plain(s)] : [plain(s.slice(0, i)), el('span', { class: 'tnote-mark', text: action!.mark }), plain(s.slice(i + action!.mark.length))]; };
+  toastTall = action ? 45 : 0;
+  toastSpot = noticeSpot(cardRoom() + toastTall);
+  const note = el('div', { class: 'tnote' + (action ? ' tnote-ask' : ''), role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind }), t = el('div', { class: 'tnote-at', 'data-side': toastSpot ? toastSpot.side : 'bottom', style: toastStyle(toastSpot) }, note);
+  const close = el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', onclick: () => toastBye(t, 'off') });
+  close.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
   note.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
-  note.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
-    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', glyph: '✕', onclick: () => toastBye(t, 'off') }));
+  note.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h' }, ...said(/[^.]\.$/.test(title) ? title.slice(0, -1) : title)), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
+    close);
+  if (action) note.append(el('button', { type: 'button', class: 'tnote-action', text: action.label,
+    onclick: () => { action.run(); toastBye(t, 'off'); term?.focus?.(); } }));
   document.body.append(t); toastEl = t; toastDeaf = noticeWatch(toastFollow);
   void t.offsetHeight; t.className += ' on';   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
-  setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
+  setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error', action: !!action }));
   return t;
 }
 
@@ -2102,16 +2110,71 @@ export function pasteText(t) {
   t = sanitizePasteText(t);
   if (!t) return;
   dlog('paste', 'len=' + t.length + (/\n/.test(t) ? ' multiline' : ''));
-  if (/\n/.test(t)) {
-    pastedTextNo++;
-    toast(`붙여넣은 글이 길어 입력칸에는 [붙여넣은 텍스트 #${pastedTextNo}]로 표시합니다. AI에게는 전체 ${t.split('\n').length}줄이 전달됩니다.`);
-  }
   //  #5332 — 붙여넣기 뭉치를 보는 앱(codex)은 한 줄도 괄호 표지로 감싼다: 맨 글로 보내면 한 번에 읽힌 덩어리를 붙여넣기로 치고
   //   1024B 마다 쪼개 접거나(0.157.1 실측 «[Pasted Content 1024 chars]» + 나머지), 바로 뒤의 Enter 를 줄바꿈으로 삼켰다.
   if (/\n/.test(t) || TERM_UI.pasteBurst) sendInput('\x1b[200~' + t + '\x1b[201~');
   else sendInput(t);
 }
-let pastedTextNo = 0;
+// 붙여넣기 번호와 길이는 앱이 정한다. 입력칸에서 새로 생긴 표시만 읽고 원문은 저장하지 않는다.
+//  [다시 보지 않기] 는 계정에 저장한다. 이 화면은 셸과 따로 묶여 web/v2/shell-prefs.ts 를 못 쓰므로 같은 이름의 선언만 둔다(서버 표와의 짝은 shell-prefs.test.ts C1 이 본다).
+//  안내를 띄우기 직전에 서버에 묻는다. 다른 기기나 이미 열려 있던 다른 세션에서 껐어도 바로 따른다.
+const SHELL_PREFS_API = '/api/ui/v6/shell-prefs';
+const shellPrefStore = (base: string, _kind: 'str'): string => base;
+const PASTE_TIP_STORE = shellPrefStore('lively_paste_tip', 'str');
+const PASTE_TIP_SEEN = 'lively:paste-tip:seen:' + SESSION_ID;
+let pasteTipSeen = false;
+let pasteTipEl: HTMLElement | null = null;
+let stopPasteWatch: (() => void) | null = null;
+
+function foldedPaste(): string {
+  const pos = cursorPos();
+  if (!pos) return '';
+  // 좁은 입력칸에서는 표시가 앞줄에서 시작한다. 대화에 인용된 예시를 읽지 않도록 커서 바로 앞만 본다.
+  const b = term.buffer.active;
+  const line = b.getLine(pos.y)?.translateToString?.(true, 0, pos.x);
+  if (!line) return '';
+  const text = (pos.y > b.baseY ? bufRowText(pos.y - 1) : '') + line;
+  const match = text.match(/\[Pasted\s+(?:text(?:\s+#\d+)?(?:\s+\+\d+\s+lines?)?|(?:Content\s+)?[\d,]+\s+chars?)\](?:\s+#\d+)?$/i);
+  return match?.[0].replace(/\s+/g, ' ') || '';
+}
+
+function watchPasteTip(pasted: string): void {
+  stopPasteWatch?.();
+  if (pasteTipEl && toastEl === pasteTipEl) toastBye(pasteTipEl, 'off');
+  pasteTipEl = null;
+  if (pasteTipSeen || !TERM_UI.pastePlaceholder || !term?.onWriteParsed) return;
+  try { if (sessionStorage.getItem(PASTE_TIP_SEEN)) return; } catch { /* 저장소가 막혀도 지금 화면에서는 한 번만 보인다. */ }
+  const before = foldedPaste();
+  // 사용자가 표시 자체를 예시로 복사한 경우에는 안내하지 않는다.
+  const literal = pasted.length < 100 ? pasted.trim() : '';
+  const sub = term.onWriteParsed(() => {
+    const mark = foldedPaste();
+    if (!mark || mark === before || literal.endsWith(mark)) return;
+    stop();
+    void showPasteTip(mark);
+  });
+  const stop = () => { clearTimeout(timer); sub.dispose(); stopPasteWatch = null; };
+  const timer = setTimeout(stop, 3000);
+  stopPasteWatch = stop;
+}
+
+async function showPasteTip(mark: string): Promise<void> {
+  //  껐는지 알 수 없으면(서버가 답하지 않음) 띄우지 않는다. 껐는데 다시 뜨는 쪽이 더 나쁘다.
+  const saved = await api(SHELL_PREFS_API).catch(() => null);
+  if (!saved || saved.prefs?.[PASTE_TIP_STORE] === 'off') { pasteTipSeen = !!saved; return; }
+  if (pasteTipSeen || foldedPaste() !== mark) return;   // 묻는 사이에 보냈거나 지웠다
+  const expand = /^\[Pasted text/i.test(mark) && TERM_UI.harness !== 'codex';
+  const hint = expand ? '\n같은 글을 바로 한 번 더 붙여넣으면 원문이 모두 표시됩니다.' : '';
+  pasteTipEl = toast(`붙여넣은 글이 길어 입력칸에는 ${mark}(으)로 표시합니다. AI에게는 전체 내용이 전달됩니다.${hint}`, false, {
+    mark, label: '다시 보지 않기',
+    run: () => {
+      api(SHELL_PREFS_API, { method: 'POST', body: JSON.stringify({ patch: { [PASTE_TIP_STORE]: 'off' } }) })
+        .catch(() => toast('다시 보지 않기 설정을 저장하지 못했습니다. 다음에 안내가 나오면 다시 눌러 주세요.', true));
+    },
+  });
+  pasteTipSeen = true;
+  try { sessionStorage.setItem(PASTE_TIP_SEEN, '1'); } catch { /* 화면 안에서는 계속 숨긴다. */ }
+}
 // 자동 전송 — 프로젝트 '클로드로 실행'이 만든 세션이면, 부팅이 끝나 클로드가 입력을 받을 때 프롬프트를 1회 주입.
 //  ?autosend=1 + localStorage 핸드오프(같은 브라우저). 재연결엔 재전송 안 함(autosendDone).
 //  ⚠ 트리거는 '출력 1.6s 침묵/12s 하드캡'으로 '시작'하되, 그것만 믿고 blind Enter 하지 않는다 — 인증 MCP·SessionStart 훅이
@@ -3468,6 +3531,7 @@ function queueBusyKey(e: any): void {
 }
 /** 사람이 붙여넣을 때 선택이 서 있으면 먼저 지운다(편집기 관례 — 붙여넣기는 선택을 갈아치운다). */
 function pasteReplacingSel(t: string): void {
+  if (t) watchPasteTip(t);
   //  #5332 — 키보드 선택(⇧방향키·⌘A)과 입력칸의 마우스 선택(codex)도 갈아치운다. 종전엔 선택을 둔 채 캐럿 자리에 덧붙었다.
   //   지우기는 deleteSel 의 «뒤따를 바이트» 로 붙여넣기를 싣는다 — 여러 행 지우기는 비동기라 순서가 그래야 지켜진다.
   if (t && !opBusy && !asel && !appDragSelect) {
