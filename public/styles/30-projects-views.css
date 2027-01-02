@@ -105,6 +105,15 @@
 .pjv-gt-bar:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 42%, var(--bg)); }
 .pjv-gt-bar.done { background: color-mix(in srgb, var(--mint) 32%, var(--bg)); }
 .pjv-gt-bar.done:hover { background: color-mix(in srgb, var(--mint) 44%, var(--bg)); }
+/* 다크의 휴대폰과 아이폰 앱 — 민트를 어둡게 섞은 막대는 탁한 초록으로 보인다. 막대는 남색으로 두고 끝난 일은 한 단 어둡게 둔다(#6920). */
+html.v2-phone-app:root[data-theme="dark"] .pjv-gt-bar:not(.actual) { background: #4A5F84; }
+html.v2-phone-app:root[data-theme="dark"] .pjv-gt-bar.done:not(.actual) { background: #2F3D57; }
+html.v2-phone-app:root[data-theme="dark"] .pjv-gt-bar:not(.actual):hover { background: #587099; }
+@media (prefers-color-scheme: dark) {
+  html.v2-phone-app:root:not([data-theme]) .pjv-gt-bar:not(.actual) { background: #4A5F84; }
+  html.v2-phone-app:root:not([data-theme]) .pjv-gt-bar.done:not(.actual) { background: #2F3D57; }
+  html.v2-phone-app:root:not([data-theme]) .pjv-gt-bar:not(.actual):hover { background: #587099; }
+}
 /* 실적 바 = 점선 — '계획이 아니라 지나간 자취'임을 형태로 구분한다. */
 .pjv-gt-bar.actual { background: color-mix(in srgb, var(--muted-2) 22%, var(--bg)); border: 1px dashed var(--muted-2); }
 .pjv-gt-bar.actual:hover { background: color-mix(in srgb, var(--muted-2) 34%, var(--bg)); }

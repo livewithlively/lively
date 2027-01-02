@@ -58,8 +58,8 @@ html.v2-phone-app:root:is([data-theme], :not([data-theme])) :is(.ds3, .h3-page, 
 }
 html.v2-phone-app:root[data-theme="dark"] :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root[data-theme="dark"].ds3 { --d3-canvas: #111726; --d3-surface: #1A2336; --d3-sunken: #1F293D; --d3-aura-b: transparent; --bg: #1A2336; --surface: #1F293D; --canvas: #111726; }
 html.v2-phone-app:root[data-theme="dark"] .aj-page.ds3 { --bg: #111726; }
-html.v2-phone-app:root[data-theme="dark"] :is(.aj-page > .aj-top, .gd .gd-top) { background: #111726; }
-@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) :is(.aj-page > .aj-top, .gd .gd-top) { background: #111726; } }
+html.v2-phone-app:root[data-theme="dark"] :is(.aj-page > .aj-top, .gd .gd-top, .v2-bld) { background: #111726; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) :is(.aj-page > .aj-top, .gd .gd-top, .v2-bld) { background: #111726; } }
 @media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root:not([data-theme]).ds3 { --d3-canvas: #111726; --d3-surface: #1A2336; --d3-sunken: #1F293D; --d3-aura-b: transparent; --bg: #1A2336; --surface: #1F293D; --canvas: #111726; } html.v2-phone-app:root:not([data-theme]) .aj-page.ds3 { --bg: #111726; } }
 html.v2-phone-app #v2-root {
   --phone-accent: var(--mint);
