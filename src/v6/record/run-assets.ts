@@ -4,7 +4,7 @@
 //   · 본인과의 1:1: 그 사람의 것과 그 에이전트의 것을 합친다. 같은 자산은 한 번만 — 이름이 같아도 id 가 다르면 다른 자산이다. 어느 한쪽에 금지된 것은 싣지 않는다.
 //  시작 문구는 «이렇게 일하라» 는 글일 뿐이다. 하면 안 되는 일을 막는 것은 도구 상한 · 부를 때의 검사가 한다 — 문구를 빼거나 고쳐도 그 막기는 그대로다.
 import { agentVisible, combineVisible, effectiveVisible, type HarnessRule } from "../../org/asset-visibility.js";
-import { listOrgHarnessAssets, listAssetPrefs, type OrgHarnessAsset } from "../../org/store/harness-assets.js";
+import { inlineAssetFiles, listOrgHarnessAssets, listAssetPrefs, type OrgHarnessAsset } from "../../org/store/harness-assets.js";
 import { listAgentHooks, listOrgHooks, type OrgHook } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
 import { productChoices } from "../../apps/product-choices.js";
@@ -93,7 +93,8 @@ export function withoutDefaultHooks(assets: readonly RunAsset[]): { assets: RunA
  *  computer = 컴퓨터를 쓰는 실행인가(run-setup). 아니면 훅이 돌지 않으므로, 함께 돌아야 하는 훅이 있는 스킬은 싣지 않는다.
  */
 export async function runSkillsOf(agent: string, member: string | null, computer: boolean, on?: readonly RunAsset[]): Promise<RunSkill[]> {
-  return (on ?? (await runAssetsOf(agent, member))).filter((a) => a.kind === "skill" && !a.notCarried && (computer || !a.pairedHook)).map((a) => ({ id: a.id, description: a.description, body: a.body }));
+  const skills = (on ?? (await runAssetsOf(agent, member))).filter((a) => a.kind === "skill" && !a.notCarried && (computer || !a.pairedHook));
+  return (await inlineAssetFiles(skills, (a) => "asset" in (a.source ?? {}) && !!(a.source as { asset: OrgHarnessAsset }).asset.file_count)).map((a) => ({ id: a.id, description: a.description, body: a.body }));
 }
 
 export interface AgentAssetRow { kind: Candidate["kind"]; id: string; label: string; description: string; on: boolean; rule: HarnessRule | null; own_rule: HarnessRule | null; own: boolean; some_members: boolean; not_carried: NotCarried | null }

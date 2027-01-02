@@ -1,8 +1,9 @@
-// me-assets.ts: [내 스킬] 화면(배포받은 스킬 · 훅을 나에게 켜고 끈다)과, 컴퓨터마다의 라이블리 설정.
+// me-assets.ts: [내 스킬] 화면(배포받은 스킬 · 훅을 나에게 켜고 끈다)과, 컴퓨터마다의 라이블리 설정. 직접 받은 스킬은 my-skills.ts 가 그린다.
 //  컴퓨터 설정(myMachineLinks · machineLinkEditor)은 [전체 설정 ▸ 내 컴퓨터](admin-nodes.ts)가 그린다(#6702).
 //  클래식 화면에는 그 자리가 없어, 거기서는 이 화면 아래에 접어 둔다.
 import { api, el, relTime, renderMarkdown, toast, uiMode } from './core.js';
 import { sectionHead } from './admin-widgets.js';
+import { loadMySkills, mineTab, pcControl, sharedTab, type MySkills } from './my-skills.js';
 import {
   ask, button, clip, dialog, draft, failed, fold, group, input, item, loading, mono, none, notice, paint, row, search, segment, status, tabs, tag, toggle, value, when, type Kid,
 } from './settings-ui.js';
@@ -13,12 +14,12 @@ const send = (path: string, body: unknown): Promise<any> => api(path, { method: 
 
 // ── 컴퓨터마다의 라이블리 설정 ──
 /** 설치 기록 하나. host 는 컴퓨터가 보고한 이름, name 은 사람이 붙인 이름(없으면 host). raw 는 서버가 준 그대로이고, 편집기가 저장한 값을 여기에 되적는다. */
-export interface MachineLink { id: string; host: string; name: string; seen: string | null; raw: any }
-const linkOf = (m: any): MachineLink => ({ id: m.machine_id, host: m.host || '', name: m.alias || m.host || '이름을 모르는 컴퓨터', seen: m.at || null, raw: m });
+export interface MachineLink { id: string; host: string; name: string; seen: string | null; raw: any; /** 직접 받은 스킬. 못 읽었으면 null. */ skills: MySkills | null }
+const linkOf = (skills: MySkills | null) => (m: any): MachineLink => ({ skills, id: m.machine_id, host: m.host || '', name: m.alias || m.host || '이름을 모르는 컴퓨터', seen: m.at || null, raw: m });
 /** 내 설치 기록 목록. 30일 넘게 확인되지 않은 컴퓨터는 서버가 빼고, 최근 50대까지만 준다. */
 export async function myMachineLinks(): Promise<MachineLink[]> {
   const d: any = await api('/api/ui/me/harness');
-  return (d.machines || []).map(linkOf);
+  return (d.machines || []).map(linkOf(await loadMySkills(d.machines || []).catch(() => null)));
 }
 
 const MODES = [['normal', '읽고 기록'], ['readonly', '읽기만'], ['incognito', '사용 안 함']] as const;
@@ -48,9 +49,12 @@ function folders(m: MachineLink, anywhere: boolean, redraw: () => void): HTMLEle
       ? row(mono(e.path), { sub: '팀이 정한 폴더' }, toggle(!!e.on, (on) => save({ [on ? op.add : op.remove]: [e.path] })))
       : row(mono(e.path), null, button('빼기', () => save({ [op.remove]: [e.path] }), '', { label: e.path + ' 빼기' })))) : none(noun + ' 없음'));
 }
+const KIT = new Set(['lively-connect', 'lively-disconnect', 'lively-mode']);
 /** 한 대의 설정을 host 에 그린다. 이름이 바뀌거나 기록이 지워지면 changed 를 부른다(부른 쪽이 목록을 다시 읽는다). */
 export function machineLinkEditor(host: HTMLElement, m: MachineLink, changed: () => void): void {
-  const raw = m.raw, own: any[] = (raw.assets || []).filter((a: any) => a.overlap === 'local-only');
+  const raw = m.raw, skills = m.skills?.skills || [];
+  //  직접 받은 스킬은 바로 위에 따로 나오고, 라이블리가 까는 명령은 그 사람의 것이 아니다.
+  const own: any[] = (raw.assets || []).filter((a: any) => a.overlap === 'local-only' && !KIT.has(a.id) && !(a.kind === 'skill' && skills.some((s) => s.id === a.id)));
   const d = draft(host, { alias: String(raw.alias || '') }, {
     save: async ({ alias = '' }) => { await send('/api/ui/me/harness/machine-alias', { machine_id: m.id, alias: alias.trim() }); raw.alias = alias.trim(); m.name = raw.alias || m.host || m.name; changed(); },
     redraw: () => draw(),
@@ -66,6 +70,7 @@ export function machineLinkEditor(host: HTMLElement, m: MachineLink, changed: ()
       row('설치 기록의 이름', { sub: raw.alias && m.host ? m.host : null }, input(d.cur.alias, (alias) => d.set({ alias }), { placeholder: m.host || '이름', width: 240 })),
       row('마지막 확인', null, when(m.seen, '기록 없음'))),
     raw.scope_pref ? [folders(m, false, draw), folders(m, true, draw)] : notice('warn', '적용 범위와 폴더를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.'),
+    m.skills ? group('내가 받은 스킬', null, skills.length ? clip(skills.map((s) => row(s.id, { sub: s.memo || null }, s.enabled ? pcControl(m.skills!, s, m.id, draw) : value('모든 컴퓨터에서 꺼짐', 'mut')))) : none()) : null,
     group('이 컴퓨터에만 있는 도구', null, own.length ? clip(own.map((a) => row(a.id, { sub: KIND[a.kind] || a.kind }, a.kind === 'hook'
       ? value('설정 파일에서 관리', 'mut')   // 훅은 설정 파일의 항목이라 여기서 끄면 되돌릴 자리가 없다
       : toggle(!a.disabled, async (on) => { await send('/api/ui/me/harness-local-pref', { machine_id: m.id, kind: a.kind, id: a.id, disabled: !on }); a.disabled = !on; })))) : none()),
@@ -154,18 +159,27 @@ function mine(host: HTMLElement, target: Target, list: any[], machines: any[]): 
 
 /** [내 스킬] 화면. */
 export async function myAssetsSection(detail: HTMLElement): Promise<void> {
-  const head = sectionHead('내 스킬 · 훅', ''), body = el('div', {}, loading()) as HTMLElement;
-  let tab = 'skill';
+  const head = sectionHead('내 스킬', ''), body = el('div', {}, loading()) as HTMLElement;
+  let tab = 'mine';
   const load = async (): Promise<void> => {
     let d: any;
     try { d = await api('/api/ui/me/harness'); } catch (e) { paint(body, failed(e, '스킬과 훅을 불러오지 못했습니다.', () => { void load(); })); return; }
     const machines: any[] = d.machines || [];
+    let own: MySkills | null = null, bad: unknown = null;
+    const promoted = async (): Promise<void> => { try { d.lively = (await api('/api/ui/me/harness')).lively; } catch { /* 올리기는 됐다. 목록은 다음에 열 때 읽는다 */ } };
+    const read = async (): Promise<void> => { try { own = { ...await loadMySkills(machines), promoted }; bad = null; } catch (e) { own = null; bad = e; } };
+    await read();
+    const mySkills = (draw: (h: HTMLElement, s: MySkills) => void) => (h: HTMLElement): void => {
+      if (own) draw(h, own); else paint(h, failed(bad, '받은 스킬을 불러오지 못했습니다.', () => { void load(); }));
+    };
     paint(body, tabs([
-      { key: 'skill', label: '스킬', render: (h) => mine(h, 'harness_asset', d.lively?.skills || [], machines) },
+      { key: 'mine', label: '내가 받은 스킬', render: mySkills((h, s) => mineTab(h, s, () => { void load(); })) },
+      { key: 'shared', label: '팀원이 공유한 스킬', render: mySkills((h, s) => sharedTab(h, s, read)) },
+      { key: 'skill', label: '팀 스킬', render: (h) => mine(h, 'harness_asset', d.lively?.skills || [], machines) },
       { key: 'hook', label: '자동 실행(훅)', render: (h) => mine(h, 'org_hook', d.lively?.hooks || [], machines) },
     ], tab, (k) => { tab = k; }),
     uiMode() === 'v2' ? null : el('div', { class: 'st-x-c-pcs' }, el('h3', { text: '컴퓨터별 라이블리 설정' }), machines.length ? null : group('', null, none('아직 확인된 컴퓨터가 없습니다. 내 컴퓨터에서 AI를 한 번 열면 나타납니다.')),
-      machines.map(linkOf).map((m) => fold(m.name, m.seen ? relTime(m.seen) + ' 확인' : '', () => { const h = el('div', { class: 'st-x-c-in' }) as HTMLElement; machineLinkEditor(h, m, () => { void load(); }); return h; }))));
+      machines.map(linkOf(own)).map((m) => fold(m.name, m.seen ? relTime(m.seen) + ' 확인' : '', () => { const h = el('div', { class: 'st-x-c-in' }) as HTMLElement; machineLinkEditor(h, m, () => { void load(); }); return h; }))));
   };
   detail.replaceChildren(head, body);
   await load();

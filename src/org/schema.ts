@@ -37,6 +37,7 @@ import { initAppCredential } from "./schema/app-credential.js";
 import { initSessionAsk } from "./schema/session-ask.js";
 import { initDistillTrial } from "./schema/distill-trial.js";
 import { initAgentRuntime } from "./schema/agent-runtime.js";
+import { initMemberSkill } from "./schema/member-skill.js";
 
 export async function initOrgSchema(): Promise<void> {
   await initOrgCore(schemaClient("org/core",itemsPool));                    // org_profile·org_member·org_content_audit·mcp_call_log·auth_token
@@ -78,5 +79,6 @@ export async function initOrgSchema(): Promise<void> {
   await initAppCredential(schemaClient("org/app-credential",itemsPool));              // 앱 자격: org_app_credential(+call) — 관리자가 금고 칸을 한 앱의 서버에 빌려준다(정한 호스트로만) · 호출 기록 — 맨 끝(신규 조각 규약)
   await initDistillTrial(schemaClient("org/distill-trial",itemsPool));               // #6126: org_distill_trial(가벼운 증류 시험 실행의 기록 — 저장 없는 시험의 결과가 남는 자리) — 맨 끝(신규 조각 규약)
   await initAgentRuntime(schemaClient("org/agent-runtime",itemsPool));               // #6667: org_agent_conversation(+inbound·run·segment·input·wait·event) · 에이전트의 실행 계정 — 맨 끝(신규 조각 규약)
+  await initMemberSkill(schemaClient("org/member-skill",itemsPool));                   // #7117: member_skill(+device) — 구성원이 직접 받은 스킬 — 맨 끝(신규 조각 규약)
   // (org_memory/org_content → knowledge_unit 1회복사 폐기 2026-06-24 — 원본 DROP, 복사 완료·v6 컷오버.)
 }

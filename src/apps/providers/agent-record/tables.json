@@ -140,6 +140,10 @@
     ],
     "v6/ui-vis": [
       "session_card"
+    ],
+    "org/member-skill": [
+      "member_skill",
+      "member_skill_device"
     ]
   }
 }

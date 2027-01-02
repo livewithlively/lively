@@ -68,6 +68,8 @@ export const capabilityRules = [
     `me_asset_pref_set me_harness_asset_draft me_harness_local_pref me_harness_machine_alias
     me_harness_machine_remove me_local_mode_set me_local_scope_set app_instance_session_dismiss
     app_instance_session_restore`),
+  cap("human", "본인의 컴퓨터에 설치할 스킬을 본인이 받고 바꾼다. 모든 팀원에게 배포하는 동작은 사람 관리자가 화면에서 확인한다.",
+    `me_skill_update me_skill_take me_skill_promote`),
   cap("credential", "기기 승인·키 대여·로그인 교환 과정에서 인증값이나 권한을 직접 다룬다.",
     `device_approve device_deny device_lookup me_git_credential_lease me_session_secret_lease me_session_secret_set
     org_session_mint org_token_mint_self agent_account_connect agent_account_disconnect agent_account_key_set
@@ -78,6 +80,7 @@ export const capabilityRules = [
     org_messenger_install_for org_notion_oauth_complete org_outlook_oauth_complete org_slack_oauth_complete`),
   cap("transport", "앱 서버·화면·기기·실행기의 전용 자격으로 호출하거나 자료를 전달한다.",
     `org_runner_hook_report app_credential_call app_folder_limits app_folder_usage_report me_harness_report
+    org_runner_asset_files me_skills_plan me_skills_files me_skills_upload me_skills_state
     org_runner_assets org_runner_hooks org_app_chat_send org_app_launch org_app_project_file org_app_project_files
     org_app_tool_call session_project_context session_project_context_applied session_app_instructions_applied`),
   cap("transport", "화면에서 연결·상담을 열거나 답을 가져온다. 에이전트가 같은 대화를 재호출하지 않게 한다.",
@@ -117,7 +120,8 @@ export const capabilityRules = [
     `agent_account agent_accounts agent_git_credentials me_slack_channels`),
   cap("ui", "화면의 계정·교육·설치·사용 현황을 조립하거나 개인별 선택을 미리 보여 준다.",
     `bridge_places dash_people learn me_assets_get me_harness_detail me_harness_get me_harness_local_pref_plan
-    me_liv_profile_get me_local_mode_get me_local_scope_get me_profile_get me_usage my_lively_log`),
+    me_liv_profile_get me_local_mode_get me_local_scope_get me_profile_get me_usage my_lively_log
+    me_skills me_skill_file`),
   cap("ui", "외부 공개용 개인 글과 게시 조건을 확인하는 화면에서만 채널 원문과 게시 상태를 읽는다.",
     `agile_slack_publish_settings agile_slack_publish_status scrum_slack_read`),
   cap("ui", "도메인 화면의 원본·상세·변경 이력을 그린다. 화면 전용이라고 명시한 검토 경로다.",

@@ -254,6 +254,10 @@ app.use("/api/ui/browser/host/reply",
 app.use("/api/ui/transfer/export",
   (req, res, next) => { if (/^Bearer\s+\S/i.test(String(req.headers.authorization || "")) || req.headers.cookie) next(); else res.status(401).json({ error: "unauthenticated" }); },
   express.json({ limit: "4mb" }));
+//  #7117 직접 받은 스킬 올리기 — 스킬 폴더 하나(2MB)를 base64 로 싣는다. 자격이 없는 요청은 읽기 전에 돌려보낸다(transfer/export 와 같은 문).
+app.use("/api/ui/me/skills/upload",
+  (req, res, next) => { if (/^Bearer\s+\S/i.test(String(req.headers.authorization || "")) || req.headers.cookie) next(); else res.status(401).json({ error: "unauthenticated" }); },
+  express.json({ limit: "4mb" }));
 mountAppBodies(app, appServers);   // 기본 앱이 받는 큰 본문(#6759)
 app.use(express.json({ limit: "1mb" }));
 

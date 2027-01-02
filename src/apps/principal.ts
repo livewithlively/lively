@@ -92,6 +92,7 @@ export const APP_TOOL_EXEMPT: ReadonlySet<string> = new Set([
   "org_preview",                // session-preload 컨텍스트 주입 — 멤버 정적 컨텍스트 렌더. 읽기·scope:null(GET /api/ui/org/preview).
   "org_runtime_config",         // session-preload 훅 토글/너지 동적 fetch. 읽기·scope:null(GET /api/ui/org/runtime-config).
   "org_runner_assets",          // sync-harness-assets 자산 materializer fetch. 읽기·scope:null(GET /api/ui/org/runner/assets).
+  "org_runner_asset_files",     // sync-harness-assets 가 팀 스킬과 함께 놓는 파일(#7117). 읽기·scope:null(GET /api/ui/org/runner/asset-files).
   "org_runner_hooks",           // run-custom 커스텀 훅 소스 fetch. 읽기·scope:null(GET /api/ui/org/runner/hooks).
   "org_runner_hook_report",     // run-custom 훅 실패 텔레메트리(본인 신원으로만 기록). 보고·scope:null(POST /api/ui/org/runner/hook-report).
   "me_harness_report",          // sync-harness-assets 로컬 하네스 인벤토리 메타 보고(본문·메모리 미포함). 보고·scope:null(POST /api/ui/me/harness-report).

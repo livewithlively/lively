@@ -48,9 +48,9 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ key: SettingsGroupKey; label: stri
 ];
 
 export const SETTINGS_MENUS: readonly SettingsMenu[] = [
-  { key: 'skill', label: '내 스킬', group: 'me', layout: 'tabs', tip: '내 AI가 쓸 스킬 켜고 끄기',
+  { key: 'skill', label: '내 스킬', group: 'me', layout: 'tabs', tip: '내 AI가 쓸 스킬을 켜고 끄고 팀과 나누기',
     hint: '나에게만 적용됩니다. 다음에 여는 AI부터 적용됩니다. 팀이 필수나 금지로 정한 항목은 여기서 바꿀 수 없습니다.',
-    parts: [{ key: 'me-assets', label: '내 스킬', gate: 'me-assets', aka: ['내 스킬 · 훅', '훅', '자동 실행', '서브에이전트', '커맨드', '끄기', '컴퓨터별 라이블리 연결'] }] },
+    parts: [{ key: 'me-assets', label: '내 스킬', gate: 'me-assets', aka: ['내 스킬 · 훅', '내가 받은 스킬', '팀원이 공유한 스킬', '팀 스킬', '스킬 공유', '훅', '자동 실행', '서브에이전트', '커맨드', '끄기', '컴퓨터별 라이블리 연결'] }] },
   { key: 'pc', label: '내 컴퓨터', group: 'me', layout: 'tabs', tip: '라이블리에 연결한 내 컴퓨터',
     hint: '',
     parts: [{ key: 'me-nodes', label: '내 컴퓨터', gate: 'me-nodes', aka: ['노드', '노트북', '서버 연결', '컴퓨터 추가', '공유', '허용한 사람', '연결 해제'] }] },
