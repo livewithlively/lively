@@ -14,6 +14,7 @@
 //      그려 둔 결과를 그대로 다시 쓰고(아래 THUMBS) ⓑ 서버는 그 주소를 브라우저가 보관해도 된다고 답한다(project-routes
 //      `/file` — 판이 맞을 때만). 판이 바뀌면 주소가 바뀌므로 옛 그림이 남을 길이 없다.
 import { el } from '../core.js';
+import { pdfLib, pdfOpts } from '../lib/pdf-pages.js';
 import { PV_PAGE_W, PV_MAX, PV_W, authHeaders } from './panes-kit.js';
 
 export interface PreviewKit {
@@ -30,24 +31,12 @@ export const pvVersion = (mtime: number | undefined, size: number | undefined): 
   mtime && mtime > 0 ? `${Math.floor(mtime)}.${Math.max(0, Math.floor(size || 0))}` : '';
 
 // ── PDF 첫 장을 그림으로 (#762) ─────────────────────────────────────────────────
-//  pdf.js 는 **필요할 때만** 받는다(1.7MB) — 자료 격자에 PDF 가 없으면 한 바이트도 안 받는다.
-//  일꾼(worker) 주소까지 같은 벤더 폴더로 못박는다: 기본값은 CDN 을 보는데 이 제품은 제 오리진만 쓴다.
-let pdfLibP: Promise<any> | null = null;
-function pdfLib(): Promise<any> {
-  if (!pdfLibP) {
-    const base = new URL('../vendor/pdfjs/', import.meta.url).href;
-    pdfLibP = import(/* @vite-ignore */ base + 'pdf.min.mjs').then((m: any) => {
-      m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
-      return m;
-    }).catch((e) => { pdfLibP = null; throw e; });
-  }
-  return pdfLibP;
-}
+//  pdf.js 는 **필요할 때만** 받는다(1.7MB) — 자료 격자에 PDF 가 없으면 한 바이트도 안 받는다(lib/pdf-pages.ts).
 /** 첫 장을 종이 폭(PV_W)의 두 배 해상도 캔버스로 — 레티나에서 카드가 커져도 흐리지 않게. 못 그리면 null. */
 async function pdfFirstPage(buf: ArrayBuffer): Promise<HTMLCanvasElement | null> {
   try {
     const lib = await pdfLib();
-    const doc = await lib.getDocument({ data: buf, disableAutoFetch: true, disableStream: true, isEvalSupported: false }).promise;
+    const doc = await lib.getDocument({ data: buf, ...pdfOpts() }).promise;
     try {
       const page = await doc.getPage(1);
       const base = page.getViewport({ scale: 1 });
