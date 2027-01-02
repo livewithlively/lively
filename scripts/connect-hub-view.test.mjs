@@ -24,7 +24,7 @@
 //       DT4 ★ 못 읽음 → 못 읽음 줄 하나  DT5 관리자 아님 → 묶음 없음
 //   H7  ★ 같은 모양 — 묶음이 달라도 줄은 같은 일곱 칸 · 열쇠가 겹치지 않는다
 //   C   연결된 수 — on 만 센다. 코드 저장소 + 데이터베이스가 data 한 수다
-//  P. 주소의 칸 이름 → 열 것 (P1 _ai · _git 늘 / _db 는 묶음이 있을 때만  P2 앱은 목록에 있을 때만  P3 못 읽었으면 이름을 믿는다  P4 빈 값)
+//  P. 주소의 칸 이름 → 열 것 (P1 _ai 늘 / _git · _db 는 등록 칸이 있을 때만  P2 앱은 목록에 있을 때만  P3 못 읽었으면 이름을 믿는다  P4 빈 값)
 //  W. [연결] 이 무엇을 하나 (W1 앱 · AI 1 · 브라우저 있음 → 세션  W2 ★ AI 0 → AI 부터  W3 ★ 브라우저 없음 → 상세  W4 앱이 아닌 줄 → 상세  W5 ★ AI 수가 NaN · 음수)
 //  Y. 세션에 넣을 말 — 앱 이름을 싣는다 / ★ 빈 이름
 //  K. 맡긴 차례의 얼굴(planFaces) (K1 앞 = 연결 중 · 뒤 = 다음 차례  K2 연결된 줄은 빠진다  K3 ★ 빈 차례 · 목록에 없는 열쇠 · 겹친 열쇠  K4 넘김 중 = 내 차례)
@@ -441,7 +441,7 @@ t("C 연결된 수 — 연결됨(on)만 센다. 코드 저장소와 데이터베
   assert.deepEqual(need().hubCounts(need().hubTiles(IN({ ai: null, apps: null, repos: null, dbs: null, canDb: true }))), { ai: 0, apps: 0, data: 0 });
 });
 
-t("P1 ★ _ai · _git 는 늘 열린다. _db 는 그 묶음이 있을 때만 — 권한 없는 사람이 주소로 들어와도 열지 않는다", () => {
+t("P1 ★ _ai 는 늘 열린다. _git · _db 는 등록 칸이 있을 때만 열린다", () => {
   const member = need().hubTiles(IN({ ai: AI, apps: APPS })), admin = need().hubTiles(IN({ ai: AI, apps: APPS, canDb: true }));
   assert.equal(need().hubPane("_ai", member), "_ai"); assert.equal(need().hubPane("_git", member), "_git");
   assert.equal(need().hubPane("_git", need().hubTiles(IN({ repos: null }))), "_git");

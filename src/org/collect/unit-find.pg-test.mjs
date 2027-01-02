@@ -153,12 +153,18 @@ try {
       blocked && !blocked.units && blocked.reason === "empty", JSON.stringify(blocked));
     //  원문 자료 찾기가 시간 상한에 걸리면(다른 일이 표를 잠갔다) «원문 자료에도 없다» 고 단정하지 않는다 — 단위는 그대로 싣는다.
     const locker = await itemsPool.connect();
-    let slow = null, ms = 0;
+    let slow = null, ms = 0, waiting = 0;
+    const waitingPid = async () => (await itemsPool.query(
+      `SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM knowledge_source ks WHERE ks.source_id = s.id%'`)).rows[0]?.pid ?? 0;
     try {
       await locker.query("BEGIN");
       await locker.query("LOCK TABLE knowledge_source IN ACCESS EXCLUSIVE MODE");
       const t0 = Date.now();
-      slow = await collectHintFor({ q: "결제 롤아웃 날짜 확정", names: [], member: A, isAdmin: false, now: NOW });
+      const pending = collectHintFor({ q: "결제 롤아웃 날짜 확정", names: [], member: A, isAdmin: false, now: NOW });
+      let done = false;
+      pending.finally(() => { done = true; });
+      while (!waiting && !done) { await new Promise((r) => setTimeout(r, 50)); waiting = await waitingPid(); }
+      slow = await pending;
       ms = Date.now() - t0;
     } finally {
       await locker.query("ROLLBACK").catch(() => {});
@@ -168,6 +174,13 @@ try {
       slow?.sources_checked === false && /찾아보지 못했습니다/.test(slow.note) && !/원문 자료에 맞는 것이 없습니다|원문 자료에도 맞는 것이 없습니다/.test(slow.note)
         && (slow.units ?? []).some((x) => x.id === u1.id) && ms >= 1000 && ms < 5000,
       JSON.stringify({ ms, slow: slow && { sources_checked: slow.sources_checked, note: slow.note, units: slow.units?.map((x) => x.name) } }));
+    //  상한이 취소로 걸렸으면 그 연결은 버려진다 — 백엔드가 남아 있으면 늦게 닿은 신호가 다음 문장을 끊을 수 있다.
+    let left = 1;
+    for (let i = 0; i < 40 && left; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      left = (await itemsPool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1`, [waiting])).rows[0].n;
+    }
+    chk("H6 상한에 걸린 찾기의 연결은 풀로 돌아가지 않는다", waiting > 0 && left === 0, `pid=${waiting} left=${left}`);
     const lateHint = await collectHintFor({ q: "결제 롤아웃 날짜 확정", names: [], member: A, isAdmin: false, now: NOW, deadline: Date.now() - 1 });
     chk("H7 마감 시각이 지났으면 더 묻지 않는다(null — 부르는 쪽이 이미 검색 결과만 돌려줬다)", lateHint === null, JSON.stringify(lateHint));
   }

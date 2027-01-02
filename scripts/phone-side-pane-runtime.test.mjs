@@ -12,7 +12,7 @@
 //   D1b appDoor.open() → 서랍이 열리고(onOpenDrawer) 곁칸의 붙은 앱 탭이 켜진다
 //   H0 실제 세션 머리줄(mountSessionChat): [붙은 앱] 단추가 있고 처음엔 숨었다 · H1 watch 가 앱을 주면 이름표 «붙은 앱 장표 수정 열기» · 글자 · 아이콘을 받지만 폰에는 서지 않는다(#6761)
 //   H2 누르면 appDoor.open() · H3 앱 2개면 이름표 «붙은 앱 2개 열기» · H4 태블릿 · 눕힌 폰에는 선다 · H5 null 이면 숨음 · H6 머리줄을 내리면 구독을 끊는다
-//   H8 #6761 복제 · 옮기기 · 붙은 앱이 다 되는 세션도 오른쪽 위에는 [자료] · [⋯] 만 서고, 글자가 단추 밖으로 넘치지 않는다. 옮기기만 되어도 같다
+//   H8 폰 오른쪽 위의 자료 · 더 보기 · 접기 단추가 서로 가리지 않는다. 접었다 다시 펴도 초안이 남는다.
 //   H9 #6761 [⋯] 창에 «세션 복제» 줄이 서고 누르면 onFork · 복제할 수 없는 세션과 데스크톱에는 없다
 //   A1 서랍에 독이 없다(독 숨음 · 가림 폭 0px)
 //   B0 쓰기 전: 탭 바가 서고 서랍 바닥 = 탭 바 위 · B1 앱 화면 안 글 칸 초점 → 탭 바 숨음 · 서랍 바닥 = 화면 끝 · B3 앱 안 단추로 옮기면 돌아온다
@@ -54,7 +54,7 @@ const CSS = ["01-base.css", "03-components.css", "20-dashboard.css", "36-chat.cs
   .map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 //  같은 모듈 한 벌을 셸 · 세션 머리줄 · 앱 창이 나눠 쓴다(묶음 하나).
 const bundle = buildSync({
-  stdin: { contents: "export { mountPanes } from './web/v2/panes.ts'; export { openAppUi, closeAppUi, openAppBig } from './web/v2/app-ui.ts'; export { refreshSessionApps } from './web/v2/session-app-pane.ts'; export { mountSessionChat } from './web/session-chat.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { mountPanes } from './web/v2/panes.ts'; export { openAppUi, closeAppUi, openAppBig } from './web/v2/app-ui.ts'; export { refreshSessionApps } from './web/v2/session-app-pane.ts'; export { mountSessionChat } from './web/session-chat.ts'; export { openNodePick } from './web/v2/node-pick.ts'; export { toast } from './web/lib/overlay.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "PN", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -184,7 +184,19 @@ async function PAGE_MAIN() {
     const seen = [...r.querySelectorAll("button")].filter((b) => b.getClientRects().length);
     const out = { labels: seen.map((b) => b.getAttribute("aria-label")), spill: seen.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.getAttribute("aria-label")),
       inside: seen.every((b) => { const q = b.getBoundingClientRect(); return q.left >= pill.left - 1 && q.right <= pill.right + 1; }), apart: left.right <= pill.left, vw: pill.right <= innerWidth };
-    [...r.querySelectorAll("button")].pop().click();
+    const more = r.querySelector('[aria-label="더 보기"]'), read = r.querySelector(".sc-read");
+    if (read?.getClientRects().length) {
+      const draft = document.createElement("textarea");
+      draft.className = "livc-compose"; draft.value = "작성하던 글";
+      const chat = box.querySelector(".sc-chat");
+      const hidden = chat.hidden; chat.hidden = false; chat.append(draft);
+      read.click();
+      out.folded = !more.getClientRects().length && !draft.getClientRects().length && !!read.getClientRects().length;
+      read.click();
+      out.restored = !!more.getClientRects().length && !!draft.getClientRects().length && draft.value === "작성하던 글";
+      draft.remove(); chat.hidden = hidden;
+    }
+    more.click();
     await sleep(300);
     const row = [...document.querySelectorAll(".v2set-row")].find((n) => n.querySelector(".n") && n.querySelector(".n").textContent === "세션 복제");
     out.row = !!row;
@@ -197,6 +209,26 @@ async function PAGE_MAIN() {
   };
 
   try {
+    if (window.__MODE === "phone" || window.__MODE === "flat") {
+      const msg = PN.toast("세션을 다시 열었습니다. 대화를 계속할 수 있습니다.");
+      const pick = PN.openNodePick(null, {
+        title: "컴퓨터 바꾸기", label: "어느 컴퓨터에서 이어갈까요", go: "바꾸기", pick: null,
+        rows: Array.from({ length: 20 }, (_, i) => ({ v: String(i), name: "컴퓨터 " + i, tag: "켜짐", ok: true, off: false })),
+        note: () => "이 컴퓨터에서 이어갑니다.",
+      });
+      await sleep(450);
+      const hit = (b) => {
+        const q = b.getBoundingClientRect();
+        return q.top >= 0 && q.bottom <= innerHeight && b.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2));
+      };
+      const list = document.querySelector(".nkp-opts"), go = document.querySelector(".nkp-pop .fk-go");
+      const first = hit(go);
+      list.scrollTop = list.scrollHeight;
+      const last = list.lastElementChild;
+      last.querySelector("input").click();
+      R.pick = [first, hit(last), hit(go)];
+      go.click(); R.pick.push(await pick); msg.dismiss();
+    }
     if (window.__MODE === "phone") {
       const p = {}; R.p = p;
       //  D: 칸 셸이 주는 appDoor
@@ -305,24 +337,28 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <script>window.__MODE = ${JSON.stringify(mode)};</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
 
-async function run(mode, w, h) {
+async function run(mode, w, h, ua) {
   //  ⚠ 앱 화면은 샌드박스(불투명 오리진) 프레임이다. 사이트 격리를 켜 두면 그 프레임이 다른 프로세스로 떠서 가상 시간을 안 따르고
   //   (부모가 끝난 뒤에야 뜬다) 초점도 못 받는다(document.hasFocus() = false). 같은 프로세스로 띄운다(실측 2026-10-08).
   //  창 크기 = 보이는 영역 + 크롬 머리(맥 헤드리스 143px, 다른 곳은 다를 수 있다). 문턱(폭 ≤640 · 높이 ≤500)이 머리 크기와 무관하게 맞도록 고른다.
   //   기대값은 페이지 안의 innerWidth · innerHeight 로 잰다(폭은 크롬 최소 500).
   const dom = await dumpDom(chrome, { html: page(mode), copy: CSS, prefix: "phone-side-", virtualTimeBudget: 60000,
-    args: [`--window-size=${w},${h}`, "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process"] });
+    args: [...(ua ? [`--user-agent=${ua}`] : []), `--window-size=${w},${h}`, "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process"] });
   const res = readOut(dom);
   if (res.text === null) return { fatal: `페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)}): ` + dom.slice(0, 600) };
   return JSON.parse(res.text);
 }
-const [P, F, T, D] = await Promise.all([run("phone", 402, 700), run("flat", 844, 480), run("tablet", 768, 1100), run("desktop", 1440, 1000)]);
-if (process.env.DEBUG) console.log(JSON.stringify({ P, F, T, D }, null, 1));
+const [P, F, T, D, I, A] = await Promise.all([
+  run("phone", 402, 700), run("flat", 844, 480), run("tablet", 768, 1100), run("desktop", 1440, 1000),
+  run("phone", 390, 800, "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 LivelyMobile/2.0.1"),
+  run("phone", 360, 708, "Mozilla/5.0 (Linux; Android 16) Chrome/145 Mobile LivelyMobile/2.0.1"),
+]);
+if (process.env.DEBUG) console.log(JSON.stringify({ P, F, T, D, I, A }, null, 1));
 
 let pass = 0, fail = 0;
 const Js = (v) => JSON.stringify(v);
 const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} :: 실제 ${Js(got)}`); } };
-for (const [nm, r] of [["폰", P], ["눕힌 폰", F], ["태블릿", T], ["데스크톱", D]]) {
+for (const [nm, r] of [["아이폰 앱", I], ["안드로이드 앱", A], ["폰", P], ["눕힌 폰", F], ["태블릿", T], ["데스크톱", D]]) {
   if (r.fatal || r.err) { fail++; console.error(`FAIL  ${nm} 장면이 던졌다: ${String(r.fatal || r.err).split("\n")[0]}`); }
 }
 const p = P.p || {};
@@ -338,8 +374,15 @@ check(hp.h2 === 1, "H2 누르면 appDoor.open()", hp.h2);
 check(!!hp.h3 && hp.h3.label === "추가한 앱 2개 열기" && hp.h3.text === "앱 2개", "H3 앱 2개면 이름표 «붙은 앱 2개 열기»(«붙은 앱 앱 2개» 로 겹치지 않는다)", hp.h3);
 const shows = (r) => !!r.q && !!r.q.head && r.q.head.wide !== "none";
 check(shows(F) && shows(T), "H4 눕힌 폰 · 태블릿 머리줄에는 [붙은 앱] 이 선다", { flat: F.q && F.q.head && F.q.head.wide, tablet: T.q && T.q.head && T.q.head.wide });
-const two = (a) => !!a && Js(a.labels) === Js(["세션 자료 열기", "더 보기"]) && !a.spill.length && a.inside && a.apart && a.vw && !a.err;
-check(two(p.acts) && two(p.acts1), "H8 폰 오른쪽 위는 [자료] · [⋯] 뿐이고 넘치는 글자가 없다(복제 · 옮기기 · 붙은 앱이 다 되어도, 옮기기만 되어도)", { both: p.acts, move: p.acts1 });
+const fits = (a) => !!a && Js(a.labels) === Js(["세션 자료 열기", "더 보기", "메뉴와 입력창 접기"]) && !a.spill.length && a.inside && a.apart && a.vw && !a.err;
+check(fits(p.acts) && fits(p.acts1), "H8 폰 오른쪽 위 단추가 넘치거나 겹치지 않는다", { both: p.acts, move: p.acts1 });
+check(p.acts?.folded && p.acts?.restored && !D.q?.acts?.folded, "H10 폰에서만 접고 펴며 쓰던 글은 남는다", p.acts);
+for (const [os, v] of [["아이폰", I], ["안드로이드", A]]) {
+  const actions = v.p?.acts;
+  check(actions?.folded && actions?.restored && fits(actions), os + " 세션 접기와 초안 복원", actions);
+  check(Js(v.pick) === Js([true, true, true, "19"]), os + " 알림이 뜬 채 마지막 컴퓨터 선택", v.pick);
+}
+for (const v of [P, F]) check(Js(v.pick) === Js([true, true, true, "19"]), "긴 목록은 알림이 떠 있어도 마지막 컴퓨터와 바꾸기를 누를 수 있다", v.pick);
 check(!!p.acts && p.acts.row && p.acts.forks === 1 && !p.acts1.row && !!D.q && !D.q.acts.row, "H9 폰 [⋯] 창에 «세션 복제» 줄 · 누르면 onFork · 복제할 수 없는 세션과 데스크톱에는 없다", { phone: p.acts, no: p.acts1, desktop: D.q && D.q.acts });
 check(!!hp.h5 && hp.h5.hidden && hp.h5.disp === "none", "H5 null 이면 숨는다", hp.h5);
 check(hp.h6 === true && !hp.destroyErr, "H6 머리줄을 내리면 구독을 끊는다", { h6: hp.h6, err: hp.destroyErr });

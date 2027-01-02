@@ -17,20 +17,27 @@ import { canSeeApp, isEmptyDraftApp, type Viewer } from "../apps/visibility.js";
 import { viewAppFor } from "../apps/app-view.js";
 import { appIconOf } from "../apps/builtin-decl.js";   // #4769 앱 아이콘 선언
 import { serverDeclOf } from "../apps/app-server-config.js";   // #4485 후속 — 서버가 화면을 만드는 앱도 «화면 있음»
+import { instructionMark, instructionsSelected, markInstructions, type SessionState } from "../apps/app-instructions.js";
 import { canAttach } from "../terminal/terminal-sessions.js";
 import {
-  attachAppRow, detachAppRow, listAttachedApps, publishAppEventToSession, requireSessionParticipant, requireUsableApp,
+  attachAppRow, detachAppRow, listAttachedApps, listProductsOff, publishAppEventToSession, requireSessionParticipant, requireUsableApp,
   type SessionAppRow,
 } from "../apps/session-apps.js";
 import { syncSessionAppFolders, APP_FOLDER_REL, type FolderSync } from "../apps/session-app-folders.js";   // #4684 — 앱 폴더
 import { sessionEnsureConfigured } from "../terminal/session-tmux.js";
+import { requireSessionAssetAccess, sessionAssetsFor, sessionAssetCatalog } from "../agent-runtime/session-assets.js";
+import { appsSeparable } from "../agent-runtime/session-asset-access.js";
+import { supportsSessionIsolation } from "../agent-runtime/session-asset-plan.js";
+import { getSessionState } from "../sessions/session-state.js";
+import { PRODUCT_KEYS } from "../apps/product-keys.js";
 
 const SID = z.string().max(128).optional().describe("대상 세션 id — 보통 생략한다(기본 = 이 요청을 보낸 세션 자신)");
 const APP = z.string().min(1).max(128).describe("앱 id(org_apps 의 id)");
 
-const sidOf = (input: { session_id?: string }, ctx?: CapabilityCtx): string => {
-  const sid = String(input.session_id ?? "").trim() || String(ctx?.session ?? "").trim();
+const sidOf = (input: { session_id?: string }, ctx: CapabilityCtx | undefined, user: LivelyUser): string => {
+  const sid = String(input.session_id ?? "").trim() || String(ctx?.session ?? user.sessionCredential?.sessionId ?? "").trim();
   if (!sid) throw new HttpError(400, "세션을 특정할 수 없습니다 — 라이블리 세션 안에서 호출하거나 session_id 를 넘기세요");
+  if (user.appId) throw new HttpError(403, "전용 앱 대화에서는 다른 앱을 연결할 수 없습니다.");
   return sid;
 };
 const me = (u: LivelyUser): string => {
@@ -90,6 +97,10 @@ export function describeAttached(row: SessionAppRow, app: OrgApp | null, savedBy
  *   못 보게 된 앱(공개를 거둔 남의 앱)은 쓸 수 없는 줄(usable false)로 — 떼기는 그대로 된다. */
 async function describeOne(row: SessionAppRow, app: OrgApp | null, who: Viewer): Promise<Record<string, unknown>> {
   if (app && !canSeeApp(app, who)) return { ...describeAttached(row, null), usable: false, hidden: true };
+  // 동의가 없거나 앱이 꺼졌으면 표·지침·경로는 새로 전달하지 않는다. 기존 연결은 직접 뗄 수 있다.
+  if (app && (!app.enabled || app.status !== "active" || !(await getActiveGrant(row.app_id, who.userId)))) {
+    return { ...describeAttached(row, null), usable: false };
+  }
   const shown = app ? (await viewAppFor(app, who)).app : null;
   const no = shown?.current_version_no;
   //  #4481 저장한 사람만 본다 — 판 머리만(파일 내용을 읽지 않는다).
@@ -119,8 +130,15 @@ export function folderNote(r: FolderSync, appId: string, attached: boolean): { s
   return { state: "error", ...(r.detail ? { why: r.detail } : {}) };
 }
 
-async function describeAll(rows: SessionAppRow[], who: Viewer): Promise<Array<Record<string, unknown>>> {
-  return Promise.all(rows.map(async (r) => describeOne(r, await getApp(r.app_id).catch(() => null), who)));
+async function describeAll(rows: SessionAppRow[], who: Viewer, live?: SessionState | null): Promise<Array<Record<string, unknown>>> {
+  const descriptions = await Promise.all(rows.map(async (r) => describeOne(r, await getApp(r.app_id).catch(() => null), who)));
+  if (live) descriptions.forEach((d,i)=>{
+    const row=rows[i]!;
+    if (d.usable && typeof d.instructions==="string" && instructionsSelected(live,row.app_id))
+      d.delivery=instructionMark(live,who.userId,row,{
+        version:d.version as string,current_version_no:d.version_no as number|null},d.instructions);
+  });
+  return descriptions.filter(d => !d.hidden);
 }
 
 const viewerOf = (u: LivelyUser): Viewer => ({ userId: me(u), scopes: u?.scopes ?? [] });
@@ -143,10 +161,14 @@ const sessionApps: Capability = {
     rest: [{ method: "GET", paths: ["/api/ui/terminal/sessions/:id/apps"], parse: (req) => ({ session_id: String(req.params?.id ?? "") }) }],
   },
   handler: async (input: { session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const sid = sidOf(input, ctx);
+    const sid = sidOf(input, ctx, user);
+    const ids = await requireSessionAssetAccess(user, sid);
     if (!(await canAttach(sid, me(user)))) throw new HttpError(403, "이 세션에 들어갈 수 있는 사람만 붙은 앱을 볼 수 있습니다");
-    const apps = await describeAll(await listAttachedApps(sid), viewerOf(user));
-    return { session_id: sid, apps, ...(apps.length ? { hint: HINT } : {}) };
+    const rows = await listAttachedApps(sid);
+    const sessionAssets = await sessionAssetsFor(user, sid);
+    const apps = await describeAll(ids ? rows.filter(row => ids.includes(row.app_id)) : rows, viewerOf(user),
+      user.sessionCredential?.purpose==="hook"?sessionAssets:null);
+    return { session_id: sid, apps, ...(sessionAssets ? { session_assets: sessionAssets } : {}), ...(apps.length ? { hint: HINT } : {}) };
   },
 };
 
@@ -165,16 +187,23 @@ const sessionAppAttach: Capability = {
       parse: (req) => ({ session_id: String(req.params?.id ?? ""), app_id: String(((req.body ?? {}) as Record<string, unknown>).app_id ?? "") }) }],
   },
   handler: async (input: { app_id: string; session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const sid = sidOf(input, ctx);
+    const sid = sidOf(input, ctx, user);
     const member = me(user);
     const appId = String(input.app_id ?? "").trim();
     if (!appId) throw new HttpError(400, "app_id 가 필요합니다");
     await requireSessionParticipant(sid, member);
+    await requireSessionAssetAccess(user, sid, appId);
     const who = viewerOf(user);
     //  #4667 — 남이 만들고 있는(나만 보는) 앱은 없는 앱과 같다 · 아직 첫 판이 없는 예약 앱은 붙일 것이 없다.
     const found = await getApp(appId);
     if (found && (!canSeeApp(found, who) || isEmptyDraftApp(found))) throw new HttpError(404, `앱 없음: ${appId}`);
     const app = requireUsableApp(found, appId);
+    // 이 대화에서 끈 기본 앱을 대화 안의 AI가 다시 켜지 못한다. session_assets_set 과 같은 규칙이고, 끝난 대화에 남은 자격도 같다.
+    // 기본 앱만 따로 끌 수 없는 AI 도구의 대화에 남은 기록은 붙인 화면을 뗀 것이라 다시 붙일 수 있다.
+    if (user.sessionCredential && (await listProductsOff(sid)).includes(appId)) {
+      const harness = (await getSessionState(sid))?.harness;
+      if (!harness || supportsSessionIsolation(harness)) throw new HttpError(403, "이 대화에서 끈 앱입니다. 대화의 앱과 도구에서 다시 켜 주세요.");
+    }
     if (!(await getActiveGrant(appId, member))) {
       throw new HttpError(403, `앱 '${appId}' 사용 동의(grant)가 없습니다 — 사람이 앱을 한 번 열어 동의해야 붙일 수 있습니다`);
     }
@@ -192,7 +221,8 @@ const sessionAppDetach: Capability = {
   title: "세션에서 앱 떼기",
   description:
     "이 세션에서 앱을 뗀다 — 그 순간부터 이 세션은 그 앱의 테이블을 못 쓰고, 세션 오른쪽 앱 칸이 닫힌다. 앱의 데이터는 그대로 남는다. "
-    + "세션 주인만. 이미 떼어져 있으면 detached:false. session_id 생략 = 이 세션 자신.",
+    + "세션 주인만. 이미 떼어져 있으면 detached:false. session_id 생략 = 이 세션 자신. "
+    + "컴퍼니 브레인·프로젝트 같은 기본 앱은 붙이지 않아도 쓰므로, 떼면 이 대화에서만 꺼진다. 다시 켜는 것은 사람이 대화의 앱과 도구에서 한다.",
   scope: null,
   input: { app_id: APP, session_id: SID },
   expose: {
@@ -201,12 +231,17 @@ const sessionAppDetach: Capability = {
       parse: (req) => ({ session_id: String(req.params?.id ?? ""), app_id: String(((req.body ?? {}) as Record<string, unknown>).app_id ?? "") }) }],
   },
   handler: async (input: { app_id: string; session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const sid = sidOf(input, ctx);
+    const sid = sidOf(input, ctx, user);
     const member = me(user);
     const appId = String(input.app_id ?? "").trim();
     if (!appId) throw new HttpError(400, "app_id 가 필요합니다");
     await requireSessionParticipant(sid, member);
-    const detached = await detachAppRow(sid, appId);
+    const product = PRODUCT_KEYS.includes(appId);
+    await requireSessionAssetAccess(user, sid, product ? undefined : appId);
+    // 공용 로그인으로 도는 대화에서는 끈 기록을 남겨도 막지 못한다. 붙인 화면을 떼는 일만 한다.
+    const separate = product && await appsSeparable(sid);
+    const detached = await detachAppRow(sid, appId, separate ? member : undefined);
+    if (product && !separate && !detached) throw new HttpError(409, "이 대화에서는 기본 앱만 따로 끌 수 없습니다. 대화의 앱과 도구에서 변경해 주세요.");
     if (detached) publishAppEventToSession(member, sid, { kind: "detach", app_id: appId, session: sid, source: ctx?.source });
     //  #4684 — 앱 폴더도 뗀다(그 순간부터 경로로는 안 보인다).
     const folder_status = folderNote(await syncSessionAppFolders(sid), appId, false);
@@ -214,4 +249,52 @@ const sessionAppDetach: Capability = {
   },
 };
 
-export const sessionAppsCapabilities: Capability[] = [sessionApps, sessionAppAttach, sessionAppDetach];
+const catalogInput = {
+  harness: z.string().trim().min(1).max(32),
+  agent_key: z.string().trim().min(1).max(40).optional(),
+};
+const sessionCatalog: Capability = {
+  name: "session_asset_catalog", title: "대화에서 선택할 항목", scope: "memory", mutates: false,
+  description: "이 대화에서 선택할 수 있는 앱과 스킬, 명령, 하위 에이전트, 훅의 이름과 지원 여부를 확인합니다.",
+  input: catalogInput, strictInput: true,
+  expose: { mcp: true, rest: [{
+    method: "GET", paths: ["/api/ui/terminal/session-assets"], parse: req => ({ ...req.query }),
+  }] },
+  handler: async (raw, user: LivelyUser) => {
+    const parsed = z.object(catalogInput).strict().safeParse(raw);
+    if (!parsed.success) throw new HttpError(400, "실행 도구와 담당 에이전트를 확인해 주세요.");
+    return sessionAssetCatalog(user, parsed.data.harness, parsed.data.agent_key ?? null);
+  },
+};
+
+const receipts = z.object({
+  session_id: z.string().min(1).max(128),
+  deliveries: z.array(z.object({app_id:APP, delivery:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).min(1).max(128),
+}).strict();
+const instructionsApplied: Capability = {
+  name:"session_app_instructions_applied", title:"앱 안내 전달 확인", scope:null,
+  description:"세션의 실행 훅이 출력한 앱 안내의 판만 기록합니다.",
+  input: receipts.shape, strictInput:true, mutates:true,
+  expose:{mcp:false,rest:[{method:"POST",paths:["/api/ui/terminal/sessions/:id/apps/instructions"],
+    parse:req=>({session_id:String(req.params?.id??""),deliveries:(req.body as {deliveries?:unknown})?.deliveries})}]},
+  handler: async (raw:unknown,user:LivelyUser,ctx?:CapabilityCtx)=>{
+    const parsed=receipts.safeParse(raw);
+    if (!parsed.success) throw new HttpError(400,"세션과 앱 안내의 판을 확인해 주세요.");
+    const sid=sidOf(parsed.data,ctx,user);
+    if (ctx?.incognito || user.sessionCredential?.purpose!=="hook" || user.sessionCredential.sessionId!==sid)
+      throw new HttpError(403,"이 세션의 실행 훅에서만 안내 전달을 확인할 수 있습니다.");
+    const ids=await requireSessionAssetAccess(user,sid);
+    const session=await sessionAssetsFor(user,sid);
+    if (!session || session.ended) throw new HttpError(403,"현재 대화를 확인할 수 없습니다.");
+    const replies=new Map(parsed.data.deliveries.map(d=>[d.app_id,d.delivery]));
+    const rows=(await listAttachedApps(sid)).filter(r=>replies.has(r.app_id) && (!ids || ids.includes(r.app_id))
+      && instructionsSelected(session,r.app_id));
+    const apps=await describeAll(rows,viewerOf(user),session);
+    const verified=apps.flatMap(a=>typeof a.delivery==="string" && typeof a.app_id==="string" &&
+      typeof a.attached_at==="string" && replies.get(a.app_id)===a.delivery ?
+      [{app_id:a.app_id,attached_at:a.attached_at,delivery:a.delivery}] : []);
+    return {recorded:await markInstructions(session,me(user),verified)};
+  },
+};
+
+export const sessionAppsCapabilities: Capability[] = [sessionApps, instructionsApplied, sessionAppAttach, sessionAppDetach, sessionCatalog];

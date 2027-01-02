@@ -269,7 +269,7 @@ export async function secretAskPut(userId: string, input: Record<string, unknown
     const shown = String((ask as { db_host?: unknown } | null)?.db_host ?? "");
     const nowHost = await d.dbSourceHost(target.db_source).catch(() => null);
     if (!shown || !nowHost || shown !== nowHost) {
-      throw new HttpError(409, "이 DB 소스의 접속 주소가 요청한 뒤에 바뀌었거나 소스가 없습니다 — 비밀번호를 저장하지 않았습니다. 비밀번호를 다시 요청해 주세요");
+      throw new HttpError(409, "비밀번호를 저장하지 않았습니다. 요청한 뒤에 이 데이터베이스의 접속 주소가 바뀌었거나 등록이 지워졌습니다. 비밀번호를 다시 요청해 주세요.");
     }
     //  값은 **카드가 보여 준 호스트(shown)** 에 묶어 저장한다 — 위의 확인과 이 저장 사이에 소스의 주소가 바뀌어도, 접속은 그 값이 묶인
     //   호스트로만 한다(secret-store.assertBoundHost). 위 확인은 사람에게 바로 알리기 위한 것이고, 새지 않게 막는 것은 이 묶음이다.
@@ -420,7 +420,9 @@ export const secretAskKind: AskKind = {
 
   //  대상 수집기가 사라졌거나 이미 채워졌으면 끝난 일이다 — 다른 길(관리 화면 · 다른 기기)로 값이 들어왔을 수 있다.
   async stillOpen(ask, who) {
-    const p = ask.payload as LivAskLike;
+    // 다른 화면에서 저장한 시각은 DB가 매긴다. 요청도 같은 시계로 비교해 원격 DB의 시차에 영향받지 않는다.
+    const payload = ask.payload as LivAskLike;
+    const p = ask.created_at ? { ...payload, at: ask.created_at } : payload;
     if (p.target === "db_source") {
       //  같은 소스를 다른 세션에서 물어 이미 받았으면 끝난 일이다(요청 뒤에 채워졌을 때만 — 본인 금고와 같은 규칙).
       const { dbSourcePasswordSlot } = await import("../../db/source-password.js");

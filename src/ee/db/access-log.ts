@@ -12,6 +12,7 @@
 //
 //  subject_keys(조회 대상 식별자): 관리자가 org_db_subject_key 로 지정한 '서로게이트 키 컬럼'(고객ID 등)의
 //  반환값만 상한부 수집한다 — 감사로그 자체가 PII 저장소가 되지 않게 민감 원값 컬럼은 지정하지 않는 운영 규약.
+import { dataStores } from "../../db/data-stores.js";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
@@ -144,7 +145,7 @@ export async function writeAccessRow(client: Queryable, rec: DbAccessRecord, atI
     const last = await client.query("SELECT row_hash FROM db_access_log ORDER BY id DESC LIMIT 1");
     const prev = (last.rows[0]?.row_hash as string | undefined) ?? GENESIS;
     const rowHash = computeRowHash(prev, f);
-    await client.query(
+    await dataStores.connect(client).query(
       `INSERT INTO db_access_log(at, user_id, token_hash_prefix, harness, op, source, sql, tables,
          masked_columns, unmasked_columns, grant_ids, subject_keys, row_count, duration_ms, ok, error, prev_hash, row_hash)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17,$18)`,

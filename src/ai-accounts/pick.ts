@@ -36,6 +36,7 @@ export interface PickAsk {
   asker: Asker;
   agentKey: string | null;
   provider: Provider;
+  autoPersonal?: boolean;
   scheduleBy?: string | null;
   place?: Ask["place"];
   usable?: Ask["usable"];
@@ -60,7 +61,10 @@ export interface AccountPicker {
 export const primaryLogins = (memberId: string): Account[] => (["anthropic", "openai"] as const).map((provider) => ({ kind: "login", provider, id: memberId }));
 const listed = (r: AccountRow, ref: string | null = null): Listed => ({ kind: r.kind, provider: r.provider, id: r.id, owner: r.owner, ref });
 
-export function createPicker(d: PickDeps): AccountPicker {
+type PoolDeps = Pick<PickDeps, "workspaceRows" | "ownedRows" | "assignedRows" | "oldChoice" | "keysSetting" | "activeHuman" | "seatOn" | "workspaceKey">;
+
+/** 실행과 사전 검사에서 같은 후보군을 만든다. 로그인 상태 조회·실행 계정 선택에 의존하지 않는다. */
+export function createPoolReader(d: PoolDeps): AccountPicker["pools"] {
   /** 그 사람의 계정 — 정한 차례대로. 차례를 정하지 않은 것은 뒤에 선다. */
   async function mineOf(memberId: string): Promise<Listed[]> {
     if (!(await d.activeHuman(memberId))) return [];
@@ -93,6 +97,12 @@ export function createPicker(d: PickDeps): AccountPicker {
     return { pools: { mine, assigned, workspace }, keys: set ?? !old };
   }
 
+  return pools;
+}
+
+export function createPicker(d: PickDeps): AccountPicker {
+  const pools = createPoolReader(d);
+
   async function state(c: Candidate): Promise<AccountState> {
     const a = c.account, block = await d.block(a);
     if (a.kind === "key") {
@@ -107,7 +117,7 @@ export function createPicker(d: PickDeps): AccountPicker {
     return { present: now === null ? null : true, changed: now !== null && now !== c.ref, ...block };
   }
 
-  const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, scheduleBy: q.scheduleBy ?? null, place: q.place ?? null, ...(q.usable ? { usable: q.usable } : {}) });
+  const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, ...(q.autoPersonal ? { autoPersonal: true } : {}), scheduleBy: q.scheduleBy ?? null, place: q.place ?? null, ...(q.usable ? { usable: q.usable } : {}) });
   const listedAs = async (a: Account, q: PickAsk): Promise<Candidate | null> => {
     const { pools: p, keys } = await pools(q);
     return candidates(p, askOf(q, keys)).find((c) => accountId(c.account) === accountId(a)) ?? null;

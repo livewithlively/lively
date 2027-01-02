@@ -94,11 +94,11 @@ export async function authorizeFileAccess(p: FilePrincipal, a: FileAddress, op: 
     return;
   }
   //  앱 폴더: 그 앱에 동의한 구성원만 · 읽기만. 맨 위(`apps`)는 목록 자리라 읽기는 통과(목록은 부르는 쪽이 동의한 앱만 남긴다).
-  if (op === "write") throw new HttpError(403, "앱 폴더는 그 앱이 씁니다 — 사람과 AI 는 보고 내려받기만 할 수 있습니다(세션에서는 앱을 붙여 .lively/apps/<앱>/ 에서 고칩니다)");
+  if (op === "write") throw new HttpError(403, "앱 폴더의 파일은 그 앱만 바꿀 수 있습니다. 여기서는 보거나 내려받을 수만 있습니다.");
   if (!app) return;
   await usableApp(app.app, p, deps);
   if (!(await deps.getGrant(app.app, p.member))) {
-    throw new HttpError(403, `앱 '${app.app}' 에 동의하지 않아 그 앱 폴더를 볼 수 없습니다 — 앱을 열어 동의하면 볼 수 있습니다`);
+    throw new HttpError(403, `${app.app} 앱의 사용에 동의한 사람만 이 앱 폴더를 볼 수 있습니다. 앱을 열어 동의해 주세요.`);
   }
 }
 
@@ -106,7 +106,7 @@ export async function authorizeFileAccess(p: FilePrincipal, a: FileAddress, op: 
 export function assertWritableTarget(a: FileAddress): void {
   const app = appOfAddress(a);
   if (a.root === "shared" ? !a.rel : !app || !app.rest) {
-    throw new HttpError(400, `${formatAddress(a)} 은(는) 파일 경로가 아닙니다 — 올릴 파일 이름까지 적어 주세요`);
+    throw new HttpError(400, `파일 이름이 없는 경로입니다: ${formatAddress(a)}. 올릴 파일 이름까지 입력해 주세요.`);
   }
 }
 

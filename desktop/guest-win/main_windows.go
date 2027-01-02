@@ -146,7 +146,9 @@ func run() {
 	}
 	ctlListener, filesListener := listen(controlSocket), listen(filesSocket)
 
-	qemu := exec.Command(sandboxIn(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu)), spec.Sandbox), spec.args()...)
+	// 이미지의 원본으로 켜게 되면 빈 쪽을 반환할 윈도우 구현이 없다.
+	exe := sandboxIn(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu)), spec.Sandbox)
+	qemu := exec.Command(exe, spec.args(filepath.Base(exe) == sandboxName)...)
 	qemu.Dir, qemu.Env = spec.Root, childEnv()
 	qemu.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS}
 	tail := &lastLines{}

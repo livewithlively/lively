@@ -7,6 +7,7 @@
 //   `box-<slug>-<8hex>`)를 쓴다. 둘을 잇는 다리가 `org_session_state.claude_session_id` 뿐이다.
 //   다리가 없으면(그 매핑이 안 남은 옛 세션) 작업 기록을 못 찾는다 — 그때는 **빈 목록**을 돌려주고
 //   화면이 "찾지 못했다"고 말하게 한다. 추측으로 남의 작업을 끌어오지 않는다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { auditOrgContent } from "./content-audit.js";
 
@@ -168,7 +169,7 @@ export async function sessionFootprint(nodeId: string, sessionId: string, owner?
 //  "지웠는데 본문이 감사 테이블에 그대로"가 되어 파기 요구의 답이 못 된다 — 그 사이가 이것이다.
 async function blankAuditSnapshots(client: { query: (sql: string, p: unknown[]) => Promise<unknown> }, entity: string, keys: string[]): Promise<void> {
   if (!keys.length) return;
-  await client.query(
+  await dataStores.auth(client).query(
     `UPDATE org_content_audit SET before = NULL, after = NULL
       WHERE entity = $1 AND entity_key = ANY($2) AND (before IS NOT NULL OR after IS NOT NULL)`,
     [entity, keys]);
@@ -211,7 +212,7 @@ export async function purgeFootprint(
     if (pIds.length) {
       const f = await client.query(`SELECT folder FROM project WHERE id = ANY($1) AND folder IS NOT NULL`, [pIds]);
       out.project_folders = f.rows.map((r) => String(r.folder)).filter(Boolean);
-      const r = await client.query(`DELETE FROM project WHERE id = ANY($1)`, [pIds]);
+      const r = await dataStores.projects(client).query(`DELETE FROM project WHERE id = ANY($1)`, [pIds]);
       out.projects_deleted = r.rowCount ?? 0;
       await blankAuditSnapshots(client, "project", pIds.map((n) => String(n)));
       for (const id of pIds) await auditOrgContent("project", String(id), "delete", null, null, ctx);
@@ -219,7 +220,7 @@ export async function purgeFootprint(
 
     // 목록을 읽은 뒤 지식에 연결된 자료는 보존한다. 실제로 지운 행만 감사 기록에 반영한다.
     if (sIds.length) {
-      const r = await client.query(
+      const r = await dataStores.brain(client).query(
         `DELETE FROM source s WHERE s.id = ANY($1)
            AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)
          RETURNING s.id`, [sIds]);
@@ -232,7 +233,7 @@ export async function purgeFootprint(
     // 태스크 완전 삭제(#1850 P4) — 살아남는 프로젝트 안의 것만 온다(발자국이 그렇게 모은다).
     //   ⚠ level='project' 는 여기로 절대 안 지운다. 하위(subtask)는 FK CASCADE.
     if (tIds.length) {
-      const r = await client.query(`DELETE FROM project WHERE id = ANY($1) AND level <> 'project'`, [tIds]);
+      const r = await dataStores.projects(client).query(`DELETE FROM project WHERE id = ANY($1) AND level <> 'project'`, [tIds]);
       out.tasks_deleted = r.rowCount ?? 0;
       await blankAuditSnapshots(client, "project", tIds.map((n) => String(n)));
       for (const id of tIds) await auditOrgContent("project", String(id), "delete", null, null, ctx);
@@ -241,7 +242,7 @@ export async function purgeFootprint(
     // 카테고리 완전 삭제(#1850 P4) — 지우기 직전에 **빈 분류인지 다시 확인**한다(발자국 조회와 지금 사이에
     //   누가 지식을 물렸을 수 있다). 물려 있으면 그 카테고리는 건너뛴다 — 분류는 조직의 뼈대다.
     if (cIds.length) {
-      const r = await client.query(
+      const r = await dataStores.brain(client).query(
         `DELETE FROM category c WHERE c.id = ANY($1)
            AND NOT EXISTS (SELECT 1 FROM knowledge_category kc WHERE kc.category_id = c.id)
          RETURNING c.id, c.key`, [cIds]);
@@ -255,7 +256,7 @@ export async function purgeFootprint(
     //   tmux 세션 id 로 전부 지운다 — 이 id 는 박스 세션 하나에 고정이고, 같은 박스에서 이어진 옛 대화의 기록도
     //   '이 세션의 기록'이다(#1850 P4 검토 후 유지).
     if (sel.activities && tmuxSessionId) {
-      const r = await client.query(`DELETE FROM activity WHERE session_id = $1`, [tmuxSessionId]);
+      const r = await dataStores.projects(client).query(`DELETE FROM activity WHERE session_id = $1`, [tmuxSessionId]);
       out.activities_deleted = r.rowCount ?? 0;
     }
     return out;

@@ -8,6 +8,7 @@
 //
 // ⚠ 소급 삭제는 하지 않는다(#1082 결정): 이번 변경은 '앞으로 쌓이는 인자'를 안 남기는 것이고, 이 prune 은 그와 별개로
 //  '오래된 행'을 지운다. 이미 저장된 인자 본문을 소급 스크럽하는 마이그레이션은 범위 밖(사용자 결정).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 
@@ -28,7 +29,7 @@ export interface QueryablePool {
  */
 export async function pruneCallLog(retentionDays: number, pool: QueryablePool = itemsPool): Promise<number> {
   if (!Number.isFinite(retentionDays) || retentionDays <= 0) return 0;
-  const r = await pool.query(
+  const r = await dataStores.auth(pool).query(
     `DELETE FROM mcp_call_log
       WHERE id IN (SELECT id FROM mcp_call_log
                     WHERE called_at < now() - ($1 || ' days')::interval

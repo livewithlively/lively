@@ -3,7 +3,7 @@
 //  대화록은 sessions.ts 에 있다.
 //  디자인(원준 2026-10-05 «프로젝트 본문 창 참고해서 그 디자인 언어로»): 프로젝트 허브(37-projects-hub.css)의 문법을 따른다 —
 //   카드 16 · 아이콘 타일 · 이름 800 · 26px 알약 칩 · 잉크 세그 · 줄 사이 line-row 하나 · 빈 자리는 tint 상자 · 그림자는 뜬 것에만.
-import { api, el } from './core.js';
+import { api, el, sayNode } from './core.js';
 import { icon } from './v2/icons.js';
 import { requestOpenRoute } from './v2/ctx-registry.js';
 import { EMBEDDED } from './v2/embed.js';
@@ -102,7 +102,8 @@ export function paneHead(name: string, o: { icon?: string; tone?: string; sub?: 
   return { el: el('header', { class: 'shx-ph' }, tile, el('div', { class: 'shx-ph-t' }, title, sub), tools, acts) as HTMLElement, tile, title, sub, tools, acts };
 }
 /** `명령어` 를 역따옴표째 보이지 않고 코드 글자로 쓴다. */
-const withCode = (t: string): Array<HTMLElement | string> => t.split(/`([^`]+)`/).map((s, i) => (i % 2 ? el('code', { text: s }) as HTMLElement : s)).filter((s) => s !== '');
+/** 우리가 쓴 안내 글 — `명령` 은 코드 모양으로, [단추 이름] 은 굵은 글자로. */
+export const withCode = (t: string): Node[] => t.split(/`([^`]+)`/).map((s, i) => (i % 2 ? el('code', { text: s }) as Node : s ? sayNode(s) : null)).filter((s): s is Node => !!s);
 /** 빈 자리 — 타일 · 한 줄 제목 · 설명 · (있으면) 단추. big = 칸 한가운데에 서는 큰 판. */
 export function emptyBox(o: { icon?: string; title: string; text?: string; big?: boolean; action?: HTMLElement | null }): HTMLElement {
   return el('div', { class: 'shx-empty' + (o.big ? ' big' : '') },
@@ -111,7 +112,7 @@ export function emptyBox(o: { icon?: string; title: string; text?: string; big?:
     o.action || null) as HTMLElement;
 }
 /** 실패를 말하는 자리 — 서버가 말한 이유를 그대로. */
-export const errBox = (text: string): HTMLElement => el('div', { class: 'shx-err', role: 'alert' }, ico('alert'), el('span', { text })) as HTMLElement;
+export const errBox = (text: string): HTMLElement => el('div', { class: 'shx-err', role: 'alert' }, ico('alert'), el('span', { say: text })) as HTMLElement;
 /** 받는 동안의 자리 — 줄 모양 뼈대 n 개. */
 export function skelRows(n = 5, cls = ''): HTMLElement {
   return el('div', { class: 'shx-skel' + (cls ? ' ' + cls : ''), 'aria-busy': 'true', 'aria-label': '불러오는 중' },

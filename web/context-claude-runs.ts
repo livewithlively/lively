@@ -86,7 +86,7 @@ export async function renderClaudeRunsScreen(host: HTMLElement): Promise<void> {
   let v: any;
   try { v = await fetchStats(days, 100); }
   catch (e) {
-    replaceKids(body, el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
+    replaceKids(body, el('div', { class: 'card' }, el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const s = v.stats || {}, p = v.policy || {};
@@ -136,7 +136,7 @@ function outcomesCard(s: any): HTMLElement {
       el('span', { class: 'cxcr-bar-p num', text: s.finished ? pct(o.count / s.finished) : '' })));
   }
   if (s.tools?.calls) card.append(el('p', { class: 'admin-hint', text: '도구 호출 ' + fmtNum(s.tools.calls) + '번 중 오류 ' + fmtNum(s.tools.errors || 0) + '번(실행은 성공했어도 앱이 오류를 돌려준 호출).' }));
-  if (s.load_retried) card.append(el('p', { class: 'admin-hint', text: '커넥터가 늦게 붙어 Claude 를 다시 띄운 실행 ' + fmtNum(s.load_retried) + '회(세 번 모두 연결되지 않으면 [커넥터를 불러오지 못함]으로 셉니다).' }));
+  if (s.load_retried) card.append(el('p', { class: 'admin-hint', say: '커넥터가 늦게 붙어 Claude 를 다시 띄운 실행 ' + fmtNum(s.load_retried) + '회(세 번 모두 연결되지 않으면 [커넥터를 불러오지 못함]으로 셉니다).' }));
   return card;
 }
 

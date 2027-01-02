@@ -3,7 +3,8 @@
 import { itemsPool, q } from "../../db/client.js";
 import { isHeadlessLoginHarness } from "../../terminal/headless-login-flow.js";
 import type { TaskRules } from "../../node/task-rules.js";
-import type { DutyTurn } from "../../ai-accounts/duty.js";
+import type { DutyFrom, DutyTurn } from "../../ai-accounts/duty.js";
+import type { NewTask } from "../../node/task-store.js";
 
 // 관리세션 id → 현재 살아있는 tmux 세션 id 로 해소(keep-alive 보장 — 죽었으면 재생성). 세션 주입 잡 공용.
 //  managed 조회 성공이면 ensure 로 tmux 보장, 실패(=관리세션 아님)면 raw tmux session id 로 폴백(후방호환).
@@ -20,9 +21,12 @@ export async function resolveSessionTmux(sessionRef: string): Promise<string> {
 //  규약(단일라인 평탄화·flush 지연·psmux 표면 분기)은 terminal/send-keys 가, 로컬/원격 라우팅은
 //  node/session-inject 가 진다 — 웹 REST(세션 프롬프트 보내기)와 **같은 경로**를 타게 하려는 것이다.
 //  종전엔 이 함수가 tmux 를 직접 execFile 해서 게이트웨이 로컬 세션에만 닿았다.
-export async function injectToSession(sessionId: string, text: string): Promise<void> {
-  const { injectPrompt } = await import("../../node/session-inject.js");
-  await injectPrompt(sessionId, text);
+export async function injectToSession(sessionId:string,text:string) {
+  const { injectPrompt }=await import("../../node/session-inject.js");
+  const { deliverScheduled, scheduledSeat }=await import("../../agent-runtime/dispatched-turn.js");
+  const seat=await scheduledSeat(sessionId);
+  // 확인한 위치를 고정한다. 빈 문자열은 중앙으로 보내라는 뜻이고 미지정하면 같은 번호를 다시 검색한다.
+  return deliverScheduled(seat,text,message=>injectPrompt(sessionId,message,{nodeId:seat.node ?? "",harness:seat.harness}));
 }
 
 // 헤드리스 실행 신원(의뢰자) 해소 — params.requester 우선, 없으면 잡 created_by 폴백. D1(의뢰자 시트) — 그 멤버의 클로드 로그인/프로필로 과금·귀속.
@@ -80,8 +84,8 @@ async function defaultWorkspaceRunner(): Promise<string | null> {
 export const HEADLESS_REQUESTER_MISSING = { status: "error" as const, summary: { error: "실행 멤버 미설정 — 워크스페이스 실행 멤버(context_job_policy.runner_member)를 정하거나, params.requester(멤버 id)를 지정하거나, 로그인 상태로 잡을 다시 저장해 created_by 를 남기세요." } };
 
 // #1101/#4008 헤드리스 실행 모델·추론강도 — 설정(증류기·분류기·관리기 행) 우선, 없으면 잡 params.
-//  ⚠ **여기서 플래그로 굳히지 않는다.** 하네스마다 모델 이름이 완전히 다르므로(opus ↔ gpt-5.6-sol ↔
-//   gemini-3.8-flash-high), 어느 CLI 로 돌지 정해지기 전에 값을 확정하면 그 값이 맞는지 판단할 수가 없다.
+//  ⚠ **여기서 플래그로 굳히지 않는다.** 하네스마다 모델 이름이 완전히 다르므로(opus ↔ gpt-sol ↔
+//   gemini-hydrogen-high), 어느 CLI 로 돌지 정해지기 전에 값을 확정하면 그 값이 맞는지 판단할 수가 없다.
 //   종전엔 여기서 `{"--model": v}` 를 만들어 넘겼고, 하네스가 그 모델을 모르면 harnessFlagArgs 가 **조용히
 //   버려** `--model` 없이 실행됐다 — 그게 곧 «CLI 계정 기본 모델»(claude 는 fable)이고, 무인 배치가 가장
 //   비싼 모델로 도는 결말이었다(원준님 2026-09-16: 증류가 페이블로 돌아 토큰이 다 빨렸다).
@@ -118,7 +122,7 @@ async function canContinue(t: { requester: string; requester_session: string; ha
 //  (`claude -p` · `codex exec` … — 빈 컨텍스트)으로 수행한다. agent_headless·map_unmapped_headless·classify_knowledge_headless 공용.
 //  실행 하네스(#1884): 명시(o.harness) > 의뢰자가 로그인한 하네스(그 사람이 고른 기본 AI → claude) > claude. 종전엔 org_task.harness 를 안 써
 //   DB 기본 'claude' 고정이었고, codex 로만 로그인한 의뢰자의 잡이 전부 자격 없는 claude -p 로 떠서 무출력 stall 로 죽었다.
-//  러너(node/tasks.ts)·결과수집·노드분산(중앙 내장 노드 포함)은 위탁 시스템을 그대로 재사용.
+//  띄우기·결과수집·노드분산(중앙 내장 노드 포함)은 위탁 시스템을 그대로 재사용.
 //  왜 헤드리스: 상시세션은 컨텍스트 관성(옛 should 로 판단 — classify-knowledge-stale-session-inertia)이 있어 should 갱신
 //   직후 재분류 같은 작업에서 갱신을 통째로 무시한다. 헤드리스는 매번 fresh 라 매 배치 최신 SoT 대비 판단이 정합적.
 //  과금: 구독 크레딧(F5 실측 2026-07-15 — claude -p 가 공유 ~/.claude OAuth 로 실행, ANTHROPIC_API_KEY 부재 → 별도 API 과금 아님).
@@ -129,19 +133,30 @@ async function canContinue(t: { requester: string; requester_session: string; ha
 //   비었거나 그 하네스가 모르는 값이면 그 하네스의 자동화 기본값으로 간다(catalog.AUTOMATION_DEFAULTS).
 //   종전(flags 를 통째로 받던 시절)엔 여기에 이미 굳은 `--model` 이 들어와, 하네스가 모르면 조용히 버려지고
 //   CLI 계정 기본(=가장 비싼 모델)으로 돌았다. 그 자리를 닫는 것이 이 함수의 새 책임이다.
-export async function enqueueHeadlessTask(o: { prompt: string; requester: string; jobId: string; repo?: string | null; harness?: string | null; model?: string | null; effort?: string | null; extra?: Record<string, unknown>; marker?: string; nodePref?: string | null;
+/** 헤드리스로 맡길 일 하나. */
+export interface HeadlessWork {
+  prompt: string; requester: string; jobId: string; repo?: string | null; harness?: string | null; model?: string | null; effort?: string | null; extra?: Record<string, unknown>; marker?: string; nodePref?: string | null;
   // #5235 — 같은 일을 다른 잡도 낼 수 있을 때 그 잡들의 표식. 이 중 하나라도 대기·실행 중이면 건너뛴다(marker 는 늘 본다).
   guardMarkers?: string[];
   // #4012 T3 — 실행 프로필. 'context' = 기본 제공 맥락 잡(증류·분류·관리) — 샌드박스 op 가 있는 박스에서는 중앙 샌드박스로만 간다.
-  execProfile?: string | null;
+  execProfile?: "context" | null;
   // #6744 — 이 위탁의 판에 거는 규칙(도구 목록 · 실행 인자 · 저장 규약). 작업 행에 그대로 적힌다(node/task-rules.ts).
   runRules?: TaskRules | null;
   // #6830 — 이 업무를 맡은 에이전트. 이 에이전트에 할당된 계정 → 워크스페이스 계정 → 의뢰자의 로그인 차례로 돈다(ai-accounts/duty.ts).
   //  정리 업무가 아닌 정기 작업은 비워 두면 기본 에이전트가 맡는다. null 은 «적지 않는다» 다.
   agentKey?: string | null;
+  agentBinding?: "schedule" | "collect";
   // #6830 — 이 위탁의 시간 상한(초). 비우면 위탁의 기본값(60분)이다.
   timeoutSec?: number;
-}): Promise<{ status: string; summary: unknown }> {
+}
+type Stopped = { status: string; summary: unknown };
+
+/**
+ * 이 위탁을 지금 맡길 수 있는지와 무엇으로 돌지를 정한다. 접수하지 않는다 — 접수(enqueueHeadlessTask)와 모의 실행(agent-runtime/delegate-preview)이 같은 답을 쓴다.
+ *  dry = 모의 실행이다. 로그인을 확인하려고 세션을 열거나, 이어서 쓸 계정의 토큰을 빌리거나, 멈췄다고 알리지 않는다. 그래서 모르게 된 것은 unknown 에 적는다.
+ */
+export async function headlessTask(o: HeadlessWork, dry = false): Promise<
+  { stop: Stopped; busy?: true } | { input: NewTask; harness: string; run: ReturnType<typeof import("../../terminal/catalog.js").automationFlags>; from?: DutyFrom; unknown: string[] }> {
   // 중첩 방지 마커 — 기본은 잡 단위(cron:<job>). #1289 증류기처럼 한 잡이 여러 배치를 병렬 접수하면 배치별로 갈라
   //  넘긴다(cron:<job>#<key>) — 안 그러면 첫 배치가 나머지를 전부 '진행 중'으로 막는다.
   const marker = o.marker || "cron:" + o.jobId;
@@ -151,11 +166,11 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
     const inflight = await q(itemsPool,
       `SELECT id, status FROM org_task WHERE requester_session = ANY($1::text[]) AND status IN ('queued','running') ORDER BY id DESC LIMIT 1`,
       [[marker, ...(o.guardMarkers ?? [])]]);
-    if (inflight.length) return { status: "ok", summary: { skipped: "이전 실행 아직 진행 중", task_id: inflight[0].id, task_status: inflight[0].status, ...extra } };
+    if (inflight.length) return { busy: true, stop: { status: "ok", summary: { skipped: "이전 실행 아직 진행 중", task_id: inflight[0].id, task_status: inflight[0].status, ...extra } } };
   } catch { /* org_task 부재 등 — 계속 진행(생성 시점에 다시 실패하면 그때 보고) */ }
 
-  const { createTask } = await import("../../node/task-store.js");
-  const { resolveHeadlessHarness, resolveSandboxHarness } = await import("../../node/headless-harness.js");
+  const unknown: string[] = [];
+  const { resolveHeadlessHarness, resolveSandboxHarness, savedLogins } = await import("../../node/headless-harness.js");
   const { isContextJob, sandboxAvailable } = await import("../../node/sandbox-task.js");
 
   // 실행 하네스(#1884) — 명시가 무효(헤드리스 불가)면 접수하지 않고 잡 결과로 말한다. 로그인 프로브 실패는 안에서 claude 로 접는다.
@@ -168,23 +183,24 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   //   로그인한 계정이 하나도 없으면(connect) 아래 종전 길이 의뢰자에게 연결을 부탁한다. 고르다 실패해도 종전 길로 간다.
   const wants = isHeadlessLoginHarness(o.harness?.trim() ?? "") ? o.harness!.trim() as "claude" | "codex" : null;
   let turn: DutyTurn | null = null;
-  if (sandboxed && (wants || !o.harness?.trim())) {
+  if (!dry && sandboxed && (wants || !o.harness?.trim())) {
     try { turn = await (await import("../../ai-accounts/duty-live.js")).takeDutyTurn({ runner: o.requester, agentKey: o.agentKey ?? null, harness: wants }); }
     catch (e) { (await import("../../log.js")).logger.warn({ e: (e as Error)?.message, requester: o.requester }, "정리 업무의 AI 계정을 고르지 못했다 — 의뢰자의 자격으로 접수한다"); }
   }
   if (turn?.do === "wait") {
     const { stop } = turn, skipped = stop.code === "limit_reached" ? "실행 계정 사용 한도 소진 — 풀릴 때까지 대기" : stop.plan ? "쓸 수 있는 AI 계정이 없습니다. 구독이 끝났거나, 결제가 밀렸거나, 조직에서 사용을 끈 계정이 있습니다" : stop.code === "login_required" ? "쓸 수 있는 AI 계정의 로그인이 모두 풀렸습니다 — 다시 로그인하면 이어서 돕니다" : "AI 계정의 토큰을 새로 받는 중 — 다음 차례에 이어서 돕니다";
-    return { status: "ok", summary: { skipped, ...(stop.until ? { hold_until: new Date(stop.until).toISOString() } : {}), requester: o.requester, ...extra } };
+    return { stop: { status: "ok", summary: { skipped, ...(stop.until ? { hold_until: new Date(stop.until).toISOString() } : {}), requester: o.requester, ...extra } } };
   }
   const account = turn?.do === "run" ? turn : null;
-  //  맡은 에이전트를 적는다. 샌드박스에서 의뢰자의 자격으로 도는 정리 업무에는 적지 않는다.
-  const agentKey = context ? (account || !sandboxed ? o.agentKey ?? null : null) : o.agentKey !== undefined ? o.agentKey : await (await import("../../v6/record/task-agent.js")).agentOfTask({ requester: o.requester, session: null });
+  // 수집 담당은 격리 실행의 계정 선택과 독립적이다. 담당 연결이 없는 기존 개인 정리는 그대로 유지한다.
+  const agentKey = context ? (o.agentBinding === "collect" || account || !sandboxed ? o.agentKey ?? null : null) : o.agentKey !== undefined ? o.agentKey : await (await import("../../v6/record/task-agent.js")).agentOfTask({ requester: o.requester, session: null });
   let harness: string;
+  const seen = dry ? savedLogins(() => unknown.push("AI 로그인을 확인하지 못해 Claude Code로 가정했습니다. 실행할 때 다시 확인합니다.")) : undefined;
   try {
     harness = account ? account.harness : sandboxed
       ? await resolveSandboxHarness(o.requester, o.harness ?? null)
-      : await resolveHeadlessHarness(o.requester, o.harness ?? null, context);
-  } catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), requester: o.requester, ...extra } }; }
+      : await resolveHeadlessHarness(o.requester, o.harness ?? null, context, seen);
+  } catch (e) { return { stop: { status: "error", summary: { error: (e as Error)?.message ?? String(e), requester: o.requester, ...extra } } }; }
 
   // 한도 소진 쉬기(#5160) — 이 계정(의뢰자×하네스)의 마지막 배치가 사용 한도로 죽었으면 풀릴 때까지 내지 않는다.
   //  종전엔 2~3초 만에 죽을 배치를 매 주기 다시 내서 하루 413건이 실패로 쌓였다(왜 다른 장치가 못 잡는지는 quota-hold.ts 머리말).
@@ -193,16 +209,17 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   //  연결된 다른 AI 로 넘어갈 수 있으면 위에서 이미 넘어갔다(#6657) — 여기 걸리는 것은 넘어갈 곳이 없거나 AI 를 명시한 일이다.
   //  #6830 — 샌드박스 밖에서 도는 위탁은 한도에 걸리면 같은 컴퓨터에서 다음 AI 계정으로 이어진다(node/task-scheduler). 이을 계정이 있으면 쉬지 않는다.
   //   컴퓨터를 정하지 않은 정리 업무는 중앙에서 본다. 거기에 이을 계정이 있으면 거기서 돌게 정한다 — 다른 컴퓨터에서는 그 계정을 쓰지 못할 수 있다.
-  const { tryAssignNow, CENTRAL_NODE_ID, capCentral } = await import("../../node/task-scheduler.js");
+  const { CENTRAL_NODE_ID, capCentral } = await import("../../node/task-scheduler.js");
   let node = o.nodePref ?? null;
   try {
     if (!account && isHeadlessLoginHarness(harness)) {
       const { readLimits } = await import("../../org/credentials/headless-choice.js");
       const { limit, hold } = (await readLimits(o.requester, context))[harness];
-      if (hold && limit) {
+      if (hold && limit && dry) unknown.push("이 AI 계정은 사용 한도에 도달했습니다. 이어서 쓸 계정이 있는지는 실행할 때 확인합니다. 없으면 한도가 풀릴 때까지 실행하지 않습니다.");
+      else if (hold && limit) {
         const at = sandboxed ? null : node ?? (context && capCentral() > 0 ? CENTRAL_NODE_ID : null);
         if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: agentKey, timeout_sec: o.timeoutSec ?? 3600 }, at))) {
-          return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
+          return { stop: { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } } };
         }
         node = at;
       }
@@ -218,10 +235,19 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   const { automationFlags } = await import("../../terminal/catalog.js");
   const run = automationFlags(harness, { model: o.model, effort: o.effort });
 
-  let task: Awaited<ReturnType<typeof createTask>>;
   // nodePref(#1881) — 잡이 실행 위치를 고정할 수 있다(예: node="central" = 게이트웨이 박스에서).
   //  기본은 미지정(스케줄러 자유 배정 — 오프로드 취지). matchNode 가 node_pref 있으면 그 노드만 후보로 삼는다.
-  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey, timeoutSec: o.timeoutSec }); }
+  return { input: { requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey, agentBinding: o.agentBinding, timeoutSec: o.timeoutSec },
+    harness, run, ...(account ? { from: account.from } : {}), unknown };
+}
+
+export async function enqueueHeadlessTask(o: HeadlessWork): Promise<Stopped> {
+  const next = await headlessTask(o);
+  if ("stop" in next) return next.stop;
+  const { input, harness, run, from } = next, extra = o.extra ?? {};
+  const [{ createTask }, { tryAssignNow }] = await Promise.all([import("../../node/task-store.js"), import("../../node/task-scheduler.js")]);
+  let task: Awaited<ReturnType<typeof createTask>>;
+  try { task = await createTask(input); }
   catch (e) { return { status: "error", summary: { error: "위탁 태스크 생성 실패: " + ((e as Error)?.message ?? String(e)), requester: o.requester, harness } }; }
 
   // 요청→즉답: 지금 배치 가능한지 그 자리에서 판정(위탁 스케줄러 tick 을 안 기다림). 안 되면 큐에 남겨 상한 내 재시도(중첩가드가 pileup 차단).
@@ -231,7 +257,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
 
   //  model·effort 를 요약에 싣는다(#4008) — 종전엔 **무엇으로 돌았는지 어디에도 안 남아서**, 증류가 몇 주째
   //   가장 비싼 모델로 돌고 있는 것을 청구서를 보고서야 알았다. 관측이 없으면 같은 사고가 또 조용히 난다.
-  const ran = { harness, model: run.flags["--model"] ?? null, effort: run.flags["--effort"] ?? null, ...(account ? { account_from: account.from } : {}),
+  const ran = { harness, model: run.flags["--model"] ?? null, effort: run.flags["--effort"] ?? null, ...(from ? { account_from: from } : {}),
     ...(run.dropped.length ? { ignored_settings: run.dropped } : {}) };
   // 미배정을 무엇으로 적을까(#3994 T5 · #968) — **자리 부족만 정상**이고 나머지는 실패다.
   //  종전엔 전부 ok 였다: 후보가 하나도 없어 10분 뒤 죽을 배치도 «정상 접수» 로 기록돼, 크론 화면도

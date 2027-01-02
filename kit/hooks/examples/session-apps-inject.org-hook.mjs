@@ -111,7 +111,7 @@ function readFlag(flag) {
   const raw = (j.ids && typeof j.ids === "object" && !Array.isArray(j.ids)) ? j.ids : j;
   const ids = {};
   for (const [id, v] of Object.entries(raw)) {
-    if (v && typeof v === "object") ids[id] = { title: String(v.title ?? id), version_no: Number.isInteger(Number(v.version_no)) && v.version_no != null ? Number(v.version_no) : null };
+    if (v && typeof v === "object") ids[id] = { title: String(v.title ?? id), version_no: Number.isInteger(Number(v.version_no)) && v.version_no != null ? Number(v.version_no) : null, delivery: typeof v.delivery === "string" ? v.delivery : "" };
     else ids[id] = { title: String(v ?? id), version_no: null };
   }
   const isNew = raw !== j;
@@ -158,6 +158,7 @@ function readFlag(flag) {
   }
   if (!apps) return;                               // 판정 불가 — 마지막으로 알린 상태(턴 수 포함)를 그대로 둔다
 
+  apps = apps.filter(a => a && a.usable !== false);
   const flag = path.join(FLAG_DIR, `${sid}.apps.json`);
   const st = readFlag(flag);
   const prev = st.ids;
@@ -165,8 +166,8 @@ function readFlag(flag) {
   if (!apps.length && !Object.keys(prev).length) return;
 
   const verOf = (a) => (Number.isInteger(Number(a.version_no)) && a.version_no != null ? Number(a.version_no) : null);
-  const next = Object.fromEntries(apps.map((a) => [String(a.app_id), { title: String(a.title || a.app_id), version_no: verOf(a) }]));
-  const sig = (ids) => Object.keys(ids).sort().map((id) => `${id}@${ids[id].version_no ?? "-"}`).join(",");
+  const next = Object.fromEntries(apps.map((a) => [String(a.app_id), { title: String(a.title || a.app_id), version_no: verOf(a), delivery: typeof a.delivery === "string" ? a.delivery : "" }]));
+  const sig = (ids) => Object.keys(ids).sort().map((id) => `${id}@${ids[id].version_no ?? "-"}@${ids[id].delivery || ""}`).join(",");
   const sameIds = Object.keys(prev).sort().join(",") === Object.keys(next).sort().join(",");
   const same = sameIds && sig(prev) === sig(next);          // 같은 앱이라도 판이 바뀌었으면 «바뀜» — 지침도 그 판의 것이다
   const turns = st.turns + 1;
@@ -191,12 +192,12 @@ function readFlag(flag) {
     if (!sameIds) {
       lines.push("[라이블리 — 이 세션에 붙은 앱이 바뀌었습니다]");
       lines.push("사람이 이 세션 오른쪽에 앱을 붙여 두었습니다. 사람도 같은 앱 화면을 보고 있습니다:");
-    } else if (!same) {
+    } else if (!same && rev.length) {
       lines.push("[라이블리 — 붙은 앱이 새 판으로 바뀌었습니다]");
       lines.push(`앱이 고쳐져 새 판이 서빙됩니다(${rev.join(", ")}). 아래 지침도 그 판의 것입니다. 붙어 있는 앱:`);
     } else {
       lines.push("[라이블리 — 붙은 앱 다시 알림]");
-      lines.push(fromApp
+      lines.push(!same ? "앱 연결이나 적용할 안내가 바뀌었습니다." : fromApp
         ? "방금 들어온 글은 사람이 친 것이 아니라 이 세션에 붙은 앱이 보낸 것입니다. 붙어 있는 앱:"
         : "대화가 길어져 다시 알립니다. 이 세션에는 아래 앱이 붙어 있고, 사람도 같은 앱 화면을 보고 있습니다:");
     }
@@ -209,7 +210,21 @@ function readFlag(flag) {
   }
   if (gone.length) lines.push(`${apps.length ? "" : "[라이블리] "}이 세션에서 ${gone.join(", ")} 이(가) 떨어졌습니다 — 이제 그 앱의 테이블은 쓸 수 없습니다(앱의 데이터는 남아 있습니다).`);
   if (!lines.length) return;
-  process.stdout.write(JSON.stringify({
+  await new Promise(resolve => process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join("\n") + "\n" },
-  }) + "\n");
+  }) + "\n", resolve));
+  // 출력한 안내의 판만 보낸다. 지침·질문·기억은 보내지 않고 회신 실패가 입력을 막지 않게 한다.
+  const deliveries = apps.filter(a => a.instructions && typeof a.delivery === "string" && /^[a-f0-9]{64}$/.test(a.delivery))
+    .map(a => ({ app_id: a.app_id, delivery: a.delivery }));
+  if (deliveries.length) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 450);
+    try {
+      await fetch(`${base}/api/ui/terminal/sessions/${encodeURIComponent(sid)}/apps/instructions`, {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        signal: ctl.signal, body: JSON.stringify({ deliveries }),
+      });
+    } catch { /* 안내를 출력했지만 확인되지 않으면 속성에서는 미확인으로 남긴다. */ }
+    finally { clearTimeout(t); }
+  }
 })().then(() => process.exit(0)).catch(() => process.exit(0));

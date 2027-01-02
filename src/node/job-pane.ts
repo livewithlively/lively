@@ -8,9 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_DIR_ENV, JOB_HARNESS_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV } from "../agent-jobs/runner.js";
 import { tmux } from "../terminal/tmux-exec.js";
-import { PANE_LOCALE, seatArgv } from "../terminal/catalog.js";
-import { winLaunchFs } from "../terminal/sessions.js";
-import { resolveWinLaunchArgv } from "../terminal/win-launch.js";
+import { PANE_LOCALE, paneLaunchArgv, seatArgv } from "../terminal/catalog.js";
+import { resolveWinLaunchArgv, winLaunchFs } from "../terminal/win-launch.js";
 import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
 
 export interface JobPaneInput {
@@ -93,8 +92,8 @@ export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Pr
   const args = ["new-session", "-d", "-s", i.sessionId, "-x", "200", "-y", "50", "-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`,
     //  사람의 작업 세션이 아니다 — 사람 세션만 보는 훅 · 이름 짓기가 스스로 비켜선다(모르는 값은 사람으로 읽히므로 있는 값만 쓴다 — sessions/session-kind).
     "-e", `${SESSION_KIND_ENV}=task`, "-e", `${JOB_SESSION_ENV}=${i.sessionId}`, "-c", dir,
-    //  #6704 — 연결이 끊기면 통째로 멈췄다 이을 수 있는 모양으로 띄운다(catalog.seatArgv). 윈도우에는 sh 가 없다.
-    ...((d.platform ?? process.platform) === "win32" ? [d.node, program, conf] : seatArgv(["sh", "-lc", `exec ${q(d.node)} ${q(program)} ${q(conf)}`]))];
+    //  #6704 — 연결이 끊기면 통째로 멈췄다 이을 수 있는 모양으로 띄운다(catalog.seatArgv). 윈도우에는 sh 가 없다(경계 `--` 는 paneLaunchArgv 의 머리말).
+    ...((d.platform ?? process.platform) === "win32" ? paneLaunchArgv([d.node, program, conf], "win32") : seatArgv(["sh", "-lc", `exec ${q(d.node)} ${q(program)} ${q(conf)}`]))];
   try { await d.tmux(args); } catch (e) { await fs.rm(conf, { force: true }).catch(() => undefined); throw e; }
   return { sessionId: i.sessionId, dir };
 }

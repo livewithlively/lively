@@ -8,6 +8,7 @@
 //   ③ 실행 계획·레인 몫만 — R 번호는 사양의 행. 무엇이 나갔는지는 요약 문구가 아니라 **접수된 org_task 행**으로 단언한다.
 //
 //  ⚠ 이 시험은 격리를 위해 켜진 레인을 모두 끄고 활성 자료를 모두 숨겼다가 되돌린다 — DB 이름이 `_test` 로 끝나지 않으면 시작하지 않는다.
+process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다 — 접수된 행만 본다
 const DIST = new URL("../../../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/items/store.js`);
 const { loadBuiltinServers } = await import(`${DIST}/apps/builtin-servers.js`);
@@ -24,7 +25,7 @@ const chk = (n, c, why) => (c ? ok(n) : bad(n, why || ""));
 
 const cronRunNow = cronCapabilities.find((c) => c.name === "cron_run_now");
 const cronRunPlan = cronCapabilities.find((c) => c.name === "cron_run_plan");
-const run = (input) => cronRunNow.handler(input);
+const run = (input) => cronRunNow.handler(input, { userId: `${T}-runner` }, {});
 const plan = (input) => cronRunPlan.handler(input);
 const refused = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
 
@@ -200,6 +201,13 @@ try {
     chk("R1b 기본 기준으로 나갈 자료를 말한다", r.plan.unassigned?.sources === 3 && r.plan.unassigned?.total === 3, JSON.stringify(r.plan));
     chk("R1c 계획은 실행 결과를 말하지 않는다", r.status === undefined && r.summary === undefined, JSON.stringify(r).slice(0, 120));
     chk("R1d 고를 길을 말한다", /lanes_only/.test(String(r.plan.notice)), String(r.plan.notice));
+    const who = r.plan.runs ?? [], at = (key) => who.find((x) => x.distiller === key);
+    chk("R1e 배치마다 누구의 권한으로 무엇이 도는지 말한다", who.length === 2 && [`${T}-lane`, null].every((key) => at(key)?.runner === `${T}-runner` && at(key).by === "ai" && at(key).busy === false), JSON.stringify(who));
+    chk("R1f 비용을 내는 계정의 차례와 결과가 남는 곳을 말한다", /AI 계정/.test(String(r.cost)) && /지식/.test(String(r.plan.recipient)) && r.plan.agent === null, JSON.stringify({ cost: r.cost, to: r.plan.recipient, agent: r.plan.agent }));
+    await itemsPool.query(`INSERT INTO org_task(requester, requester_session, prompt, status) VALUES ($1, $2, '앞선 배치', 'queued')`, [`${T}-runner`, `cron:${JOB}#${T}-lane`]);
+    const held = (await plan({ id: JOB })).plan.runs ?? [];
+    chk("R1g 앞선 배치가 남은 업무는 이번에 나가지 않는다고 말한다", held.find((x) => x.distiller === `${T}-lane`)?.busy === true && held.find((x) => x.distiller === null)?.busy === false, JSON.stringify(held));
+    await itemsPool.query(`DELETE FROM org_task WHERE prompt = '앞선 배치'`);
     chk("R2 접수된 위탁 0건", (await tasks()).length === 0, JSON.stringify(await tasks()));
     const job = (await itemsPool.query(`SELECT last_run_at, last_status FROM org_cron WHERE id=$1`, [JOB])).rows[0];
     chk("R2b 잡 기록이 안 바뀐다", job.last_run_at === null && job.last_status === null, JSON.stringify(job));
@@ -211,12 +219,16 @@ try {
   // R4 — 옵션 없이 돌리면 종전대로 둘 다 나간다. 이게 없으면 아래 R3 의 «없다» 가 무엇을 재는지 모른다(배선 단언).
   {
     await clearRuns();
+    const anonymous = await refused(() => cronRunNow.handler({ id: JOB }));
+    const stranger = await refused(() => cronRunNow.handler({ id: JOB }, { userId: MEMBER }, {}));
+    chk("R4 다른 사람의 실행 계정은 호출할 수 없다", anonymous?.status === 401 && stranger?.status === 403 && !(await tasks()).length);
     await run({ id: JOB });
     const t = await tasks();
     const markers = t.map((x) => x.marker).sort();
     chk("R4 옵션 없이 실행 → 레인 + 기본 기준 배치 둘 다 접수(#1631 그대로)",
       markers.length === 2 && markers[0] === `cron:${JOB}` && markers[1] === `cron:${JOB}#${T}-lane`, JSON.stringify(markers));
     const fallback = t.find((x) => x.marker === `cron:${JOB}`);
+    chk("R4a 실제로 접수된 배치의 의뢰자가 계획에서 말한 사람이다", (await itemsPool.query(`SELECT DISTINCT requester FROM org_task WHERE requester_session LIKE $1`, [`cron:${JOB}%`])).rows.map((x) => x.requester).join() === `${T}-runner`);
     chk("R4b 기본 기준 배치가 맡은 레인 없는 자료를 집었다", freeIds.every((id) => fallback?.prompt.includes(String(id))), String(fallback?.prompt).slice(0, 200));
   }
 

@@ -8,7 +8,7 @@
 // ★ 이 화면의 명제 하나: **개인이냐 팀이냐는 지금 명부에 몇 명인가**다. 그래서 배지·문구가 전부
 //  member_count 에서 나오고, 서버도 같은 값으로 판정한다(kind_effective). 어디에도 "팀으로 바꾸기"
 //  버튼이 없는 이유 — 사람이 들어오는 것이 곧 전환이다.
-import { api, currentWorkspace, el, personName, profileAvatar, state, toast } from '../core.js';
+import { api, currentWorkspace, el, sayInto, personName, profileAvatar, state, toast } from '../core.js';
 import { confirmDialog, copyButton, skeletonRows } from '../ui-primitives.js';
 import { actions, ask, button, copy, dialog, failed, group, input as field, menu, mono, paint, row, select, value } from '../settings-ui.js';   // #6702 전체 설정의 구성원 화면이 쓰는 칸
 import { ctxMenu } from './panes-kit.js';   // ⋯ 메뉴 — 곁칸·프로젝트 행과 같은 부품
@@ -55,7 +55,7 @@ async function refresh(wrap: HTMLElement, slug: string, onChanged?: () => void):
   } catch (e: any) {
     // primary·비구성원은 여기 올 수 있다 — 사유를 그대로 보여 준다(빈 칸보다 낫다).
     wrap.replaceChildren(el('div', { class: 'v2-ws-sec', text: '구성원' }),
-      el('p', { class: 'v2-ws-empty', text: e?.message || '구성원을 불러오지 못했습니다.' }));
+      el('p', { class: 'v2-ws-empty', say: e?.message || '구성원을 불러오지 못했습니다.' }));
     return;
   }
   const again = () => { void refresh(wrap, slug, onChanged); onChanged?.(); };
@@ -153,7 +153,7 @@ function inviteForm(d: PeopleData, slug: string, again: () => void): HTMLElement
           : `${email} 님을 초대했습니다. 그분이 이 워크스페이스에 로그인하면 수락 요청이 나옵니다.`);
       }
       again();
-    } catch (e: any) { note.textContent = e?.message || String(e); }
+    } catch (e: any) { sayInto(note, e?.message || String(e)); }
     finally { go.removeAttribute('disabled'); }
   };
   const go = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '초대', onclick: () => void send() }) as HTMLButtonElement;
@@ -429,7 +429,7 @@ export function openMemberModal(slug: string, wsName: string, opts: MemberModalO
   const paint = async (): Promise<void> => {
     let v: View;
     try { v = primary ? await loadBoxView(wsName) : await loadWsView(slug, wsName); }
-    catch (e: any) { body.replaceChildren(el('p', { class: 'v2mem-err', text: e?.message || '구성원을 불러오지 못했습니다.' })); return; }
+    catch (e: any) { body.replaceChildren(el('p', { class: 'v2mem-err', say: e?.message || '구성원을 불러오지 못했습니다.' })); return; }
     sub.textContent = v.kind === 'personal' ? '개인 워크스페이스 · 지금은 나만 봅니다' : `팀 워크스페이스 · 구성원 ${v.count}명`;
     const again = (): void => { void paint(); document.dispatchEvent(new CustomEvent('lively:ws-people-changed')); };
     const meId = String((state.me as any)?.userId || '');

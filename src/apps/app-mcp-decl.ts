@@ -245,6 +245,15 @@ function sortedDeep(v: unknown): unknown {
   if (v && typeof v === "object") return Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((k) => [k, sortedDeep((v as Record<string, unknown>)[k])]));
   return v;
 }
+// 관리자 배정과 API·MCP 조회·호출은 같은 설치 식별값을 쓴다. 초안의 변경이 공개 판에 영향을 주지 않는다.
+export function appToolRelease(a: {
+  installation: string; current_version_no: number | null; content_hash: string | null; published_version_no: number | null;
+}, published: boolean): string {
+  const fields = published ? ["published", a.installation, a.published_version_no]
+    : ["installed", a.installation, a.current_version_no, a.content_hash];
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0,24);
+}
+
 /** 선언의 약속 지문(sha256 앞 16자). 같은 약속이면 같은 값 — 키 순서 · 설명 문구와 무관하다. */
 export function appMcpToolContract(d: AppMcpToolDecl): string {
   return createHash("sha256").update(JSON.stringify({ level: d.level, run: sortedDeep(d.run), input: schemaShape(d.input) })).digest("hex").slice(0, 16);

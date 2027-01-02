@@ -99,3 +99,18 @@ test("H6 처음 설정 안 끝남 · 날짜가 깨짐 — 안 쉰다", () => {
   assert.equal(setupHoldsDistill(W({ done_at: null }), now), false);
   assert.equal(setupHoldsDistill(W({ done_at: "not-a-date" }), now), false);
 });
+
+//  #6933 — 증류 지시를 대기열에 넣었지만 리브가 아직 받지 않았다.
+//   S11 → waiting(연결 갈래여도 «앱 연결을 마치면» 이 아니다) · 결말이 나면 종전 단계로 · 포기가 앞선다
+//   H8 → 쉰다 · 하루가 지나면 풀린다
+test("S11·H8 넣은 지시를 리브가 받기 전 — 곧 시작한다고 말하고 정리 잡은 쉰다", () => {
+  const sent = { distill_at: "2026-10-30T07:48:45.384Z", distill_sent: { run: "s1", outbox: 2 } };
+  assert.equal(st(W(sent), 286)?.phase, "waiting");
+  assert.equal(st(W({ ...sent, flow: "connect" }))?.phase, "waiting");
+  assert.equal(st(W({ ...sent, distill_sent: null }), 286)?.phase, "organizing");
+  assert.equal(st(W({ ...sent, distill_gave_up_at: "x", distill_note: "not-delivered" }))?.phase, "stopped");
+  const t0 = Date.parse(DONE);
+  assert.equal(setupHoldsDistill(W(sent), t0 + 60_000), true);
+  assert.equal(setupHoldsDistill(W({ ...sent, distill_sent: null }), t0 + 60_000), false);
+  assert.equal(setupHoldsDistill(W(sent), t0 + SECOND_TURN_STALE_MS), false);
+});

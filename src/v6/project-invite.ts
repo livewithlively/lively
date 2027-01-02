@@ -57,14 +57,16 @@ export function projectInviteNotifyText(who: string, name: string): { title: str
 /** 프로젝트 화면 주소 — 댓글 알림(comment-notify.ts)이 여는 것과 같다. */
 export const projectHref = (id: number): string => `#/projects2/p/${Number(id)}`;
 
-/** 새로 초대된 사람들에게 알림을 남긴다. 보낸 수를 돌려준다(억제 · 실패는 세지 않는다). 던지지 않는다. */
+/** 새로 초대된 사람들에게 알림을 남긴다(에이전트는 읽을 알림함이 없어 뺀다). 보낸 수를 돌려준다(억제 · 실패는 세지 않는다). 던지지 않는다. */
 export async function notifyProjectInvitees(o: { projectId: number; name: string; actor: string | null; invitees: readonly string[] }): Promise<number> {
   if (!o.invitees.length) return 0;
-  const members = await listMembers().catch(() => [] as NamedMember[]);
+  const members: Array<NamedMember & { kind?: string }> = await listMembers().catch(() => []);
+  const agents = new Set(members.filter((m) => m.kind === "agent").map((m) => m.id));
   const actor = members.find((m) => m.id === o.actor);
   const text = projectInviteNotifyText(actor ? memberName(actor) : (o.actor || "누군가"), o.name);
   let n = 0;
   for (const memberId of o.invitees) {
+    if (agents.has(memberId)) continue;
     const res = await notifySystem({
       kind: "invite", memberId, actor: o.actor, title: text.title, body: text.body, href: projectHref(o.projectId),
       dedupe_key: `project-invite:${o.projectId}:${memberId}`, cooldownMs: PROJECT_INVITE_NOTIFY_COOLDOWN_MS,

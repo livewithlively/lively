@@ -498,8 +498,8 @@ t("[43·N7·#4852] 노드 sendKeys · 로컬 주입 — 입력창을 보고 넣�
   //  무엇을 지키나(붙인 글만 · 설정 명령 빼고 · 던져도 안 던짐)는 session-first-prompt.test F4~F6 이 함수로 잰다. 여기는 두 실행부의 배선만.
   const caseBody = /case "sendKeys": \{([\s\S]*?)\n {4}\}/.exec(OPS_SRC)?.[1] ?? "";
   assert.ok(caseBody, "session-ops 의 sendKeys 갈래를 못 찾았다");
-  assert.match(caseBody, /await sendWhenInputReady\(id, text, paste\)/, "노드 sendKeys 가 입력창을 안 보고 친다");
-  assert.match(INJECT_SRC, /await sendWhenInputReady\(sessionId, text, paste\)/, "로컬 주입이 입력창을 안 보고 친다");
+  assert.match(caseBody, /await sendWhenInputReady\(id, text, input\)/, "노드 sendKeys 가 입력창을 안 보고 친다");
+  assert.match(INJECT_SRC, /await sendWhenInputReady\(sessionId, text, input\)/, "로컬 주입이 입력창을 안 보고 친다");
   for (const src of [caseBody, INJECT_SRC]) assert.doesNotMatch(src, /sendKeysToSession/, "화면을 안 보고 치는 길이 남았다");
 });
 
@@ -711,12 +711,14 @@ console.log(`\n${pass} passed`);
     else {
       const { runSendKeysPlan } = await import("./send-keys.js");
       //  소켓은 이 시험의 임시 폴더에(-S) — `-L` 이면 tmux 공용 소켓 폴더에 판마다 하나씩 남는다(격리 리뷰).
-      const sock = path.join(tmp, "sk.sock");
+      //  판마다 새 소켓을 쓴다 — 같은 소켓이면 방금 끈 서버가 닫히는 틈에 새 서버가 «server exited unexpectedly» 로 죽는다.
+      let sock = path.join(tmp, "sk0.sock"), round = 0;
       const out = path.join(tmp, "typed.out");
       const T = (argv: string[]): string => execFileSync(TMUX, ["-S", sock, "-f", "/dev/null", ...argv], { encoding: "utf8" });
       const typedBy = async (raw: string, paste: boolean): Promise<{ got: string; oneLine: string }> => {
         fs.rmSync(out, { force: true });
         spawnSync(TMUX, ["-S", sock, "kill-server"]);
+        sock = path.join(tmp, `sk${++round}.sock`);
         //  다 쓴 뒤 이름을 바꿔 넣는다 — `> out` 은 파일을 먼저 만들고 내용은 나중에 써서, 아래 존재 확인이 그 틈에 빈 글('')을 읽었다(CI 간헐 실패).
         T(["new-session", "-d", "-s", "sk", "-x", "200", "-y", "10", `bash -c 'IFS= read -r line; printf %s "$line" > ${out}.tmp && mv ${out}.tmp ${out}'`]);
         const plan = planP("sk", raw, "tmux", { paste });

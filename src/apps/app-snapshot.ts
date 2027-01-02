@@ -15,6 +15,7 @@
 //   `INSERT … SELECT jsonb_agg(to_jsonb(t))` 한 문장이 1,000행 묶음을 DB 안에서 옮긴다.
 //  되돌리기는 소유자(앱 DDL) 연결로 한다 — 원래 id 를 그대로 넣고(OVERRIDING SYSTEM VALUE) id 시퀀스를 다시 맞추려면
 //   테이블 주인이어야 한다. 묶음은 런타임 풀로 읽어 넘긴다(앱 DDL 역할은 본체 테이블 권한이 없다).
+import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type pg from "pg";
@@ -22,6 +23,7 @@ import { itemsPool } from "../db/client.js";
 import { getApp, listApps } from "../org/store/apps.js";
 import { isBuiltinSource, qualifiedAppTable, physicalTableName } from "./store-ddl.js";
 import { appSchemaFor, withOwnerConn, inTx } from "./store-schema.js";
+import { appStorePolicy } from "../db/app-data.js";
 import { appSqlTenantId } from "./app-sql-exec.js";
 import { liveTableNames } from "./app-view.js";
 import { ARCHIVE_SNAPSHOT_PREFIX, isArchiveSnapshotTable } from "./archive-meta.js";
@@ -51,7 +53,7 @@ export async function snapshotAppData(appId: string, reason: SnapshotReason, now
   const app = await getApp(appId);
   const out: SnapshotOutcome = { app_id: appId, taken_at: null, reason, tables: [] };
   if (!app) return { ...out, skipped: "앱 없음" };
-  if (isBuiltinSource(app.source)) return { ...out, skipped: "기본 앱" };
+  if (appStorePolicy(isBuiltinSource(app.source)).restore !== "snapshot") return { ...out, skipped: "기본 앱" };
   //  #4667 물리 표 전부 — 공개 앱에 초안이 걸려 있으면 초안이 뺀(공개 판이 아직 쓰는) 표도 떠 둔다(격리 리뷰 NB-7).
   const tables = await liveTableNames(app);
   if (!tables.length) return { ...out, skipped: "데이터 테이블 없음" };
@@ -113,7 +115,7 @@ async function inSnapshotTx<T>(rels: string[], fn: (client: pg.PoolClient) => Pr
 async function snapshotTable(client: { query: typeof itemsPool.query }, appId: string, table: string, rel: string, reason: SnapshotReason, now: Date): Promise<number> {
   let last: string | null = null, chunk = 0, rows = 0;
   for (;;) {
-    const r: { rows: Array<{ last?: unknown; n?: unknown }> } = await client.query(
+    const r: { rows: Array<{ last?: unknown; n?: unknown }> } = await dataStores.apps(client).query(
       `WITH t AS (SELECT * FROM ${rel} WHERE $1::bigint IS NULL OR id > $1::bigint ORDER BY id LIMIT ${CHUNK}),
             ins AS (
               INSERT INTO org_app_snapshot(app_id, taken_at, table_name, chunk, reason, row_count, rows)
@@ -135,7 +137,7 @@ async function snapshotTable(client: { query: typeof itemsPool.query }, appId: s
 
 /** 오래된 것 지우기 — 보관 일수가 지난 묶음. 반환 = 지운 행 수. */
 export async function pruneAppSnapshots(keepDays: number = snapshotKeepDays()): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_app_snapshot WHERE taken_at < now() - make_interval(days => $1)`, [Math.floor(keepDays)]);
+  const r = await dataStores.apps(itemsPool).query(`DELETE FROM org_app_snapshot WHERE taken_at < now() - make_interval(days => $1)`, [Math.floor(keepDays)]);
   return r.rowCount ?? 0;
 }
 
@@ -146,7 +148,7 @@ export async function pruneAppSnapshots(keepDays: number = snapshotKeepDays()): 
 export async function runDailyAppSnapshots(now: Date = new Date()): Promise<{ taken: string[]; skipped: number; too_big: string[]; failed: string[]; pruned: number }> {
   const taken: string[] = [], failed: string[] = [], tooBig: string[] = [];
   let skipped = 0;
-  const apps = (await listApps()).filter((a) => a.status === "active" && !isBuiltinSource(a.source));
+  const apps = (await listApps()).filter((a) => a.status === "active" && appStorePolicy(isBuiltinSource(a.source)).restore === "snapshot");
   for (const app of apps) {
     if (!(await liveTableNames(app)).length) continue;
     try {
@@ -236,7 +238,7 @@ export function parentsFirst(tables: string[], fks: Array<{ child: string; paren
 export async function restoreAppSnapshot(appId: string, takenAt: string, onlyTable?: string | null, opts: { force?: boolean } = {}): Promise<{ restored: Array<{ table: string; rows: number }>; safety: SnapshotOutcome; archives_skipped: string[] }> {
   const app = await getApp(appId);
   if (!app) throw new HttpError(404, `앱 없음: ${appId} — 제거한 앱이면 같은 id 로 다시 설치한 뒤 되돌리세요`);
-  if (isBuiltinSource(app.source)) throw new HttpError(400, "기본 앱은 되돌리기 대상이 아닙니다");
+  if (appStorePolicy(isBuiltinSource(app.source)).restore !== "snapshot") throw new HttpError(400, "기본 앱은 되돌리기 대상이 아닙니다");
   const at = new Date(takenAt);
   if (Number.isNaN(at.getTime())) throw new HttpError(400, `taken_at 형식이 아닙니다: ${takenAt}`);
   const inBundle = (await itemsPool.query(

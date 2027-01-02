@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -105,11 +106,31 @@ ok("P3 같은 이름이 있으면 파일을 건드리지 않는다. 적은 뒤�
   const h = newHome(); fs.mkdirSync(confOf(h), { recursive: true }); assert.throws(() => addProfiles([role()], h), /EISDIR/); assert.deepEqual(files(h), ["config"]);
   const f = newHome(); fs.writeFileSync(path.join(f, ".aws"), ""); assert.throws(() => addProfiles([role()], f)); assert.equal(fs.readFileSync(path.join(f, ".aws"), "utf8"), "");
   if (process.getuid() !== 0) { const l = newHome(); give(l, "[default]\n"); fs.chmodSync(path.join(l, ".aws"), 0o500); assert.throws(() => addProfiles([role()], l), /EACCES/); fs.chmodSync(path.join(l, ".aws"), 0o700); assert.deepEqual([read(l), files(l)], ["[default]\n", ["config"]]); }
-  //  파일 크기를 1KB 로 묶으면 쓰다가 끊긴다 — 디스크가 가득 찬 것과 같은 때다.
-  const d = newHome(), had = `[default]\n${"# x\n".repeat(600)}`; give(d, had);
-  const cut = await new Promise((done) => execFile("sh", ["-c", 'ulimit -f 1; exec "$0" -e "$1" "$2"', process.execPath, `import(${JSON.stringify(HELPER)}).then((m) => m.addProfiles([{ scope: "", region: "us-east-1" }], process.argv[1])).catch((e) => { console.log(e.code); })`, d], (_e, out) => done(out.trim())));
+  // sh에 따라 4,096블록은 2~4MiB다. V8 기록은 남기고 4,400,010바이트 이상의 설정 파일만 쓰다 끊는다.
+  const d = newHome(), had = `[default]\n${"# x\n".repeat(1_100_000)}`; give(d, had);
+  const cut = await new Promise((done) => execFile("sh", ["-c", 'ulimit -f 4096 && exec "$0" -e "$1" "$2"', process.execPath, `import(${JSON.stringify(HELPER)}).then((m) => m.addProfiles([{ scope: "", region: "us-east-1" }], process.argv[1])).catch((e) => { console.log(e.code); })`, d], (_e, out) => done(out.trim())));
   assert.deepEqual([cut, read(d) === had, files(d)], ["EFBIG", true, ["config"]]);
   ok("P8 적을 수 없으면 던지고, 있던 것도 자리도 그대로다");
+}
+{
+  // P8의 실제 제한과 별도로, 수집기가 켜진 본 프로세스에서 같은 정리 분기를 확인한다.
+  const h = newHome(), had = `[default]\n${"# x\n".repeat(600)}`; give(h, had);
+  const write = fs.writeFileSync;
+  const full = Object.assign(new Error("시험용 저장 공간 부족"), { code: "ENOSPC" });
+  try {
+    fs.writeFileSync = (file, bytes, opts) => {
+      assert.ok(file.startsWith(confOf(h) + ".") && bytes.length > 512);
+      write(file, bytes.subarray(0, 512), opts);
+      throw full;
+    };
+    syncBuiltinESMExports();
+    assert.throws(() => addProfiles([role()], h), error => error === full);
+  } finally {
+    fs.writeFileSync = write;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual([read(h), files(h)], [had, ["config"]]);
+  ok("P8a 임시 파일을 일부 쓴 뒤 공간이 부족하면 임시 파일만 치우고 처음 오류를 전한다");
 }
 for (const name of ["box a", "box_$(id)", "box_a;b", "box_'q"]) { const h = newHome(name); addProfiles([role()], h); assert.equal(fs.existsSync(path.join(h, ".aws")), false, name); }
 ok("P9 홈의 경로가 셸의 낱말 하나가 아니면 적지 않는다");
@@ -151,7 +172,7 @@ try {
   ok("H2 못 받으면 실패하고, 표준 출력은 비고, 서버가 말한 까닭을 한 줄로 전한다");
 
   serve({ credential_process_json: CREDS }); const app = await ask([], { LIVELY_APP_ID: "sales" });
-  assert.deepEqual([app.code, app.out, /앱 세션/.test(app.err), seen], [1, "", true, []]);
+  assert.deepEqual([app.code, app.out, /이 앱의 도구만 쓰는 대화/.test(app.err), seen], [1, "", true, []]);
   ok("H3 앱 세션에서는 서버를 부르지 않고 실패한다");
 
   addProfiles([role(), role("prod")], home);

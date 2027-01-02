@@ -95,17 +95,17 @@ try {
   ok(/function stateUnknownRestore\([\s\S]*?body: \{ canForce: true \}/.test(routes),
     "S0 «모른다» 로 멈추는 409 는 한 자리(stateUnknownRestore)에서 만들고 canForce 를 싣는다");
   for (const [n, what] of [
-    ["S1", "이 세션이 있는 컨테이너의 상태를 확인하지 못했습니다"],
-    ["S2", "이 대화를 이어 도는 세션이 있는지 확인하지 못했습니다"],
-    ["S3", "이 대화를 이어 도는 세션의 상태를 확인하지 못했습니다"],
+    ["S1", "이 세션의 상태를 확인하지 못했습니다."],
+    ["S2", "이 대화를 다른 세션에서 이미 실행 중인지 확인하지 못했습니다."],
+    ["S3", "이 대화를 이어받은 세션의 상태를 확인하지 못했습니다."],
   ]) {
     ok(routes.includes(`throw stateUnknownRestore("${what}")`), `${n} «${what.slice(0, 16)}…» 는 그 자리를 쓴다`);
   }
   //  force 로 **안** 풀리는 409 가 그 자리를 쓰면 눌러도 같은 거절이 돌아오는 버튼이 선다 — 안 쓰는 것을 못박는다.
   for (const [n, what] of [
-    ["S4", "그 세션이 있던 컴퓨터(노드)가 지금 연결돼 있지 않아"],
-    ["S5", "그 컴퓨터(노드)가 응답하지 않아"],
-    ["S6", "이 세션은 그 컴퓨터에서 직접 만들어진 것이라"],
+    ["S4", "이 세션을 실행하던 컴퓨터가 연결돼 있지 않아 되살릴 수 없습니다."],
+    ["S5", "그 컴퓨터가 응답하지 않아 세션 상태를 확인하지 못했습니다."],
+    ["S6", "그 컴퓨터에서 직접 만든 세션이라"],
   ]) {
     const line = routes.split("\n").find((l) => l.includes(what)) ?? "";
     ok(line.includes("new HttpError(409") && !line.includes("stateUnknownRestore"),
@@ -122,7 +122,7 @@ try {
     ["C1 대화창", "web/session-chat.ts"],
     ["C2 판 목록", "web/v2/panes-parts.ts"],
     ["C3 세션 목록", "web/terminal/session-list.ts"],
-    ["C4 대시보드 카드", "web/dash/widget-sessions.ts"],
+    ["C4 대시보드 카드", "apps/builtin/dashboard/ui/widget-sessions.ts"],
     ["C5 단독 터미널 부팅 게이트", "web/standalone/terminal.ts"],
     ["C6 세션 목록 일괄 복원", "web/terminal/routes.ts"],
   ]) {
@@ -147,12 +147,12 @@ try {
   for (const [name, file] of [
     ["C2c 판 목록", "web/v2/panes-parts.ts"],
     ["C3c 세션 목록", "web/terminal/session-list.ts"],
-    ["C4c 대시보드 카드", "web/dash/widget-sessions.ts"],
+    ["C4c 대시보드 카드", "apps/builtin/dashboard/ui/widget-sessions.ts"],
   ]) {
     ok(srcOf(file).includes("confirmForceRestore"), `${name} 은 force 전에 사람에게 묻는다`);
   }
   //  일괄은 force 를 **대신 고르지 않는다**(건별 선언이라) — 대신 몇 건이 그랬는지 말한다.
-  for (const [name, file] of [["C6b", "web/terminal/routes.ts"], ["C7 대시보드 일괄", "web/dash/widget-sessions.ts"]]) {
+  for (const [name, file] of [["C6b", "web/terminal/routes.ts"], ["C7 대시보드 일괄", "apps/builtin/dashboard/ui/widget-sessions.ts"]]) {
     const s = srcOf(file);
     ok(/canForceRestore\(e\)\) unknown\+\+; else fail(ed)?\+\+/.test(s) && /개는 상태를 확인하지 못했/.test(s.includes("restoredToastText(") ? srcOf("web/session-actions.ts") : s), `${name} 일괄 복원이 «상태를 확인하지 못했다» 를 실패와 따로 센다`);
   }

@@ -137,7 +137,7 @@ export function describeCodexAuth(info: CodexAuthInfo | null, now: number = Date
   if (!info) {
     return {
       ok: false, who: null,
-      message: "codex 로그인 파일(auth.json)로 읽히지 않아요 — `codex login` 뒤 `~/.codex/auth.json` 의 내용을 통째로 다시 붙여넣어 주세요.",
+      message: "Codex 로그인 파일(auth.json)의 내용이 아닙니다. codex login을 실행한 뒤 ~/.codex/auth.json의 내용을 모두 붙여 넣어 주세요.",
     };
   }
   if (info.mode === "apikey") return { ok: true, who: null, message: "OpenAI API 키 방식 자격이에요(사용량 과금)." };

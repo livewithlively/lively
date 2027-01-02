@@ -4,6 +4,7 @@
 // (3) history/historyGlobal: 열람. 읽기 경로(queries.ts)는 이 파일을 import 하지 않는다 —
 //     스냅샷 기록·역연산·열람을 한 파일에서 리뷰 가능하게 묶는 것이 응집의 핵심.
 // store-core.mjs 의 logChange/restore/history 를 시맨틱 무수정 이식(op 어휘·에러 문구 byte 동일).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, one, q, type Db } from "../db.js";
 import { httpErr, saneLimit, type Actor, type RestoreResult } from "./types.js";
 import { getRepo } from "./repos.js";
@@ -28,7 +29,7 @@ export interface LogChangeArgs {
 // 유일한 change_log writer. before/after 는 명시적 JSON.stringify(객체→jsonb),
 // at 은 클라이언트측 now() — store-core 와 동일(서버시간 아님).
 export async function logChange(db: Db, a: LogChangeArgs): Promise<number> {
-  const r = await one(db,
+  const r = await one(dataStores.brain(db),
     `INSERT INTO change_log(repo_id,entity_type,entity_id,op,actor_type,actor_id,run_id,at,before,after,note,activity_id)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
     [a.repoId, a.entityType, a.entityId, a.op, a.actor.type, a.actor.id, a.runId ?? null, now(),
@@ -100,7 +101,7 @@ export async function restore(change_id: number, actor: Actor): Promise<RestoreR
     if (deps.length) {
       throw httpErr(400, `cannot undo insert of ${table} #${eid}: dependent rows exist (would orphan them)`);
     }
-    await pool.query(`DELETE FROM ${table} WHERE id=$1`, [eid]);
+    await dataStores.brain(pool).query(`DELETE FROM ${table} WHERE id=$1`, [eid]);
     const cid = await logChange(pool, {
       repoId: ch.repo_id, entityType: table, entityId: eid, op: "restore", actor,
       before: cur, after: null, note: `reverted change #${change_id} (undo insert)`,
@@ -116,7 +117,7 @@ export async function restore(change_id: number, actor: Actor): Promise<RestoreR
   if (!keys.length) throw httpErr(400, `restore snapshot for ${table} #${eid} has no restorable columns`);
   const set = keys.map((k, i) => `"${k}"=$${i + 1}`).join(",");
   // before[k] 는 raw 전달 — jsonb 배열 컬럼의 node-pg 직렬화 거동('버그')까지 기존 그대로 보존.
-  await pool.query(`UPDATE ${table} SET ${set} WHERE id=$${keys.length + 1}`, [...keys.map((k) => before[k]), eid]);
+  await dataStores.brain(pool).query(`UPDATE ${table} SET ${set} WHERE id=$${keys.length + 1}`, [...keys.map((k) => before[k]), eid]);
   const cid = await logChange(pool, {
     repoId: ch.repo_id, entityType: table, entityId: eid, op: "restore", actor,
     before: cur, after: before, note: `reverted change #${change_id}`,

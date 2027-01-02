@@ -173,7 +173,7 @@ eq([hiddenHistCardsLabel("day", 3), hiddenHistCardsLabel("state", 2)], ["기간 
     "W1 라우트가 POST 본문의 sessions 를 읽어 저장 쪽에 넘긴다(searchConvMessages 의 sessionIds)");
   ok(/app\.get\("\/api\/ui\/v6\/session-search\/messages", auth, searchMessages\)/.test(ROUTE) && /app\.post\("\/api\/ui\/v6\/session-search\/messages", auth, searchMessages\)/.test(ROUTE),
     "W1 GET 과 POST 가 같은 처리기다(인증 포함) — 거르개만 다르다");
-  ok(/onlySql = ` AND s\.session_id = ANY\(\$\$\{p1\.length\}::text\[\]\)`/.test(STORE) && /WHERE \$\{v\.where\}\$\{projSql\}\$\{onlySql\}/.test(STORE),
+  ok(/if \(only\) \{ params\.push\(only\); sql \+= ` AND s\.session_id = ANY\(\$\$\{params\.length\}::text\[\]\)`; \}/.test(STORE) && /WHERE \$\{v\.where\}\$\{more\}/.test(STORE),
     "W2 저장 쪽은 볼 수 있는 세션(v.where) **안에서** 그 세션들로 좁힌다(AND) — id 를 적었다고 보이게 되지 않는다");
 }
 

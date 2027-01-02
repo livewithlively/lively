@@ -2,7 +2,7 @@
 //  화면은 설치된 앱과 같은 조건(액자에 글로 실은 한 장 · 같은 CSP)으로 크롬에서 돌린다. 크롬이 없으면 그 시험만 건너뛴다.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
@@ -132,19 +132,29 @@ test("기본 앱 «사용 가이드» 폴더를 id 만 바꿔 커스텀 앱으�
     return { moved: [index, location.hash, title()], folded, opened: !!secs[0]?.open && seen() > before + 50,
       appStyle: top && getComputedStyle(top).height, kitStyle: getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() !== "" };
   });
-  assert.deepEqual(r, { moved: ["설명서", "#/learn/docs/wiki", "위키"], folded: true, opened: true, appStyle: "52px", kitStyle: true, errors: [] });
+  assert.deepEqual(r, { moved: ["설명서", "#/learn/docs/wiki", "지식"], folded: true, opened: true, appStyle: "52px", kitStyle: true, errors: [] });
 });
 
-test("설치 파일에 만든 사람의 폴더 이름이 남지 않는다", async () => {
+test("설치 파일에 만든 사람의 폴더 이름이 남지 않는다", async (t) => {
   const dir = create("todo-names", "--server");
   for (const at of ["ui/main.ts", "server/index.ts"]) {
     const lib = path.join(dir, path.dirname(at), "lib.cjs");
     writeFileSync(lib, "module.exports = { one: 1 };\n");
     edit(path.join(dir, at), (s) => `import lib from './lib.cjs';\n${at === "ui/main.ts" ? "import { el } from '@lively/ui';\nvoid el('p', {});\n" : ""}${s}\nconsole.log(lib.one);\n`);
   }
-  for (const f of await packApp(dir)) {
-    const made = readFileSync(path.join(dir, "dist", f), "utf8");
-    for (const word of [path.basename(tmp), "todo-names/", path.basename(ROOT) + "/", "web/lib/"]) assert.ok(!made.includes(word), `${f}: ${word}`);
+  const linkRoot = mkdtempSync(path.join(tmpdir(), "pack-app-link-"));
+  t.after(() => rmSync(linkRoot, { recursive: true, force: true }));
+  const linkedParent = path.join(linkRoot, "app-parent");
+  symlinkSync(realpathSync(tmp), linkedParent, "junction");
+  for (const [label, input] of [["원래 경로", dir], ["상위 폴더의 별칭 경로", path.join(linkedParent, path.basename(dir))]]) {
+    await t.test(label, async () => {
+      const files = await packApp(input);
+      assert.ok(files.includes("server.mjs"), "서버 설치 파일을 만들지 않았다");
+      for (const f of files) {
+        const made = readFileSync(path.join(dir, "dist", f), "utf8");
+        for (const word of [path.basename(tmp), path.basename(linkRoot), "todo-names/", path.basename(ROOT) + "/", "web/lib/"]) assert.ok(!made.includes(word), `${f}: ${word}`);
+      }
+    });
   }
 });
 

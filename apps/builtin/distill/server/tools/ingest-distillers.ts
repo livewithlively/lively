@@ -1,5 +1,5 @@
 // delivery ▸ ingest-distillers — 자료 증류기(#1289).
-import { actorOf, derivedEnforced, getWritingFormat, lively, restOnly, restWork } from "../core.js";
+import { actorOf, derivedEnforced, getWritingFormat, lively, PUBLIC_VIEWER, restOnly, restWork } from "../core.js";
 import type { Capability, CapabilityCtx } from "../../../../../src/capabilities/types.js";
 import { z } from "zod";
 import type { LivelyUser } from "../../../../../src/context.js";
@@ -140,7 +140,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       mode: z.enum(["headless", "session"]).optional(),
       session_ref: z.string().nullable().optional(),
       harness: z.string().nullable().optional().describe("실행할 AI CLI(claude·codex·antigravity·grok). 비우면 자동 — 의뢰자가 로그인한 하네스 중에서 고른다(claude 우선). model 은 **이 하네스의 모델 이름**이어야 한다(다르면 그 하네스의 자동화 기본값으로 대체)."),
-      model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=opus · codex=gpt-5.6-sol · antigravity=gemini-3.8-flash-high · grok=grok-4.6). ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
+      model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-sol · antigravity=gemini-hydrogen-high · grok=grok). 버전을 뺀 이름은 실행할 때 그 자리에서 쓸 수 있는 가장 새 버전이 된다(gpt-sol). 버전까지 적으면 그 버전이 있는 동안 그것으로 돈다. ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
       effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
       requester: z.string().nullable().optional(),
       note: z.string().nullable().optional(),
@@ -167,7 +167,7 @@ export const ingestDistillersCapabilities: Capability[] = [
   restWork("org_distill_duty_requeue", "증류 배치 다시 처리(배치 단위)",
     "고른 증류 배치가 «판정함» 으로 남긴 자료를 인박스에 되돌린다 — 업무 전체를 비우는 reset_seen 대신 그 배치만. " +
     "배치가 일을 못 하고도 성공으로 끝난 경우(판 안에 도구가 없었다·인증이 깨졌다 등)에 쓴다 — 실패로 끝난 배치는 서버가 이미 되돌린다. " +
-    "고르기: task_ids(배치 id 목록) 또는 requester+since(+until·distiller). 둘 다 없거나 시각이 ISO 8601 이 아니면 400 — " +
+    "배치 일부만 처리하려면 task_sources에 task_id 하나와 source_ids 목록을 함께 준다. 배치 전체는 task_ids 또는 requester+since로 고른다. 조건이 없거나 시각이 ISO 8601 이 아니면 400 — " +
     "task_ids 에 양의 정수가 아닌 값이 섞였거나 빈 배열이어도 400 이다(틀린 id 를 빼고 기간 전체로 넓히지 않는다). 성공(done)으로 끝난 배치만 대상이다. " +
     `한 번에 배치 ${REQUEUE_MAX_TASKS}개까지. 지식이 이미 연결된 자료는 건드리지 않는다(kept_with_knowledge). ` +
     "dry_run=true(기본)면 셈만 하고 지우지 않는다 — 먼저 셈을 보고 dry_run=false 로 실행한다.",
@@ -183,6 +183,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       }
     }, {
       task_ids: z.array(z.number().int().positive()).optional().describe("되돌릴 배치(위탁 task) id 목록"),
+      task_sources: z.object({ task_id: z.number().int().positive(), source_ids: z.array(z.number().int().positive()).min(1).max(1000) }).optional().describe("한 배치에서 지정한 자료만 되돌린다. task_ids, requester, since, until과 함께 쓸 수 없다"),
       requester: z.string().optional().describe("이 의뢰자(구성원 id)의 배치만 — since 와 함께"),
       since: z.string().optional().describe("이 시각 이후 접수된 배치(ISO 8601)"),
       until: z.string().optional().describe("이 시각 전에 접수된 배치(ISO 8601)"),
@@ -200,30 +201,37 @@ export const ingestDistillersCapabilities: Capability[] = [
      //  capMutates 는 POST 를 쓰기로 파생하므로 여기서 mutates:false 를 명시한다. 안 그러면 읽기전용 세션이
      //  미리보기를 못 해, 설정을 못 바꾸는 사람이 확인조차 못 하게 된다.
      { method: "POST", paths: ["/api/ui/org/distillers/preview"], parse: (req) => req.body ?? {} }],
-    async (input: Record<string, unknown>) => {
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const ref = String(input.key ?? "").trim();
       const draft = (input.draft && typeof input.draft === "object" ? input.draft : null) as Record<string, unknown> | null;
       if (!ref && !draft) throw lively.error(400, "key 또는 draft 필요");
       const saved = ref ? await getDistiller(ref) : undefined;
       if (ref && !saved) { await refuseCategoryLaneRef({ key: ref }, false, "preview"); throw lively.error(404, `증류 업무 '${ref}' 없음`); }
       const d = mergeDraftDistiller(saved, draft);
+      const viewer = ctx?.viewer ?? user.userId ?? PUBLIC_VIEWER;
+      // 저장된 값과 초안을 합친 뒤 확인한다. 요청자가 없으면 실제 실행처럼 공개 자료만 미리 본다.
+      if (d.requester && d.requester !== viewer) {
+        if (viewer && viewer === user.userId && d.requester === user.email) d.requester = viewer;
+        else throw lively.error(403, "본인 계정으로 처리할 자료만 미리 볼 수 있습니다.");
+      }
+      const previewAs = d.requester || PUBLIC_VIEWER;
       const all = await listDistillers();
 
       const limit = Math.min(Math.max(1, Number(input.limit) || 10), 50);
-      const sample = await listDistillerInbox(d, all, limit);
+      const sample = await listDistillerInbox(d, all, limit, undefined, previewAs);
       const lockEnforced = await derivedEnforced();
       return {
         distiller: { ...d, scope_text: describeScope(d) },
-        backlog: await countDistillerBacklog(d, all),
+        backlog: await countDistillerBacklog(d, all, undefined, previewAs),
         // 사전필터 효과 — 통과율(비용)과 **유실률**(놓칠 지식). 유실률을 안 보여주면 아무도 모른 채 버린다.
-        filter_impact: await measureFilterImpact(d).catch(() => null),
-        reviewed: await countDistillerSeen(d.id),   // 이미 보고 버린 자료 수(재검토하려면 reset_seen)
+        filter_impact: await measureFilterImpact(d, previewAs).catch(() => null),
+        reviewed: await countDistillerSeen(d.id, previewAs),   // 이미 보고 버린 자료 수(재검토하려면 reset_seen)
         // 레버 튜닝 재료 — 지금 임계값 + 레버를 옮겼을 때의 통과 건수 곡선(감으로 찍지 않게).
         prefilter: {
           level: d.prefilter_level ?? 0,
           thresholds: prefilterThresholds(d.prefilter_level ?? 0, d.prefilter_rules as Record<string, unknown> | null),
           default_keywords: DEFAULT_DECISIVE_KEYWORDS,
-          curve: await prefilterCurve(d, all),
+          curve: await prefilterCurve(d, all, undefined, previewAs),
         },
         sample: sample.map((s) => ({
           id: s.id, kind: s.kind, title: s.title, occurred_at: s.occurred_at,
@@ -329,7 +337,9 @@ export const ingestDistillersCapabilities: Capability[] = [
     "수집된 자료에 실제로 존재하는 채널(fields.container_name)별 총건수·미증류 건수 — 증류 업무 스코프를 실재하는 채널로만 짜게 하는 재료. " +
     "'어느 채널이 얼마나 밀렸나'를 보고 증류 업무를 어디에 세울지 정하는 자리이기도 하다.",
     [{ method: "GET", paths: ["/api/ui/org/source-channels"], parse: (req) => ({ limit: req.query?.limit ? Number(req.query.limit) : 200 }) }],
-    async (input: Record<string, unknown>) => ({ channels: await listSourceChannels(Number(input.limit) || 200) }), {
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => ({
+      channels: await listSourceChannels(Number(input.limit) || 200, ctx?.viewer ?? user.userId ?? PUBLIC_VIEWER),
+    }), {
       limit: z.number().int().positive().optional().describe("최대 채널 수(기본 200)"),
     }),
   // ── 가벼운 증류 시험(#6126) — 서버가 순서를 쥐는 증류를 **저장 없이** 한 번 돌려 본다. 관리자 전용(워크스페이스 API 키로 모델을 부른다 = 돈이 든다). ──

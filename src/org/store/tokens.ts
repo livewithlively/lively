@@ -1,13 +1,42 @@
 // auth_token — DB 기반 bearer 토큰(발급·조회·회수) + 유효 권한 계산 + 인증 핫패스 verifyDbToken.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리. mintToken 의 PoolClient 오버로드(#880) 시그니처 불변.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { boundTenantId, itemsPool } from "../../db/client.js";
 import { isScope, DANGEROUS_SCOPES, SAFE_SCOPES } from "../../auth/scopes.js";
 import { memberGrants, principalGrants, runGrants, type Grants, effectiveScopes } from "../../auth/permissions.js";
 import { teamAccessSql } from "./team-access-sql.js";
-import type { RunRef } from "../../context.js";
+import type { RunRef, SessionCredential } from "../../context.js";
+import { SINGLE_TENANT_ID } from "../../db/tenant-column.js";
 import { audit, sha256 } from "./audit.js";
+
+// 마지막 대화 기록을 기다리는 동안에만 종료 훅의 자격과 선택 내역을 함께 유지한다.
+export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
+
+// 구판이 발급한 대화 자격만 확인한다. 설정이 있는 대화를 세션 제한 없는 자격으로 열지 않는다.
+async function hasSessionSelection(sessionId: string): Promise<boolean> {
+  try {
+    const result = await itemsPool.query(
+      "SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 LIMIT 1",
+      [boundTenantId() ?? SINGLE_TENANT_ID, sessionId],
+    );
+    return result.rows.length > 0;
+  } catch (err) {
+    if ((err as { code?: string }).code === "42P01") return false; // 선택을 저장하기 전 판
+    throw err;
+  }
+}
+
+export async function supportsSessionCredentials(): Promise<boolean> {
+  try {
+    await itemsPool.query("SELECT session_scope FROM auth_token LIMIT 0");
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === "42703") return false;
+    throw err;
+  }
+}
 
 // ── auth_token (DB 기반 bearer) ──
 // 발급 — 평문 토큰을 1회 반환(저장은 해시만). prefix 'lvk_' 로 verifyDbToken 의 빠른 게이팅 가능.
@@ -57,6 +86,7 @@ export async function mintToken(input: {
    *  이 토큰은 사람 구성원의 신원으로도 구울 수 있다(본인 확인과 동의가 끝난 1:1 대화). 그래도 위험 권한은 실리지 않고, 부를 때마다 실행이 열려 있는지를 다시 본다.
    */
   runRef?: RunRef | null;
+  sessionCredential?: Omit<SessionCredential, "workspaceId">;
 }, actor?: string, source?: string, client?: pg.PoolClient): Promise<{ token: string; tokenHash: string; expiresAt: Date | null; followSafeScopes: boolean }> {
   if (input.appServerPrincipal === true && !input.appId) throw new Error("앱 서버 급 토큰은 앱 토큰(appId)이어야 한다");
   if (input.followSafeScopes === true && !input.memberId) throw new Error("비위험 권한 추종은 구성원 토큰(memberId)에만 건다");
@@ -64,7 +94,14 @@ export async function mintToken(input: {
   //  도구 상한은 앱 토큰에만 걸었다. #5827 1단계 — 에이전트 구성원(kind 'agent')의 작업 토큰도 건다(에이전트는 앱 동의가 아니라 자기 손발로 좁혀진다).
   //   사람 구성원 토큰에 상한을 거는 것은 지금처럼 거절한다(검증도 같은 판정 — verifyDbToken).
   const runRef = input.runRef ?? null;
-  if (runRef && (input.toolCeiling == null || input.appId || !input.memberId || !(Number(input.expiresInSec) > 0))) throw new Error("실행 토큰은 구성원 · 도구 상한 · 만료와 함께만 굽는다(앱 토큰은 아니다)");
+  const session = input.sessionCredential;
+  if (session && (source !== "terminal-sessions" || actor !== "createSession" || input.userId !== input.memberId
+    || input.appId || runRef || input.toolCeiling != null || input.followSafeScopes || !session.sessionId
+    || !["hook", "mcp"].includes(session.purpose))) throw new Error("세션 자격은 세션을 열 때만 발급할 수 있습니다.");
+  // 실행 토큰의 유효성은 실제로 저장할 초 단위 값으로 확인한다.
+  const ttl = input.expiresInSec != null && Number.isFinite(input.expiresInSec) && input.expiresInSec > 0
+    ? Math.floor(input.expiresInSec) : null;
+  if (runRef && (input.toolCeiling == null || input.appId || !input.memberId || ttl === null || ttl < 1)) throw new Error("실행 토큰은 구성원 · 도구 상한 · 만료와 함께만 굽는다(앱 토큰은 아니다)");
   if (input.toolCeiling != null && !input.appId && !runRef) {
     const kind = input.memberId ? ((await exec.query(`SELECT kind FROM org_member WHERE id=$1`, [input.memberId])).rows[0] as { kind?: string } | undefined)?.kind : undefined;
     if (kind !== "agent") throw new Error("도구 상한은 앱 토큰(appId) · 에이전트 구성원의 작업 토큰에만 건다");
@@ -78,26 +115,33 @@ export async function mintToken(input: {
   }
   const token = "lvk_" + crypto.randomBytes(24).toString("base64url");
   const tokenHash = sha256(token);
-  const ttl = input.expiresInSec != null && Number.isFinite(input.expiresInSec) && input.expiresInSec > 0
-    ? Math.floor(input.expiresInSec) : null;
   // 만료는 DB now() 기준으로 계산한다 — 검증(verifyDbToken)도 DB now() 라 시계가 하나로 유지된다.
   const ceiling = input.toolCeiling != null ? JSON.stringify([...input.toolCeiling]) : null;
   //  follow_safe_scopes 칸도 tool_ceiling 처럼 **켤 때만** 적는다(롤 창에 다른 토큰의 발급이 «없는 칸» 으로 깨지지 않게).
-  const insert = (withFollowSafe: boolean) => exec.query(
+  const insert = (withFollowSafe: boolean, bindSession = !!session) => dataStores.auth(exec).query(
     `INSERT INTO auth_token(token_hash, user_id, scopes, projects, label, member_id, created_by,
-                            client_id, resource, app_id, expires_at, follow_member_scopes, app_server_principal${ceiling != null ? ", tool_ceiling" : ""}${withFollowSafe ? ", follow_safe_scopes" : ""}${runRef ? ", run_ref" : ""})
+                            client_id, resource, app_id, expires_at, follow_member_scopes, app_server_principal${ceiling != null ? ", tool_ceiling" : ""}${withFollowSafe ? ", follow_safe_scopes" : ""}${runRef ? ", run_ref" : ""}${bindSession ? ", session_scope" : ""})
        VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8,$9,$11,
-              now() + ($10::int * interval '1 second'), $12, $13${ceiling != null ? ", $14::jsonb" : ""}${withFollowSafe ? ", true" : ""}${runRef ? ", $15::jsonb" : ""})
+              now() + ($10::int * interval '1 second'), $12, $13${ceiling != null ? ", $14::jsonb" : ""}${withFollowSafe ? ", true" : ""}${runRef ? ", $15::jsonb" : ""}${bindSession ? ", $14::jsonb" : ""})
      RETURNING expires_at`,
     [tokenHash, input.userId, JSON.stringify(input.scopes),
      JSON.stringify(input.projects ?? ["*"]), input.label ?? null, input.memberId ?? null, actor ?? null,
      input.clientId ?? null, input.resource ?? null, ttl == null ? null : String(ttl), input.appId ?? null,
-     input.followMemberScopes === true, input.appServerPrincipal === true, ...(ceiling != null ? [ceiling] : []), ...(runRef ? [JSON.stringify(runRef)] : [])],
+     input.followMemberScopes === true, input.appServerPrincipal === true, ...(ceiling != null ? [ceiling] : []), ...(runRef ? [JSON.stringify(runRef)] : []),
+     ...(bindSession ? [JSON.stringify({ ...session, workspaceId: boundTenantId() ?? SINGLE_TENANT_ID })] : [])],
   );
   let followSafe = input.followSafeScopes === true;
   let r: pg.QueryResult;
   if (!followSafe) {
-    r = await insert(false);
+    try { r = await insert(false); }
+    catch (err) {
+      // 배포 중 옛 표에는 세션 칸이 없다. 이때도 기본 대화는 열되 세션별 필수 검사는 시작 전에 차단한다.
+      if (!session || client || (err as { code?: string })?.code !== "42703" || !String((err as Error).message).includes("session_scope")) throw err;
+      if (await hasSessionSelection(session.sessionId)) {
+        throw new Error("세션 자격을 저장할 수 없습니다. 서버 업데이트가 끝나면 다시 시도해 주세요.");
+      }
+      r = await insert(false, false);
+    }
   } else {
     //  칸이 아직 없으면(42703 — 롤 창) 표시 없이 다시 굽는다. 트랜잭션 안(client)에서는 실패한 문장이 트랜잭션 전체를 못 쓰게 만들므로
     //   SAVEPOINT 로 그 문장만 되돌린다(디바이스 로그인은 consume 과 발급이 한 트랜잭션이다 — #880).
@@ -168,7 +212,7 @@ export type RevokeOutcome = "revoked" | "already-revoked" | "not-found";
 export async function revokeRunTokens(ref: { ws: string; run?: string; grant?: string }): Promise<number> {
   if (!ref.run && !ref.grant) return 0;
   try {
-    return (await itemsPool.query(
+    return (await dataStores.auth(itemsPool).query(
       `UPDATE auth_token SET revoked_at = now() WHERE run_ref IS NOT NULL AND revoked_at IS NULL AND run_ref->>'ws' = $1
           AND ($2::text IS NULL OR run_ref->>'run' = $2) AND ($3::text IS NULL OR run_ref->>'grant' = $3)`, [ref.ws, ref.run ?? null, ref.grant ?? null])).rowCount ?? 0;
   } catch (e) { if ((e as { code?: string })?.code === "42703") return 0; throw e; }
@@ -184,7 +228,7 @@ export async function revokeRunTokens(ref: { ws: string; run?: string; grant?: s
 //  「그때 분명히 회수했다」는 거짓 근거가 로그 쪽에 서 버린다(delegate-failure-brakes ★② 의 자격증명판).
 export async function revokeToken(tokenHash: string, actor?: string, source?: string, client?: pg.PoolClient): Promise<RevokeOutcome> {
   const exec = client ?? itemsPool;
-  const r = await exec.query(
+  const r = await dataStores.auth(exec).query(
     `UPDATE auth_token SET revoked_at = now() WHERE token_hash=$1 AND revoked_at IS NULL`,
     [tokenHash],
   );
@@ -202,9 +246,9 @@ export async function revokeToken(tokenHash: string, actor?: string, source?: st
 //   종전처럼 kill 직후 회수하면 훅 목록 조회부터 401 이라 아무것도 안 돈다(실측 2026-11-20 매니지드 — 보관 뒤 중앙 기록 0바이트 그대로).
 //  만료 판정은 verifyDbToken 이 DB now() 로 하므로 게이트웨이가 재시작해도 이 약속은 지켜진다(타이머가 아니다).
 //  ★ 수명을 **줄이는 쪽으로만** 움직인다 — 이미 그보다 일찍 죽게 돼 있거나 회수된 토큰은 건드리지 않는다(0건 = false).
-export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: string, source?: string): Promise<boolean> {
+export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: string, source?: string, client?: pg.PoolClient): Promise<boolean> {
   const sec = Number.isFinite(inSec) && inSec > 0 ? Math.floor(inSec) : 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.auth((client ?? itemsPool)).query(
     `UPDATE auth_token SET expires_at = now() + ($2::int * interval '1 second')
       WHERE token_hash=$1 AND revoked_at IS NULL
         AND (expires_at IS NULL OR expires_at > now() + ($2::int * interval '1 second'))
@@ -212,7 +256,7 @@ export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: 
     [tokenHash, String(sec)],
   );
   if ((r.rowCount ?? 0) === 0) return false;
-  await audit("auth_token", tokenHash, "expire", null, { expires_at: (r.rows[0] as { expires_at: unknown }).expires_at }, actor, source);
+  await audit("auth_token", tokenHash, "expire", null, { expires_at: (r.rows[0] as { expires_at: unknown }).expires_at }, actor, source, client);
   return true;
 }
 
@@ -387,6 +431,7 @@ export interface DbTokenIdentity {
   run?: RunRef;
   /** 격리 실행에 심은 토큰이면 그 노드 id — LivelyUser.guestNode 로 그대로 간다(bearer.ts). */
   guestNode?: string;
+  sessionCredential?: SessionCredential;
 }
 
 /** (순수) auth_token.run_ref 의 값 → 실행. 꼴이 어긋나면 null — 그런 토큰은 받지 않는다(어느 실행인지 모르면 닫을 수도 거둘 수도 없다). */
@@ -421,7 +466,7 @@ export function markUsed(table: keyof typeof USED_SQL, hash: string): void {
   if (last !== undefined && now - last < USED_EVERY_MS) return;
   if (usedAt.size >= USED_REMEMBER) usedAt.clear();
   usedAt.set(key, now);
-  itemsPool.query(USED_SQL[table], [hash]).catch(() => { usedAt.delete(key); });
+  dataStores.auth(itemsPool).query(USED_SQL[table], [hash]).catch(() => { usedAt.delete(key); });
 }
 
 // 인증 경로(bearer.ts) — 평문 토큰 → 해시 조회. revoked 아니면 LivelyUser shape 반환, 아니면 null.
@@ -448,6 +493,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
               to_jsonb(t) -> 'follow_safe_scopes' AS follow_safe_scopes,
               -- 실행 토큰(#6666)도 같은 까닭으로 행에서 꺼낸다(칸이 없으면 NULL = 실행 토큰 아님).
               to_jsonb(t) -> 'run_ref' AS run_ref,
+              to_jsonb(t) -> 'session_scope' AS session_scope,
               -- 구성원의 역할 · 개별 권한(#5799)도 같은 까닭으로 행에서 꺼낸다(칸이 없거나 구성원이 없으면 NULL = 옛 구성원).
               to_jsonb(m) -> 'role' AS member_role, to_jsonb(m) -> 'grants' AS member_grants,
               ${teamAccessSql("m.id")} AS member_team_access,
@@ -462,7 +508,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       member_state: string | null; member_kind: string | null; token_scopes: unknown; member_scopes: unknown; projects: unknown;
       follow_member_scopes: boolean | null; follow_safe_scopes: unknown; member_role: unknown; member_grants: unknown; member_team_access: unknown;
       client_id: string | null; resource: string | null; app_id: string | null; expires_epoch: string | null;
-      app_live: boolean | null; app_server_principal: boolean | null; tool_ceiling: unknown; run_ref: unknown;
+      app_live: boolean | null; app_server_principal: boolean | null; tool_ceiling: unknown; run_ref: unknown; session_scope: unknown;
     } | undefined;
     if (!row) return null;
     // JSONB scopes/projects 는 런타임에 무엇이든 될 수 있다(마이그레이션 버그·손상) → 보안 경계에서
@@ -495,6 +541,13 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     //   (관리자와의 1:1 대화라고 그 대화의 AI 가 관리자 권한을 갖지 않는다).
     const run = row.run_ref == null ? null : runRefOf(row.run_ref);
     if (row.run_ref != null && (!run || row.tool_ceiling == null || row.app_id || !row.member_id)) return null;
+    const scoped = row.session_scope as SessionCredential | null;
+    if (scoped == null && row.label) {
+      const legacy = /^session-(?:hooks|mcp):(.+)$/.exec(row.label);
+      if (legacy && await hasSessionSelection(legacy[1]!)) return null;
+    }
+    if (scoped != null && (typeof scoped.workspaceId !== "string" || !scoped.workspaceId || typeof scoped.sessionId !== "string"
+      || !scoped.sessionId || !["hook", "mcp"].includes(scoped.purpose) || row.app_id || run || row.member_id !== row.user_id)) return null;
     const confined = agentJobToken || run != null;
     const liveScopes = confined ? scopes.filter((x) => !DANGEROUS_SCOPES.has(x as never)) : scopes;
     //  역할을 받은 구성원의 토큰이면 새 권한을 싣는다(#5799) = 구성원의 지금 권한 ∩ 이 토큰에 발급된 상한(같은 추종 규칙 — principalGrants).
@@ -530,6 +583,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       ...(toolCeiling != null ? { toolCeiling } : {}),
       ...(followsMemberSafe ? { followsMemberSafe: true as const } : {}),
       ...(run ? { run } : {}),
+      ...(scoped ? { sessionCredential: scoped } : {}),
       ...(guestNodeOf(row.label) ? { guestNode: guestNodeOf(row.label) } : {}),
       // numeric → JS number. NaN/음수는 만료없음으로 오독되면 안 되므로 유한수만 통과시킨다.
       expiresAt: row.expires_epoch == null ? null : (Number.isFinite(Number(row.expires_epoch)) ? Math.floor(Number(row.expires_epoch)) : null),

@@ -11,7 +11,7 @@ export interface GuestState {
   enabled: boolean; lan: boolean; sessions: number; bytes: number;
   size: { cpus: number; memoryGb: number } | null;
   /** 격리 실행이 쓸 메모리(GB) 고르기. gb 는 고른 값이고, 켜져 있는 동안 고쳤으면 다음에 켤 때의 값이다. 옛 앱이면 null 이다. */
-  memory: { usual: number; gb: number; choices: number[] } | null;
+  memory: { usual: number; gb: number; choices: number[]; reduced?: boolean } | null;
   folders: GuestFolder[]; tools: GuestTool[];
   /** 이 컴퓨터에서 «나중에» 라고 답한 때(ms). 어느 워크스페이스에서 답했든 같다. 앱이 주지 않으면 null. */
   laterAt: number | null;
@@ -37,7 +37,7 @@ export function readGuestState(raw: unknown): GuestState | null {
     state, reason: str(o.reason) || null, text: str(o.text), percent: typeof o.percent === 'number' && o.percent >= 0 && o.percent <= 100 ? Math.floor(o.percent) : null,
     laterAt: num(o.laterAt) || null, quiet: o.quiet === true, notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
     size: cpus && mem ? { cpus, memoryGb: Math.round(mem / 1024) } : null,
-    memory: choices.includes(num(memory.gb)) ? { usual: num(memory.usual), gb: num(memory.gb), choices } : null,
+    memory: choices.includes(num(memory.gb)) ? { usual: num(memory.usual), gb: num(memory.gb), choices, ...(memory.reduced === true ? { reduced: true } : {}) } : null,
     folders: list(o.folders).map((f) => ({ id: str(f.id), name: str(f.name) || '폴더', write: f.write === true, ok: f.ok !== false, reason: str(f.reason) || null })),
     tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true, installed: h.installed === true })),
   };
@@ -67,7 +67,7 @@ export function guestView(s: GuestState): GuestView {
     case 'preparing':
       return { pill: s.percent === null ? '준비 중' : `준비 중 ${s.percent}%`, tone: 'none', text: `${s.text || '준비하고 있습니다.'} ${CENTRAL}`, ...none, progress: s.percent };
     case 'ready':
-      return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 실행 중입니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼서 메모리를 돌려줍니다.', ...none };
+      return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 실행 중입니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼집니다. 컴퓨터의 메모리가 부족하면 더 일찍 꺼집니다.', ...none };
     case 'idle':
       return { pill: '쉬는 중', tone: 'ok', text: '작업을 시작하면 자동으로 켜집니다. 지금은 메모리를 쓰지 않습니다.', ...none };
     default: {
@@ -90,8 +90,11 @@ export function guestSwitch(s: GuestState): boolean | null {
 /** 메모리 고르기 아래의 글. later 는 켜져 있는 크기와 고른 크기가 달라 다시 켜야 바뀔 때다. */
 export function memoryNote(s: GuestState): { text: string; later: boolean } {
   const now = s.state === 'ready' ? s.size?.memoryGb : undefined, gb = s.memory?.gb;
+  if (now && gb && now < gb && s.memory?.reduced) {
+    return { later: false, text: `컴퓨터의 메모리가 부족해 이번에는 ${now}GB로 켰습니다. 설정은 ${gb}GB로 유지됩니다.` };
+  }
   return now && gb && now !== gb ? { later: true, text: `지금은 ${now}GB로 켜져 있습니다. 다음에 켤 때 ${gb}GB로 바뀝니다.` }
-    : { later: false, text: '크게 잡을수록 세션을 더 많이 열 수 있습니다. 쓴 메모리는 작업이 모두 끝나 꺼질 때 돌려줍니다.' };
+    : { later: false, text: '격리 환경에서 쓸 수 있는 최대 메모리를 정합니다. 용량을 늘리면 세션을 더 많이 열 수 있습니다.' };
 }
 
 export const folderNote = (f: GuestFolder): string => (f.ok ? (f.write ? '읽기와 쓰기' : '읽기만')

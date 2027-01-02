@@ -11,11 +11,14 @@ import { dockerMemoryMb, jobContainerName } from "./launch-docker.js";
 
 const execFileAsync = promisify(execFile);
 export interface DockerCapDeps {
+  availableMb(): Promise<number>;
+  totalMb(): number;
   docker(args: string[]): Promise<string>;
   cgroupOf(pid: number): Promise<string | null>;
   read(path: string): Promise<string | null>;
 }
 const live: DockerCapDeps = {
+  availableMb: memAvailableMb, totalMb: memTotalMb,
   docker: async (args) => (await execFileAsync(process.env.LIVELY_DOCKER_BIN?.trim() || "docker", args, { timeout: 15_000, encoding: "utf8" })).stdout,
   cgroupOf,
   read: (path) => fsp.readFile(path, "utf8").then((s) => s.trim(), () => null),
@@ -35,7 +38,7 @@ export function dockerCapIo(name: string, cgroup: string, d: DockerCapDeps = liv
       if (args.length) await d.docker(["update", ...args, name]);
     },
     squeeze: async () => { await d.docker(["pause", name]); return async () => { await d.docker(["unpause", name]).catch(() => d.docker(["unpause", name])); }; },
-    availableMb: memAvailableMb, cores, totalMb: memTotalMb(), wait: (ms) => new Promise((done) => { setTimeout(done, ms); }),
+    availableMb: d.availableMb, cores, totalMb: d.totalMb(), wait: (ms) => new Promise((done) => { setTimeout(done, ms); }),
   };
 }
 
@@ -51,5 +54,5 @@ export async function dockerJobResources(sessionId: string, q: ResourceRequest, 
   if (!(pid > 0)) return { status: "unavailable", reason: "session-not-running" };
   const at = await d.cgroupOf(pid);
   if (!at || at === "/") return { status: "unsupported", reason: "container-limits-unreadable" };
-  return cappedResources(name, { ...q, policy: { highMb: 0, maxMb: dockerMemoryMb(jobMemoryMb, memTotalMb()) } }, dockerCapIo(name, at, d));
+  return cappedResources(name, { ...q, policy: { highMb: 0, maxMb: dockerMemoryMb(jobMemoryMb, d.totalMb()) } }, dockerCapIo(name, at, d));
 }

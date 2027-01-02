@@ -100,14 +100,17 @@ const src = read("src/terminal/sessions.ts");
   const tryAt = blk.indexOf("try { await tmuxBatch(meta); }", metaAt);
   ok(tryAt > metaAt, "WR6-b 표식 묶음은 try 안에서 보낸다 — 실패를 그냥 던지지 않는다(E32)");
   const catchBody = tryAt > 0 ? blk.slice(tryAt, blk.indexOf("\n  }\n", tryAt)) : "";
-  const killAt = catchBody.indexOf('"kill-session", "-t", id');
+  const killAt = catchBody.indexOf("const gone = await tmuxKill(id).then(() => true, () => false);");
   const delAt = catchBody.indexOf("dropOwnRow()");
-  ok(killAt > 0, "WR6-c 실패하면 방금 만든 판을 kill 한다(E32)");
+  const killBody = code(/async function tmuxKill\(id: string\): Promise<void> \{([\s\S]*?)\n\}/.exec(src)?.[1] ?? "");
+  ok(killAt > 0 && /await closeSessionHome\(id, async \(\) => \{\s*try \{ await tmux\(\["kill-session", "-t", id\]\); return true; \}/.test(killBody),
+    "WR6-c 실패하면 방금 만든 판을 종료하고 그 요청의 성공과 실패를 구분한다(E32)");
   //  #4694 — «이번 호출이 먼저 쓴 행» 판정은 dropOwnRow 한 자리에 모였다(mirrored && !reuseId — 같은 id 복원의 행은 남긴다).
   ok(delAt > killAt && /if \(gone && inside\) await dropOwnRow\(\)/.test(catchBody)
     && /const dropOwnRow = \(\): Promise<void> => \(mirrored && !reuseId \? deleteSessionState\(id\)/.test(blk),
     "WR6-d ★ DB 행은 판이 사라진 게 확인됐고(gone) 이번 호출이 먼저 쓴 행(inside·mirrored, 같은 id 복원 아님)일 때만 지운다(E32·#4694)");
-  ok(/isSessionGoneError\(/.test(catchBody), "WR6-e «사라졌다» 는 kill 성공 또는 «그런 세션 없음» 확답이다(E32)");
+  ok(/catch \(err\) \{\s*if \(!isSessionGoneError\(err\) && \(await localServerAbsentVerdict\(err\)\) !== true\) throw err;\s*return false;\s*\}\s*\}, sessionHomeRecovery\(id\)\);/.test(killBody),
+    "WR6-e 이미 없다는 확답만 허용하고 다른 오류는 다시 던진다. 직접 종료하지 않은 판의 폴더는 지우지 않는다(E32)");
   ok(/throw new HttpError\(503,/.test(catchBody) && catchBody.indexOf("throw new HttpError(503,") > delAt, "WR6-f 되돌린 뒤 503 으로 알린다(E32)");
   ok(/await tmuxBatchQuiet\(sessionWindowCmds\(id,/.test(blk), "WR7 창·기록 범위 옵션도 한 벌 빌더(sessionWindowCmds)에서 온다(E33)");
   ok(!/"@box_harness"/.test(code(blk)), "WR8 createSession 본문에 @box_harness 를 인라인으로 박는 코드가 없다 — 목록은 한 벌이다(E34)");

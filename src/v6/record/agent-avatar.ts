@@ -1,4 +1,5 @@
 // 이름을 바꿔도 같은 얼굴을 쓴다. 외부로 이름·식별자나 사진을 보내지 않고 PNG를 만든다.
+import { dataStores } from "../../db/data-stores.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PNG } from "pngjs";
@@ -39,6 +40,7 @@ export function agentAvatar(key: string): string {
 }
 
 // 홈페이지 팀 대화의 프로필 원본(lvly-cloud web/team/index.html의 --liv-face)을 쓴다. 이름이나 key가 겹쳐도 agent_default로 지정된 한 명에게만 쓴다.
+// 관리자가 기본 담당으로 고른 다른 에이전트는 자기 사진을 쓴다.
 let livFace: string | undefined;
 function homepageAvatar(): string {
   return livFace ??= "data:image/webp;base64," + readFileSync(new URL("../../../public/media/liv-avatar.webp", import.meta.url), "base64");
@@ -49,16 +51,16 @@ export async function refreshDefaultAvatar(key: string) {
   const { rows: [row] } = await itemsPool.query(`SELECT a.member_id
     FROM agent_default d JOIN agent a ON d.agent_id=a.id AND d.tenant_id=a.tenant_id
     JOIN org_member m ON a.member_id=m.id AND ($2::boolean OR a.tenant_id=m.tenant_id)
-    WHERE d.id=1 AND a.key=$1 AND m.kind='agent' AND m.avatar_char IS NULL AND m.avatar_color IS NULL
+    WHERE d.id=1 AND d.source<>'chosen' AND a.key=$1 AND m.kind='agent' AND m.avatar_char IS NULL AND m.avatar_color IS NULL
       AND (nullif(m.avatar,'') IS NULL OR m.avatar LIKE 'data:image/png;base64,%')`, [key, registryModeActive()]);
   if (row) await fillAgentAvatar(key, row.member_id);
 }
 
 // 예전 자동 생성 사진과 빈 칸만 바꾼다. 사용자가 지정한 사진·이니셜·색은 쓰는 순간에 다시 확인한다.
 export async function fillAgentAvatar(key: string, member: string) {
-  await itemsPool.query(`UPDATE org_member m
+  await dataStores.identity(itemsPool).query(`UPDATE org_member m
     SET avatar=CASE WHEN d.id IS NOT NULL THEN $5 ELSE $2 END, version=m.version+1, updated_at=now()
-    FROM agent a LEFT JOIN agent_default d ON d.id=1 AND d.agent_id=a.id AND d.tenant_id=a.tenant_id
+    FROM agent a LEFT JOIN agent_default d ON d.id=1 AND d.source<>'chosen' AND d.agent_id=a.id AND d.tenant_id=a.tenant_id
     WHERE m.id=$1 AND a.key=$3 AND a.member_id=m.id AND ($4::boolean OR a.tenant_id=m.tenant_id)
       AND m.kind='agent' AND m.avatar_char IS NULL AND m.avatar_color IS NULL
       AND (nullif(m.avatar,'') IS NULL OR (d.id IS NOT NULL AND m.avatar=$2))`,

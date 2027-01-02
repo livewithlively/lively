@@ -26,6 +26,7 @@
 //   ① 넘치면 **새것 쪽**을 남긴다(KEEP_FRONT 가 아니면 뒤가 새것) · ② 버렸으면 응답에 개수를 싣는다 ·
 //   ③ 행 키 저장소는 형식이 깨진 키를 받지 않는다(실측 `sess:box-…](https:` · `route:raw:activate?code=…`).
 //  그리고 기기끼리 문서를 통째로 덮던 것을 **저장소 단위 병합**(patchShellPrefs)으로 좁혔다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
 
 /** 저장소의 모양 — list=순서 있는 문자열 목록 · map=문자열→문자열 · str=문자열 하나. */
@@ -43,8 +44,6 @@ export const SHELL_PREF_STORES: Readonly<Record<string, ShellPrefKind>> = {
   lively_v2_side_invited: "str",      // #3870 홈 「초대받은 세션」 층('off' = 끔 · 없으면 켬)
   lively_v2_side_grpclosed: "list",   // 접어 둔 프로젝트 그룹
   lively_v2_side_grpopened: "list",   // 펴 둔 프로젝트 그룹
-  lively_v2_opened: "list",           // 펼쳐 둔 프로젝트
-  lively_v2_side_selclosed: "list",   // 선택된 프로젝트인데도 일부러 접어 둔 것
   lively_v2_proj_fold_closed: "list", // 접어 둔 폴더
   lively_v2_rail_main: "list",        // 레일 메인 줄 순서(사람이 끌어 정한 자리)
   lively_v2_recent_apps: "list",      // 최근에 연 앱
@@ -57,6 +56,8 @@ export const SHELL_PREF_STORES: Readonly<Record<string, ShellPrefKind>> = {
   //   「뺀 앱」 묶음에서 다시 넣는다. 사람의 결정이라 계정에 묶인다 — 노트북에서 뺀 앱이 데스크톱에서 다시 서 있으면 그게 더 이상하다.
   //   새로 뺀 것을 뒤에 붙이므로 넘치면 뒤(새것)를 남긴다(KEEP_FRONT 아님).
   lively_v2_pad_hidden: "list",
+  //  #6919 터미널에서 긴 글을 붙여넣을 때 나오는 안내('off' = 다시 보지 않기를 눌렀다 · 없으면 보여 준다). 선언은 web/standalone/terminal.ts.
+  lively_paste_tip: "str",
 };
 
 /**
@@ -271,7 +272,7 @@ const PATCHED_KEY = "~patched";
 export async function setShellPrefs(memberId: string, prefs: unknown): Promise<ShellPrefs | null> {
   if (!memberId) throw new Error("no member");
   const { prefs: clean, dropped } = normalizeShellPrefsReport(prefs);
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.shell(itemsPool),
     `INSERT INTO member_shell_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()
        WHERE NOT (jsonb_typeof(member_shell_pref.prefs) = 'object' AND member_shell_pref.prefs ? '${PATCHED_KEY}')
@@ -307,7 +308,7 @@ export async function patchShellPrefs(memberId: string, patch: unknown): Promise
   if (!Object.keys(sets).length && !clears.length) return { ...(await getShellPrefs(memberId)), merged: true };
   sets[PATCHED_KEY] = true;   // 이 행은 이제 patch 로 관리된다 — 옛 번들의 통째 교체를 받지 않는다(PATCHED_KEY 머리말)
   //  저장된 값이 객체가 아니면(과거 손상·손으로 고친 행) {} 로 보고 병합한다 — `배열 || 객체` 는 배열로 굳어 영영 안 풀린다.
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.shell(itemsPool),
     `INSERT INTO member_shell_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE
        SET prefs = ((CASE WHEN jsonb_typeof(member_shell_pref.prefs) = 'object' THEN member_shell_pref.prefs ELSE '{}'::jsonb END)

@@ -3,9 +3,11 @@
 //   바깥 앱 · 책임자가 뺀 것)는 access-policy.pg-test 의 L 이 잰다.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { RUN_ONLY_TOOLS } from "../../agent-runtime/contract.js";
 import { joinAppTools } from "../../apps/builtin-tools.js";
 import { ROLE_GRANTS, permits, runGrants } from "../../auth/permissions.js";
 import { buildToolCandidates } from "../../capabilities/index.js";
+import { installedOperation } from "../../capabilities/operation-catalog.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
 import { setToolCandidates, toolCandidates, type ToolCandidate } from "../../mcp/mcp-surface.js";
 import { ALWAYS_TOOLS } from "./access-spec.js";
@@ -21,9 +23,9 @@ const usable = (who: typeof member, c: ToolCandidate): boolean => permits(who, c
 const members = toolCandidates().filter((c) => c.defaultExposed && usable(member, c));
 
 //  살펴보고 저절로 켜도 된다고 정한 적는 도구. 구성원의 세션에서 되는 일이고, 되돌릴 수 있거나 입력을 제한했고(agent-limits), 다른 사람의 이름 · 계정으로 돌지 않는다.
-const REVIEWED = `activity_log app_folder_limit_set app_publish_preview app_revert app_save app_server_idle_set app_server_resume app_server_stop app_spec category_create
+const REVIEWED = `activity_log agent_memory_pin app_folder_limit_set app_operation_write app_publish_preview app_revert app_save app_server_idle_set app_server_resume app_server_stop app_spec category_create
   category_edge_remove category_edge_set category_group_upsert category_set_repos category_update cron_run_now cron_set domainmap_ingest
-  feed_target_create feed_target_drain feed_target_set_categories feed_target_update knowledge_link knowledge_link_category knowledge_move knowledge_propose_category
+  feed_target_create feed_target_drain feed_target_set_categories feed_target_update knowledge_comment_post knowledge_comment_reaction knowledge_link knowledge_link_category knowledge_move knowledge_propose_category
   knowledge_save knowledge_set_fields knowledge_set_lifecycle knowledge_set_searchable knowledge_set_title knowledge_set_wiki map_code_unit me_credential_verify org_alert_test
   org_app_set_enabled org_app_tools_set_write org_collector_discover org_collector_preset_upsert org_collector_preview org_collector_sync_run org_collector_upsert
   org_connector_discover org_connector_run_cancel org_connector_sync_run org_connector_upsert org_distill_duty_category_upsert org_distill_duty_figma_ensure
@@ -31,14 +33,33 @@ const REVIEWED = `activity_log app_folder_limit_set app_publish_preview app_reve
   org_embeddings_backfill_pause org_embeddings_chunk_search org_injection_update org_manager_finding_report org_manager_finding_resolve org_manager_findings_apply org_manager_run
   org_manager_upsert org_mcp_refresh org_mcp_upsert org_pipeline_run_now org_project_embeddings_backfill org_update_profile org_wiki_repo_ensure project_archive_v6
   project_create_v6 project_folder_create_v6 project_folder_update_v6 project_link_category_v6 project_link_knowledge_v6 project_link_project_v6 project_list_create_v6
-  project_list_set_folder_v6 project_list_set_settings_v6 project_list_update_v6 project_set_categories_v6 project_set_list_v6 project_set_repos_v6 project_set_status_v6
+  project_list_set_folder_v6 project_list_set_settings_v6 project_list_update_v6 project_session_bind_v6 project_session_tasks_set_v6 project_set_categories_v6 project_set_list_v6 project_set_repos_v6 project_set_status_v6
   project_status_template_create_v6 project_status_template_set_default_v6 project_status_template_update_v6 project_update_v6 source_link_knowledge source_save
   store_insert store_sql store_sql_batch store_update task_checklist_v6 task_comment_reaction_v6 task_comment_v6 task_create_v6 task_field_create_v6 task_field_update_v6
   task_field_value_set_v6 task_links_v6 task_set_status_v6 task_tag_update_v6 task_tags_v6 task_time_v6 task_update_v6 workspace_reclaim`.split(/\s+/).sort();
 
 test("★ 저절로 켜지는 «적는 도구» 는 살펴본 것뿐이다 — 새 도구가 늘었으면 REVIEWED 에 넣거나, 에이전트가 하면 안 되는 일이면 agent-tools 의 LEFT_OUT 에 까닭과 함께, 되돌릴 수 없는 일이면 confirm-tools 에 넣는다", async () => {
   const can = await agentToolNames(RECORD_MCP_TOOL_NAMES);
-  assert.deepEqual(members.filter((c) => can.has(c.name) && !NOT_BY_DEFAULT.has(c.name) && c.mutates !== false).map((c) => c.name).sort(), REVIEWED);
+  const writes = members.filter((c) => can.has(c.name) && !NOT_BY_DEFAULT.has(c.name) && c.mutates !== false).map((c) => c.name).sort();
+  // 기억 검토는 리더의 독립 업무, 받은 의견은 그 담당의 독립 업무에서만 쓴다. 실제 범위는 agent-memory.pg-test가 확인한다.
+  assert.deepEqual([...RUN_ONLY_TOOLS].sort(), ["access_request", "agent_memory_feedback", "agent_memory_progress", "agent_memory_review", "conversation_agent", "conversation_ask"]);
+  assert.deepEqual(writes.filter(name => RUN_ONLY_TOOLS.includes(name)), ["agent_memory_feedback", "agent_memory_review"]);
+  assert.deepEqual(writes.filter(name => !RUN_ONLY_TOOLS.includes(name)), REVIEWED);
+  assert.equal(can.has("agent_memory_leader"), false, "리더 지정은 관리자만 할 수 있다");
+});
+
+test("설치 앱 변경은 읽기 전용 대화와 앱 자체의 자격으로 실행할 수 없다", async () => {
+  const write = installedOperation(true);
+  assert.equal(write.name, "app_operation_write");
+  assert.equal(write.mutates, true);
+  const caller = { ...member, userId: "member", email: "", projects: [] };
+  const args = { app: "sample", name: "save", contract: "a".repeat(16), release: "b".repeat(24), request_id: "first" };
+  // 요청 번호가 다르면 실행기로 넘어가기 전에 멈춘다. 읽기 전용·앱 자격이면 이 비교 전부터 거절한다.
+  const ctx = { source: "mcp", requestKey: "second" };
+  await assert.rejects(write.handler(args, caller, ctx), { status: 400, body: { code: "invalid_request_key" } });
+  await assert.rejects(write.handler(args, caller, { ...ctx, readOnly: true }), { status: 403 });
+  await assert.rejects(write.handler(args, { ...caller, appId: "sample" }, ctx), { status: 403 });
+  await assert.rejects(write.handler(args, { ...caller, appServer: true }, ctx), { status: 403 });
 });
 
 test("★ 구성원의 AI 가 쓰는 도구는 에이전트도 쓴다 — 빠지는 것에는 모두 까닭이 있다(#6818)", async () => {

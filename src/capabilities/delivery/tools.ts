@@ -46,7 +46,7 @@ export const toolsCapabilities: Capability[] = [
       //   틈: 이 검사는 도구 이름 자리 잠금(apps/app-mcp-store.ts) 밖이라 앱 설치와 정확히 같은 때면 둘 다 지날 수 있다(결과는 가려짐 + 목록 등록 경고).
       //   도구 묶음(프리셋)은 이 길을 지나지 않는다 — 그 이름은 앱 쪽 설치가 처음부터 막고, 관리 창구(org_http_tool_preset_apply)가 한 번 더 본다.
       if (kind === "http_proxy" && !(await getTool(rawName)) && (await takenMcpToolNames([rawName], { orgTools: false })).length) {
-        throw new HttpError(409, `name '${rawName}' 은(는) 이 워크스페이스의 앱이 AI 도구로 선언한 이름(mcp_tools)과 겹칩니다 — 다른 이름을 쓰세요`);
+        throw new HttpError(409, `이 워크스페이스의 앱이 이미 쓰는 도구 이름입니다: ${rawName}. 다른 이름을 입력해 주세요.`);
       }
       const base: OrgToolInput = {
         name: rawName, kind: kind as ToolKind,
@@ -78,7 +78,7 @@ export const toolsCapabilities: Capability[] = [
           if (!cfg.allowed_auth_envs.includes(authEnv)) {
             throw new HttpError(400, managedMode()
               ? "이 라이블리에서는 서버의 환경변수를 도구 인증에 쓸 수 없습니다. 구성원 자격(auth_kind)을 골라 주세요."
-              : `auth_env '${authEnv}' 는 허용 목록(allowed_auth_envs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
+              : `허용 목록에 없는 서버 환경변수입니다: ${authEnv}. [도구가 접속해도 되는 곳]의 [환경변수 이름]에 먼저 추가해 주세요.`);
           }
         }
         base.scope = scope;

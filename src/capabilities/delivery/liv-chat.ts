@@ -1,7 +1,7 @@
 // delivery ▸ liv-chat — 화면이 리브를 여는 창구(#1631 · #4032 · #4970). 리브는 **진짜 세션**이다(org/liv/session.ts).
 //
 //  ── 무엇이 바뀌었나(#4032, 상민님 결정 2026-09-16) ──
-//  종전엔 리브 탭의 한 마디가 헤드리스 한 턴이었다(me_liv_turn → spawnTaskSession). 그 경로는 게이트웨이가 도는 기계의 tmux 를
+//  종전엔 리브 탭의 한 마디가 헤드리스 한 턴이었다(me_liv_turn). 그 경로는 게이트웨이가 도는 기계의 tmux 를
 //  직접 불러, 세션을 노드의 세션 컨테이너에 띄우는 매니지드에서는 한 번도 안 떴다(500 — 판이 sudo 에서 즉사, 다음 set-option 이
 //  «no server running»). 그래서 리브는 그 사람의 리브 세션 하나가 됐다.
 //
@@ -125,7 +125,7 @@ export async function openLiv(user: LivelyUser, input: { job?: unknown; text?: u
     } catch (e) {
       if (e instanceof HttpError) throw e;
       //  세션을 못 연 이유를 사람에게 그대로 말한다 — 이 자리의 실패가 500 «internal_error» 로 뭉개져 원인을 못 찾은 것이 #4032 였다.
-      throw new HttpError(503, `리브를 열지 못했습니다 — ${(e as Error)?.message ?? e}`, { cause: e });
+      throw new HttpError(503, `리브를 열지 못했습니다. 잠시 뒤 다시 시도해 주세요. (${(e as Error)?.message ?? e})`, { cause: e });
     }
   }
   if (!r) return { ai: false, reason: "ai-not-connected" };

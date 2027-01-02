@@ -14,6 +14,7 @@
 //   구성원 — unit-plan 머리말 ★) · 모두(잠그지 않음). 어느 쪽이든 조직 정책 안으로만. 본인 신고는 후보로만 선다.
 //  ⚠ 잠금 순서는 단위 → 자료다. 저장·대상 맞추기는 단위 행을 FOR SHARE 로, 공개범위 바꾸기·구성원 빠짐은 FOR UPDATE 로 잡아
 //   «옛 공개범위로 계산한 대상이 새 공개범위 뒤에 커밋되는» 일을 막는다(리뷰 2026-10-16 B1).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
@@ -528,7 +529,7 @@ export async function advanceUnitCursor(
   const plan = plans.get(u.id)!;
   if (!canAdvanceCursor(plan, by)) return { ok: false, reason: plan.assignee ? "not_assignee" : plan.reason };
   const readBy = by.member ? String(by.member) : `collector:${by.collector_id}`;
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `UPDATE collect_unit SET
         cursor = COALESCE($2::jsonb, cursor),
         read_at = CASE WHEN $6::boolean THEN COALESCE($3::timestamptz, now()) ELSE read_at END,
@@ -651,10 +652,10 @@ export async function applySourceAudience(q: Q, sourceIds: readonly number[], ct
     for (let i = 0; i < todo.length; i += AUDIENCE_BATCH) {
       const chunk = todo.slice(i, i + AUDIENCE_BATCH);
       //  모두(open) — 잠금을 풀고 대상을 지운다. 그 밖 — 잠그고 대상을 갈아 끼운다.
-      await q.query(`UPDATE source SET visibility=$2 WHERE id = ANY($1::int[])`, [chunk, want.open ? "open" : "members"]);
-      await q.query(`DELETE FROM source_member WHERE source_id = ANY($1::int[])`, [chunk]);
+      await dataStores.brain(q).query(`UPDATE source SET visibility=$2 WHERE id = ANY($1::int[])`, [chunk, want.open ? "open" : "members"]);
+      await dataStores.brain(q).query(`DELETE FROM source_member WHERE source_id = ANY($1::int[])`, [chunk]);
       if (!want.open && want.members.length) {
-        await q.query(
+        await dataStores.brain(q).query(
           `INSERT INTO source_member(source_id, subject_kind, member_id)
            SELECT s, 'member', m FROM unnest($1::int[]) AS s CROSS JOIN unnest($2::text[]) AS m
            ON CONFLICT DO NOTHING`, [chunk, want.members]);
@@ -687,7 +688,7 @@ export async function syncUnitAudience(q: Q, unitIds: readonly number[], ctx?: W
 
 /** 이 사람을 이 단위의 «확인된» 볼 수 있는 구성원으로 — 그 사람 커넥터로 그 단위를 실제로 읽은 것이 확인됐을 때. 새로 확인되면 true. */
 async function verifyMember(q: Q, unitId: number, member: string): Promise<boolean> {
-  const r = await q.query(
+  const r = await dataStores.brain(q).query(
     `UPDATE collect_unit_member SET verified_at = now(), seen_at = now()
       WHERE unit_id = $1 AND member_id = $2 AND verified_at IS NULL RETURNING 1`, [unitId, member]);
   return r.rows.length > 0;
@@ -774,7 +775,7 @@ export async function storeUnitItems(
         //  공개범위를 단위가 정하나: 새 자료 · 또는 이미 다른 단위가 정하고 있던 자료(합집합에 보탠다).
         const owned = inserted
           || (await client.query(`SELECT 1 FROM collect_unit_source WHERE source_id=$1 AND audience LIMIT 1`, [sid])).rows.length > 0;
-        await client.query(
+        await dataStores.brain(client).query(
           `INSERT INTO collect_unit_source(unit_id, source_id, audience) VALUES($1,$2,$3)
            ON CONFLICT (unit_id, source_id) DO UPDATE SET audience = collect_unit_source.audience OR EXCLUDED.audience`,
           [unitId, sid, owned]);
@@ -900,7 +901,7 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
         //  신고로만 생긴 채 아직 검토 전(candidate)인 구성원 경로 단위는 처음 오는 서버 목록이 종류·첫 제안·주인을 다시 정한다(PROVISIONAL).
         //  그 밖의 이미 있는 단위는 건드리지 않는다 — 사람이 수집 전 검토에서 정한 값이다.
         const vis = verified ? defaultVisibilityForKind(kind) : "viewers";
-        const up = await client.query(
+        const up = await dataStores.brain(client).query(
           `INSERT INTO collect_unit(app, instance, ref, kind, name, connector, route, state, visibility, owner_member, updated_by)
            VALUES($1,$2,$3,$4,$5,$6,'member_ai','candidate',$8,$9,$7)
            ON CONFLICT (tenant_id, app, instance, ref) DO UPDATE SET
@@ -917,7 +918,7 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
         //   단, AI 계정으로 본 적이 없는 줄(ai=false — 토큰 수집기가 올린 줄)에 든 {claude} 는 칸의 기본값일 뿐 Claude 가 본 것이 아니다.
         //   거기에 덧붙이면 «Claude 로도 봤다» 가 지어진다 — 그 줄은 이 제공자 하나로 **바꾼다**. (ai 자체는 여기서 건드리지 않는다 —
         //   그 줄을 AI 후보로 올릴지는 Claude 목록도 지금 정하지 않는 일이다.)
-        const m = await client.query(
+        const m = await dataStores.brain(client).query(
           `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at, seen_via)
            VALUES($1, $2, COALESCE((SELECT max(priority) FROM collect_unit_member WHERE unit_id=$1), 0) + 10, 'listing',
                   CASE WHEN $3::boolean THEN now() END, ARRAY[$4::text])
@@ -945,7 +946,7 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
         //   · 알려진 대가: 한 제공자의 «전부» 목록이 그 사람이 다른 제공자로만 본 줄까지 지운다. 두 제공자가 서로 다른 외부 계정 ·
         //     워크스페이스에 붙어 있으면 잘못 지우고, 그때 자료가 닫히며 좁아진 지식은 다시 넓어지지 않는다. 잘못 지운 줄은 그 제공자의
         //     다음 목록 실행이 다시 세운다. 다른 워크스페이스로 보이는 목록의 «전부» 를 무시하는 겹침 검사(설계 §5)는 저장 단계와 함께 놓는다.
-        const left = await client.query(
+        const left = await dataStores.brain(client).query(
           `DELETE FROM collect_unit_member m USING collect_unit u
             WHERE m.unit_id = u.id AND m.member_id = $1 AND u.app = $2 AND u.instance = $3
               AND m.via IN ('listing', 'split')
@@ -1049,7 +1050,7 @@ async function setHealth(q: Q, member: string, provider: CollectProvider, change
   if (prev && new Date(prev.updated_at).getTime() > at.getTime()) return;
   if (change.state === "ok") {
     if (!prev) return;                                            // 끊긴 적 없는 칸은 만들지 않는다
-    await q.query(
+    await dataStores.brain(q).query(
       `UPDATE collect_assignee_state SET state='ok', reason=NULL, fails=0, retry_at=NULL, notified_at=NULL,
               since = CASE WHEN state <> 'ok' THEN $3 ELSE since END, last_run_id=$4, updated_at=$3
         WHERE member_id=$1 AND connector=$2`, [member, conn, at, runId]);
@@ -1058,7 +1059,7 @@ async function setHealth(q: Q, member: string, provider: CollectProvider, change
   const same = prev?.state === change.state;
   const fails = same ? Number(prev!.fails) + 1 : 1;
   const retryAt = new Date(at.getTime() + retryDelayMs(change.state, fails));
-  await q.query(
+  await dataStores.brain(q).query(
     `INSERT INTO collect_assignee_state(member_id, connector, state, reason, since, retry_at, fails, last_run_id, notified_at, updated_at)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$5)
      ON CONFLICT (tenant_id, member_id, connector) DO UPDATE SET
@@ -1104,7 +1105,7 @@ export async function notifyStalledUnits(
       //  GREATEST — 끊김 시각(since)은 그 사람 컨테이너 시계(실행이 끝난 시각)라 게이트웨이 시계보다 조금 앞설 수 있다.
       //   «이번 끊김에 알렸다(notified_at ≥ since)» 가 시계 차이로 거짓이 되어 매 결과마다 다시 알리지 않게.
       //  (#5999) 알림 대상은 그 제공자의 줄에서 나온다(unit-plan.noticeTargets) — 표시도 그 줄에 한다.
-      await itemsPool.query(
+      await dataStores.brain(itemsPool).query(
         `UPDATE collect_assignee_state SET notified_at = GREATEST($3::timestamptz, since) WHERE member_id=$1 AND connector=$2`,
         [t.member_id, healthKey(provider, t.kind === "login" ? ANY_CONNECTOR : t.connector), new Date(now)]);
       sent++;
@@ -1339,7 +1340,7 @@ export async function updateUnit(id: number, patch: UnitPatch, actor: Actor, ctx
     //   표본(sched.hist)은 단위 조회 칸에서 뺐다(판마다 쌓여 무겁다 — 목록·틱은 안 쓴다) — 자동으로 되돌릴 때만 따로 읽는다.
     const hist = ivAuto ? (await client.query(`SELECT sched->'hist' AS hist FROM collect_unit WHERE id = $1`, [id])).rows[0]?.hist : null;
     const ivVal = !ivSet ? null : patch.interval_sec ?? effectiveIntervalSec({ interval_sec: null, interval_auto: true }, hist, Math.floor(Date.now() / 1000));
-    await client.query(
+    await dataStores.brain(client).query(
       `UPDATE collect_unit SET
           state = COALESCE($2, state),
           interval_sec = CASE WHEN $3::boolean THEN $4::int ELSE interval_sec END,
@@ -1365,11 +1366,11 @@ export async function updateUnit(id: number, patch: UnitPatch, actor: Actor, ctx
       const rest = viewers.filter((m) => !patch.priorities!.includes(m));
       const order = [...patch.priorities, ...rest];
       for (let i = 0; i < order.length; i++) {
-        await client.query(`UPDATE collect_unit_member SET priority=$3 WHERE unit_id=$1 AND member_id=$2`, [id, order[i], (i + 1) * 10]);
+        await dataStores.brain(client).query(`UPDATE collect_unit_member SET priority=$3 WHERE unit_id=$1 AND member_id=$2`, [id, order[i], (i + 1) * 10]);
       }
     }
     if (visChanged) {
-      await client.query(`UPDATE collect_unit SET visibility=$2, owner_member=$3 WHERE id=$1`, [id, next, next === "me" ? actor.member : null]);
+      await dataStores.brain(client).query(`UPDATE collect_unit SET visibility=$2, owner_member=$3 WHERE id=$1`, [id, next, next === "me" ? actor.member : null]);
       //  이미 모은 자료도 새 공개범위로 — 같은 트랜잭션이라 좁힌 순간 빠진 사람이 계속 보는 틈이 없다.
       //  그 자료로 이미 증류한 지식도 같은 트랜잭션에서 좁혀진다(applySourceAudience → reconcileDerivedVisibility · #4824).
       //  넓히기(모두로)는 지식에 따라가지 않는다 — 지식 넓히기는 사람 몫이다.
@@ -1443,7 +1444,7 @@ export async function splitUnit(
       //  공개범위는 부모를 따른다. 다만 부모가 «나만» 인데 그 사람이 자식을 볼 수 없으면 «볼 수 있는 사람만» 으로(못 보는 사람의 것이 되지 않게).
       const kidViewers = want.get(it.ref) ?? [];
       const vis: UnitVisibility = p.visibility === "me" && (!p.owner_member || !kidViewers.includes(p.owner_member)) ? "viewers" : p.visibility;
-      const r = await client.query(
+      const r = await dataStores.brain(client).query(
         `INSERT INTO collect_unit(app, instance, ref, kind, name, parent_id, route, collector_id, connector, state, visibility, owner_member, updated_by)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT (tenant_id, app, instance, ref) DO UPDATE SET parent_id = EXCLUDED.parent_id, updated_at = now(), updated_by = EXCLUDED.updated_by
@@ -1457,7 +1458,7 @@ export async function splitUnit(
       for (const m of want.get(it.ref) ?? []) {
         const pm = p.members.find((x) => x.member_id === m);
         //  (#5999) 본 제공자도 부모 줄에서 물려받는다 — 자식은 부모의 한 조각이라, 그 사람이 부모를 본 계정으로 자식도 본다.
-        await client.query(
+        await dataStores.brain(client).query(
           `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at, seen_via) VALUES($1,$2,$3,'split',$4,$5::text[])
            ON CONFLICT (unit_id, member_id) DO NOTHING`, [cid, m, pm?.priority ?? 100, pm?.verified_at ?? null, pm?.seen_via ?? ["claude"]]);
       }
@@ -1531,7 +1532,7 @@ export async function syncCollectorUnits(): Promise<ReconcileResult> {
     //   수집기가 모은 자료 자체는 수집기 쪽 정책을 따른다 — 이 칸은 수집기가 끊겨 구성원이 이어 모은 자료에만 쓰인다.
     const first = defaultVisibilityForKind(u.kind);
     const vis = first === "me" && !u.owner ? "viewers" : first;
-    const r = await itemsPool.query(
+    const r = await dataStores.brain(itemsPool).query(
       `INSERT INTO collect_unit(app, instance, ref, kind, name, route, collector_id, state, last_item_at, visibility, owner_member, updated_by)
        VALUES($1,$2,$3,$4,$5,'lively_collector',$6,'active',$7,$8,$9,'system:collect-unit-migrate')
        ON CONFLICT (tenant_id, app, instance, ref) DO UPDATE SET
@@ -1548,7 +1549,7 @@ export async function syncCollectorUnits(): Promise<ReconcileResult> {
     const row = r.rows[0] as { id: number; created: boolean };
     if (row.created) res.created++; else res.updated++;
     //  (#5999) 인증 후보 줄에도 올린다 — 이 수집기가 이 단위를 읽는다는 사실(모인 자료 · 자격 주인)이 근거라 확인된 줄이다.
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `INSERT INTO collect_unit_reader(unit_id, collector_id, verified_at) VALUES($1,$2,now())
        ON CONFLICT (unit_id, collector_id) DO UPDATE SET seen_at = now(),
           verified_at = COALESCE(collect_unit_reader.verified_at, EXCLUDED.verified_at)`, [Number(row.id), u.collector_id]);
@@ -1589,7 +1590,7 @@ export async function syncCollectorUnits(): Promise<ReconcileResult> {
         const last = await itemsPool.query(`SELECT max(occurred_at) AS at FROM source WHERE external_system=$1`, [preset]);
         const id = await upsert({ app: preset, instance: "default", ref: email, kind: "mailbox", name: email, collector_id: c.id, last_at: last.rows[0]?.at, owner });
         //  메일함 주인은 서버가 아는 사실(수집기 자격 주인)이라 처음부터 확인된 구성원이다.
-        await itemsPool.query(
+        await dataStores.brain(itemsPool).query(
           `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at) VALUES($1,$2,10,'migrate',now())
            ON CONFLICT (unit_id, member_id) DO UPDATE SET verified_at = COALESCE(collect_unit_member.verified_at, now())`,
           [id, owner]);

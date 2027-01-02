@@ -14,11 +14,11 @@ import { renderContext } from './context.js';   // #1419 T6 맥락 관리 — �
 import { isDistillerDetailPath } from './lib/distiller-path.js';
 import { renderCategories } from './categories.js';   // 클래식 단독 화면의 분류체계 전체 페이지(#4233. 새 셸에서는 앱)
 import { openTaxonomyApp } from './taxonomy-link.js';
-import { renderWiki, renderWikiTrash } from './wiki.js';   // #764 WIKI 탭 전면 재구축(사이드바 유지)
+import { renderWiki } from './wiki.js';
 import { consumeWikiPeekGuard, dismissWikiPeek, renderWikiDocPage } from './wiki-doc.js';
 import { wkRouteCleanup } from './wiki-data.js';   // #764 — 라우트 이탈 시 위키 에디터/팝오버 청소
-import { pjvCloseProjectModalOnRoute, pjvConsumeSkipRouteRender, renderProjectV2Detail, renderProjectsV2 } from './projects.js';
-import { pjvCloseTaskModalOnRoute, pjvRenderTaskRoute } from './taskmodal.js';   // #804 라우트 이탈 시 모달 정리 · #810 태스크 딥링크
+import { pjvCloseProjectModalOnRoute, pjvConsumeSkipRouteRender } from './projects.js';
+import { pjvCloseTaskModalOnRoute } from './taskmodal.js';
 import { renderLearnTour, renderOnboarding } from './learn.js';
 import { leaveAppScreen, openAppScreen } from './app-ui.js';   // #6759 앱 폴더의 화면
 import { aliasRoute } from './v2/apps.js';
@@ -27,7 +27,6 @@ import { renderActivate } from './activate.js'; // #/activate — CLI 디바이�
 import { renderSessions } from './sessions-app.js'; // #/sessions — 세션 이력 앱(가로탭 셋, #4553) · #/sessions/<sid> 대화록(#905 C1)
 import { renderFilePage } from './filepage.js'; // #/f — 파일 링크의 «자료 보기»(#1436 → #4672): 상단바를 둔 채 미리보기 · 정보 · 내려받기
 import { resumeGuideTour } from './guide-tour.js'; // Lively 둘러보기(#761) — 라우팅 후 장면 재개
-import { renderMyDashboard, startDashboardSessionTour } from './dashboard-home.js';
 import { renderLiv } from './liv.js'; // #1631 리브 — 독립 전체화면(#/liv). 홈을 덮지 않는다. (#4970) 대화는 리브 세션 화면이 한다 — 이 화면엔 대화 칸이 없다.
 import { renderTerminal, startTerminalTour } from './terminal.js';
 import { changePasswordModal, openMyProfileModal, renderSystem } from './admin.js';
@@ -38,7 +37,8 @@ import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';
 import { DESKTOP_LOGIN_RESUME, desktopLoginPending, oidcReturnTo } from './lib/desktop-login-return.js';   // #6238 앱 넘겨받기 도중의 로그인 — 마치면 넘김 입구로
 import { installAppleSwitches } from './lib/apple-switch.js';
 import { installSelectionMotion } from './lib/selection-motion.js';   // #6920 선택 탭의 움직이는 표시 — 셸 · 액자 · 클래식이 같은 것을 쓴다
-import { installPhoneSave } from './lib/phone-save.js';   // #6565 아이폰 앱의 내려받기 → 공유 창
+import { installPhoneSave } from './lib/phone-save.js';
+import { readUser } from './lib/boot-user.js';
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
@@ -78,7 +78,7 @@ applyTheme();
 watchTheme();
 installSelectionMotion(document);
 installAppleSwitches(document);
-installPhoneSave();   // #6565 로그인 화면 · 액자(?embed=1)까지 모든 판에 — 아이폰 앱이 아니면 아무것도 하지 않는다
+installPhoneSave();   // 휴대폰 앱의 문서와 같은 출처 액자에서 파일 저장을 연결한다.
 {
   // 클래식 상단바 순환 버튼(시스템→라이트→다크). v2 셸은 사이드바에 자체 토글(web/v2/side.ts).
   const tb = document.getElementById('theme-btn');
@@ -123,12 +123,15 @@ const NAV_PAGE_TAB = {
 // #1719 — 새 셸이 떠 있으면 클래식 라우터는 손을 뗀다(hashchange 는 새 셸의 라우터가 받는다).
 //  ⚠ 클래식 페이지는 그래도 살아 있다 — 새 셸이 ?embed=1 로 같은 index.html 을 iframe 에 실어 '앱'으로 띄운다.
 let uiV2Active = false;
+//  로그인한 사람을 읽는 중인가(boot). 답이 올 때까지는 로그인이 없는 것이 아니라 아직 모르는 것이다.
+let readingUser = false;
 
 //  클래식 라우터가 그리는 첫 칸 — 아래 route() 의 `page === '…'` 갈래와 같아야 한다(scripts/open-route.test.mjs 가 대조한다).
 //   액자 안에서 이 밖의 주소로 가면 셸의 주소다 — 셸 탭으로 넘기고 액자는 보던 화면에 둔다(#5159, classicHandoff).
 const CLASSIC_PAGES: ReadonlySet<string> = new Set(['activate', 'categories', 'context', 'dashboard', 'domainmap', 'f', 'install', 'k', 'k-edit',
   'knowledge', 'learn', 'liv', 'onboarding', 'projects', 'projects2', 'sessions', 'start', 'system', 'terminal', 'trash']);
 let lastClassicHash = '';
+let classicRequest = 0;
 const inShellFrame = (): boolean => { try { return document.body.classList.contains('embed') && window.parent !== window; } catch { return false; } };
 
 async function route() {
@@ -138,6 +141,13 @@ async function route() {
   //   처음 실린 주소부터 모르는 주소면(되돌아갈 자리가 없다) 종전대로 아래 폴백이 그린다.
   if (lastClassicHash && inShellFrame()) {
     //  #6702 — 새 셸에서 설정은 창이다. 액자 안에서 설정 링크를 누르면 액자를 옮기지 않고 셸이 그 창을 연다(액자가 처음부터 설정이면 종전대로 그 안에서 오간다).
+    //  #6933 — 휴지통도 셸의 화면이 하나다. 제품 메뉴의 [휴지통]을 누른 것과 같이 지금 탭을 그리로 옮긴다.
+    if (/^#\/trash(?:[/?]|$)/.test(location.hash)) {
+      const to = location.hash;
+      history.replaceState(null, '', lastClassicHash);
+      window.parent.location.hash = to;
+      return;
+    }
     const isSystem = (h: string): boolean => /^#\/system(?:[/?]|$)/.test(h);
     const fwd = isSystem(location.hash) && !isSystem(lastClassicHash) ? location.hash : classicHandoff(location.hash, CLASSIC_PAGES);
     if (fwd) {
@@ -167,12 +177,19 @@ async function route() {
   // #1233 방금 닫힌 태스크 모달이 '뒤 화면은 이미 이 주소의 페이지다'라고 알렸으면 그 렌더 한 번을 건너뛴다.
   //  같은 화면을 처음부터 다시 그리면 스켈레톤·섹션 순차 로드로 문서가 출렁여 스크롤이 튀기 때문이다(위 #810 의
   //  '모달이 주소의 주인이면 라우터는 손을 뗀다'와 같은 논리 — 여기선 주인이 모달이 아니라 이미 그려진 페이지다).
-  if (pjvConsumeSkipRouteRender(location.hash)) return;
-  if (!state.me) { showGate(); return; } // 인증 상태는 boot()/로그인이 state.me 로 표시(세션 쿠키 또는 토큰)
+  // 프로젝트·태스크 창은 해시 없이 연 홈의 복귀 주소를 '#/'로 기억한다. 닫을 때도 같은 값으로 비교한다.
+  if (pjvConsumeSkipRouteRender(location.hash || '#/')) return;
+  //  인증 상태는 boot()/로그인이 state.me 로 표시(세션 쿠키 또는 토큰). 읽는 중에 주소가 바뀌었으면 boot() 가 답을 받은 뒤 지금 주소를 연다.
+  if (!state.me) { if (!readingUser) showGate(); return; }
   const { segs, params } = parseHash();
   const view = $view();
   const page = segs[0] || 'dashboard'; // 홈(빈 해시·로고) = 대시보드(#617 — 옛 기본값 install 에서 개편)
-  if (view) leaveAppScreen(view, page);
+  if (view) leaveAppScreen(view, page === 'dashboard' ? undefined : page);
+  const request = ++classicRequest;
+  const openProduct = (id: 'projects' | 'dashboard') => {
+    const target = location.hash || '#/dashboard';
+    return view && openAppScreen(view, id, { route: () => target, classic: true }, () => request === classicRequest);
+  };
   // 꺼진 탭 라우트 직접 진입 가드(#1454 S2) — ui_nav 로 숨긴 탭은 딥링크·북마크로도 못 들어간다.
   //  리다이렉트 라우트(#/domainmap→#/context 등)는 replace 가 route() 를 재발화하므로 최종 목적지에서 걸린다.
   const navTab = NAV_PAGE_TAB[page];
@@ -191,18 +208,8 @@ async function route() {
       setActiveTab('liv');
       await renderLiv(view);
     } else if (page === 'dashboard') {
-      setActiveTab('dashboard'); // 대시보드 — 옛 '시작하기' 탭 자리를 개편(#617). 현재는 자리표시.
-      // ⚠ #1631 — 여기 있던 '리브 홈 진입 게이트'를 걷어냈다(대표 결정). 상태를 보고 홈을 리브로 갈아치웠는데,
-      //  **홈을 덮는 것은 과했다** — 사람이 기대한 화면이 아닌 게 뜨는 건 그 자체로 고장으로 읽힌다.
-      //  리브는 이제 상단 내비의 [리브] 버튼으로 들어가는 **독립 전체화면**(#/liv)이다.
-      await renderMyDashboard(view);
-      // 사용 가이드 [내 AI 세션 생성]의 '따라하며 만들기 →'(#/dashboard?tour=1) — 홈에서 세션 만들기 투어를 켠다(#780).
-      //  쿼리는 새로고침 재실행 방지를 위해 조용히 제거(해시만 갱신 — hashchange/재라우팅 없음).
-      if (params.get('tour') === '1') {
-        const fromOnboarding = params.get('from') === 'onboarding'; // #/start '웹에서 만들기' → 완주 후 #/start 복귀
-        history.replaceState(null, '', '#/dashboard');
-        startDashboardSessionTour(fromOnboarding ? '#/start' : undefined);
-      }
+      setActiveTab('dashboard');
+      await openProduct('dashboard');
     } else if (page === 'learn') {
       setActiveTab('learn'); // '사용 가이드' — 우측 상단 보조 링크(.help-link).
       //  #4179 — 가이드는 앱이다(apps/builtin/learn). 클래식 화면은 같은 앱을 문서 흐름으로 그린다.
@@ -268,7 +275,7 @@ async function route() {
       await renderWiki(view, segs[1] || '', params);
     } else if (page === 'trash') {
       setActiveTab('knowledge'); // 휴지통(삭제됨)은 지식 탭 계열의 하위 회수 뷰 — 상위 탭 활성 유지
-      await renderWikiTrash(view);
+      if (view) await openAppScreen(view, 'trash', { route: () => location.hash, classic: true }, () => /^#\/trash(\/|\?|$)/.test(location.hash));
     } else if (page === 'k') {
       setActiveTab('knowledge'); // 지식 상세는 지식 탭의 하위 뷰 — 상위 탭 활성 유지
       await renderWikiDocPage(view, decodeURIComponent(segs.slice(1).join('/')));
@@ -281,26 +288,8 @@ async function route() {
       location.replace(legacyProjectsHash(segs));
       return;
     } else if (page === 'projects2') {
-      setActiveTab('projects2'); // 프로젝트(v2) — 맥락의 변화. 하위 탭(대시보드·탐색) 폐지: 상세(p·t) 외엔 보드 하나.
-      // 상세(p=프로젝트, t=태스크)만 읽기 페이지 폭, 그 외(보드·스코프 딥링크 /l·/f·/none, 옛 worklog·browse URL)는 전부 풀스크린 보드.
-      //  스코프 딥링크(#541): /l/<id>·/f/<id>·/none 은 보드의 리스트/폴더/미분류 선택, /all 은 전체(#3870), /drafts 는 초안(#5522) — 새로고침·뒤로가기 복원.
-      //  태스크 딥링크(#810): /t/<id> — 태스크·서브태스크 공통(부모를 경로에 안 넣는 평면 id). 전용 페이지가 없으므로
-      //  소속 프로젝트 페이지 위에 태스크 모달로 뜬다(pjvRenderTaskRoute).
-      const sub2 = segs[1] || 'dashboard';
-      document.body.dataset.route = (sub2 === 'p' || sub2 === 't') ? 'projects2-detail' : 'projects2-board';
-      if (segs[1] === 'p' && segs[2]) await renderProjectV2Detail(view, segs[2]);
-      else if (segs[1] === 't' && segs[2]) await pjvRenderTaskRoute(view, segs[2]);
-      else {
-        let scopeKey: string | null = null;
-        if (sub2 === 'l' && segs[2]) scopeKey = 'L' + segs[2];
-        else if (sub2 === 'f' && segs[2]) scopeKey = 'F' + segs[2];
-        else if (sub2 === 'none') scopeKey = '__none__';
-        else if (sub2 === 'all') scopeKey = '__all__';   // #3870 — 셸 사이드바 「전체」. 스코프 없는 주소(#/projects2)는 보던 스코프를 이어 간다.
-        else if (sub2 === 'drafts') scopeKey = '__drafts__';
-        else if (sub2 === 'invited') scopeKey = '__invited__';   // #5630 — 셸 사이드바 「초대받은」
-        else if (sub2 === 'mine') scopeKey = '__mine__';         // #5630 — 셸 사이드바 「내가 만든」   // #5522 — 셸 사이드바 「초안」. 나와 초대한 사람만 보는 초안 프로젝트만.
-        await renderProjectsV2(view, 'dashboard', params, scopeKey);
-      }
+      setActiveTab('projects2');
+      await openProduct('projects');
     } else if (page === 'system') {
       setActiveTab('system');
       await renderSystem(view, segs[1] || null);
@@ -318,9 +307,9 @@ async function route() {
       await renderOnboarding(view);
     } else {
       setActiveTab('dashboard'); // 알 수 없는 경로 → 홈(대시보드)
-      await renderMyDashboard(view);
+      await openProduct('dashboard');
     }
-    resumeGuideTour(); // (#761) Lively 둘러보기 — 렌더 끝난 화면이 진행 중 플랜의 장면이면 스포트라이트 재개(플랜 없으면 no-op)
+    if (request === classicRequest) resumeGuideTour();
   } catch (e) {
     if (e && e.status === 401) return;
     view!.replaceChildren(errorNote(e, '페이지를 불러오지 못했습니다'));
@@ -331,13 +320,14 @@ window.addEventListener('hashchange', route);
 // ── 부팅 ──
 async function boot() {
   // 세션 쿠키 또는 bearer 토큰 중 하나로 인증(/api/ui/me). 둘 다 없으면 401 → 게이트.
+  readingUser = true;
   try {
-    state.me = await api('/api/ui/me');
+    state.me = await readUser(() => api('/api/ui/me'));
   } catch (e) {
     if (e.status === 401) return; // 위에 배선한 401 처리기가 이미 게이트를 띄웠다
     gateOrRelayLanding('서버에 연결하지 못했습니다. ' + e.message);   // [허용] 을 누르고 온 탭이면 결과를 보인다 — 허용은 이미 끝났다
     return;
-  }
+  } finally { readingUser = false; }
   if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }
   //  #6238 데스크톱 앱 넘겨받기 도중의 로그인이었다 — 로그인을 마쳤으니 넘김 입구로 돌아간다(서버가 쿠키의 값으로 앱에 코드를 보낸다).
   if (desktopLoginPending(location.search)) { location.replace(apiUrl(DESKTOP_LOGIN_RESUME)); return; }

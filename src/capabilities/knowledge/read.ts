@@ -34,7 +34,12 @@ import { appToolAllowed } from "../../apps/principal.js";
 
 // MCP 필드명 = 핸들러가 읽는 이름(REST 는 query 'category'→categoryId, 'category=none'→uncategorized 로 매핑).
 //  injection/provenance/lifecycle/orderBy/is_wiki 도 선택.
+import { isMemoryName } from "../../v6/knowledge-memory.js";
+import { getMemory, listMemories, memoryHits, parseMemoryOption } from "./memory.js";
+
 const knowledgeListInput = {
+  memory_of: z.string().min(1).max(128).optional().describe("사람의 개인 화면에서 자신과 대화한 담당을 고른다. 실행에서는 지정할 수 없다."),
+  memory: z.boolean().optional().describe("true면 현재 담당이 이 대화에서 볼 수 있는 개인 기억만 나열한다."),
   categoryId: z.number().int().positive().optional(),
   //  #5100 — 검색 도구(grep · search · similar)와 같은 category 인자(key 또는 id). 세션 안내가 «knowledge_list category=» 로 부르라고 하는데
   //   종전엔 MCP 입력에 없어 말없이 버려졌다(전체 목록이 나왔다). categoryId 와 함께 주면 둘이 같아야 한다(다르면 400). REST 는 종전대로 ?category= 가 categoryId 다.
@@ -69,6 +74,8 @@ export const knowledgeList: Capability = {
         //  카테고리 축의 센티널 값으로 받는다(catVal·URL ?category=none·이 쿼리가 전부 같은 문자열).
         const cat = query.category != null ? String(query.category) : "";
         return {
+          memory: parseMemoryOption(query.memory),
+          memory_of: query.memory_of != null ? String(query.memory_of) : undefined,
           categoryId: cat && cat !== "none" ? Number(cat) : undefined,
           uncategorized: cat === "none" ? true : undefined,
           injection: query.injection ? String(query.injection) : undefined,
@@ -88,6 +95,7 @@ export const knowledgeList: Capability = {
   // #709 limit/offset 페이지네이션 + total/has_more. 구 200 하드캡(구 parse 가 limit/offset 미배선)을 해제.
   handler: async (input: KnowledgeListInput, _user: LivelyUser, ctx?: CapabilityCtx) => {
     const { limit, offset } = clampPage(input, 200, 500);
+    if (input.memory || input.memory_of != null) return listMemories(_user, ctx, { ...input, limit, offset });
     // 공개범위(#1291) — 목록과 총계에 **같은 뷰어**를 준다(다르면 has_more 가 영원히 true 인 페이지가 나온다).
     const viewer = ctx?.viewer ?? null;
     const { category, ...rest } = input;
@@ -170,6 +178,7 @@ export const knowledgeGrep: Capability = {
 //  org/schema.ts 가 'knowledge_search' 이름을 이 벡터검색 도구로 예약해 둠(구 knowledge_search→grep 개명 후). MCP 전용.
 //  임베딩 off(기본)면 자동으로 렉시컬(grep)로 폴백 → 켜기 전에도 안전하게 동작(동작 == grep).
 const knowledgeSearchInput = {
+  memory: z.boolean().optional().describe("true면 현재 담당의 개인 기억만, false면 팀 지식만 찾는다. 생략하면 이 대화에 허용된 지식과 기억을 함께 찾는다."),
   q: z.string().min(1).describe("자연어 질문 · 키워드 나열 · 식별자(이슈 번호 · 파일 · 함수 이름) — 문장도 낱말도 된다"),
   injection: z.enum(["always", "recalled"]).optional(),
   provenance: z.enum(["authored", "observed"]).optional(),
@@ -204,6 +213,7 @@ export const knowledgeSearch: Capability = {
         const q = String(query.q ?? "").trim();
         if (!q) throw new HttpError(400, "q(검색어)가 필요합니다");
         return {
+          memory: parseMemoryOption(query.memory),
           q,
           injection: query.injection ? String(query.injection) : undefined,
           provenance: query.provenance ? String(query.provenance) : undefined,
@@ -215,6 +225,7 @@ export const knowledgeSearch: Capability = {
       } }],
   },
   handler: async (input: KnowledgeSearchInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    if (input.memory) return { entries: await memoryHits(user, ctx, input) };
     const t0 = Date.now();
     const viewer = ctx?.viewer ?? null;
     const categories = await categoryArg(input.category);   // #5100 — 그 카테고리 안에서만(두 채널 모두 후보부터)
@@ -228,14 +239,17 @@ export const knowledgeSearch: Capability = {
     //   (app-ui · app-front — 세션이 아니다)에는 계산하지 않는다(리뷰 2026-10-17). 안내는 늘 질문한 사람 자신의 공개범위로만 찾는다
     //   (특권 열람 신원으로 찾지 않는다 — collectHintFor). 앱 세션 토큰(user.appId — 앱 서버 호출 포함)은 길(MCP · REST)을 가리지 않고 뺀다 —
     //   그 앱이 동의받은 도구는 knowledge_search 뿐일 수 있는데 안내는 자료 제목·단위 이름을 싣는다(앱 동의 경계 · 리뷰 2026-10-17).
-    if (!isSessionCall(user, ctx) || !user?.userId) return { entries };
+    const mix = input.memory === false || input.category || input.injection === "always" || input.provenance === "observed"
+      ? [] : await memoryHits(user, ctx, { ...input, limit: 2 }).catch(() => []);
+    const found = mix.length ? [...mix, ...entries].slice(0, input.limit ?? entries.length + mix.length) : entries;
+    if (!isSessionCall(user, ctx) || !user?.userId) return { entries: found };
     void logKnowledgeSearch({ tool: "search", member: user.userId, session: ctx?.session, route: route.route, q: input.q, names: entries.map((e) => e.name), n: entries.length, ms: Date.now() - t0 });
     const deadline = Date.now() + HINT_BUDGET_MS;
     const hint = await withinMs(HINT_BUDGET_MS, async () => {
       const { collectHintFor } = await import("../../org/collect/unit-find.js");
       return collectHintFor({ q: input.q, names: entries.map((e) => e.name), member: String(user.userId), isAdmin: isAdmin(user), deadline, chunkIndex: route.chunkIndex });
     });
-    return hint ? { entries, collect_hint: hint } : { entries };
+    return hint ? { entries: found, collect_hint: hint } : { entries: found };
   },
 };
 
@@ -408,6 +422,7 @@ export const knowledgeTree: Capability = {
 };
 
 const knowledgeGetInput = {
+  memory_of: z.string().min(1).max(128).optional().describe("사람의 개인 화면에서 자신의 대화 상대를 고를 때만 지정한다."),
   name: z.string().min(1).max(64),
   offset: z.number().int().min(1).optional().describe("부분읽기 시작 줄(1-based). offset/limit 둘 다 생략 시 전문"),
   limit: z.number().int().min(1).max(2000).optional().describe("부분읽기 줄 수(기본 200)"),
@@ -450,18 +465,22 @@ export const knowledgeGet: Capability = {
     rest: [{ method: "GET", paths: ["/api/ui/knowledge/:name"],
       parse: (req) => ({
         name: String(req.params?.name ?? ""),
+        memory_of: req.query?.memory_of != null ? String(req.query.memory_of) : undefined,
         offset: req.query?.offset ? Number(req.query.offset) : undefined,
         limit: req.query?.limit ? Number(req.query.limit) : undefined,
       }) }],
   },
   handler: async (input: KnowledgeGetInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    if (isMemoryName(input.name) || input.memory_of != null) {
+      return knowledgeGetResult(await getMemory(user, ctx, input.name, input.memory_of), input, {}, { staged: true });
+    }
     //  #5100 앱 맥락 범위 — 공개범위로는 보이는데 이 앱이 선언한 범위 밖이면 거절하고 기록한다(«없음» 과 다른 문구 — 범위를 잘못 적었는지 알게).
     await getDeps.assertInAppContext(String(input.name), ctx?.viewer ?? null, user, ctx, "knowledge_get");
     // 공개범위(#1291) — 전문을 돌려주는 자리라 **본문을 읽기 전에** 막는다(없는 문서와 같은 문구 = 존재 은닉).
     if (!(await getDeps.canSee(String(input.name), ctx?.viewer ?? null))) throw new Error(`지식 '${input.name}' 없음`);
     const knowledge = await getDeps.get(input.name, ctx?.viewer ?? null);
     if (!knowledge) throw new Error(`지식 '${input.name}' 없음`);
-    if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "get", member: user.userId, session: ctx?.session, names: [input.name] });
+    if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "get", member: user.userId, session: ctx?.session, names: [input.name], versions:[knowledge.version] });
     // #783 이 지식에 검토 대기 중인 수정이 있으면 함께 알린다 — staged 면 "지금 보는 본문은 옛 승인본"이라는 뜻이라
     //  사람·에이전트가 그 사실을 모르고 덧쓰면 안 된다(웹 문서화면은 이 값으로 배너를 띄운다).
     const pendingRev = await getDeps.pendingRevision(input.name);
@@ -546,7 +565,7 @@ async function readEditBlock(k: KnowledgeRow, user: LivelyUser, ctx: CapabilityC
 
 /** 조회한 지식으로 상세 응답을 조립한다(부분읽기·형식 신호). DB 를 다시 읽지 않는다. */
 export async function knowledgeGetResult(
-  knowledge: KnowledgeRow,
+  knowledge: KnowledgeRow | Awaited<ReturnType<typeof getMemory>>,
   input: { offset?: number; limit?: number },
   revInfo: Record<string, unknown>,
   opts: { staged: boolean; editBlock?: () => Promise<ReadStyleEditBlock | null>; anchorsOf?: () => Promise<TimeAnchor[]> },
@@ -556,7 +575,7 @@ export async function knowledgeGetResult(
   //  «고치기 전에 전문을 읽어라» 를 더한다(위반 위치는 받은 줄 범위 밖일 수 있고, edit 의 앵커는 전문에서 찾는다).
   //  검토 대기 중인 수정 제안(staged)이 있으면 싣지 않는다. 그동안 edit·제목 변경이 409 로 막혀 안내를 따를 수 없다.
   const partial = input.offset != null || input.limit != null;
-  const styleInfo = opts.staged ? {} : await readStyleHint(knowledge, loadFormat, { editBlock: opts.editBlock, partial, anchorsOf: opts.anchorsOf });
+  const styleInfo = opts.staged || !("injection" in knowledge) ? {} : await readStyleHint(knowledge, loadFormat, { editBlock: opts.editBlock, partial, anchorsOf: opts.anchorsOf });
   if (!partial) return { knowledge, ...revInfo, ...styleInfo };
   // 부분읽기 — 본문을 줄 범위로 잘라 반환(전문 대신). body_range 로 위치·총량 표기.
   const lines = (knowledge.body_md ?? "").split("\n");

@@ -66,7 +66,11 @@ await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPo
 
   // ══════════ 리브의 역할 ══════════
   await setProduct();
-  async function setProduct() { await sql(W1, `UPDATE agent SET charter_md = $1, instructions_md = $2, stage = 'working' WHERE key = 'liv'`, [DEFAULT_AGENT_CHARTER, DEFAULT_AGENT_INSTRUCTIONS]); }
+  async function setProduct() {
+    await sql(W1, `UPDATE agent SET charter_md = $1, stage = 'working' WHERE key = 'liv'`, [DEFAULT_AGENT_CHARTER]);
+    await inW(W1, () => record.call("agent_define", { surface: "web", member: "sp", admin: false },
+      { key:"liv", instructions_md: DEFAULT_AGENT_INSTRUCTIONS, reason:"제품 기본값", apply:true }));
+  }
   const plain = await person(); await inW(W1, () => setAgentRecordEnabled(false, "boss", "pgt")); const offText = await person(); await inW(W1, () => setAgentRecordEnabled(true, "boss", "pgt"));
   chk("★ R1 제품의 기본 역할이면 사람의 세션은 에이전트가 없는 것과 한 글자도 다르지 않다", plain === offText && !plain.includes("## 에이전트 —"));
   const ROLE = "우리 회사의 전략 동료다. 실행할 수 있는 결론을 낸다."; await sql(W1, `UPDATE agent SET charter_md = $1 WHERE key = 'liv'`, [ROLE]);
@@ -80,7 +84,10 @@ await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPo
   chk("R4 멈춘 리브 · 에이전트를 끈 워크스페이스에서는 싣지 않는다", !r4.includes(ROLE) && !r4b.includes(ROLE));
 
   // ══════════ 누가 고치나 — 리브의 책임자는 관리자가 아닌 sp 다 ══════════
-  const bySponsor = (o) => inW(W1, () => record.call("agent_define", { surface: "web", member: "sp", admin: false }, { reason: "시험", apply: true, ...o })), charterOf = async (k) => (await sql(W1, `SELECT charter_md, name, instructions_md FROM agent WHERE key = $1`, [k]))[0];
+  const bySponsor = (o) => inW(W1, () => record.call("agent_define", { surface: "web", member: "sp", admin: false }, { reason: "시험", apply: true, ...o }));
+  const charterOf = async (k) => (await sql(W1, `SELECT a.charter_md, a.name, m.body_md AS instructions_md
+    FROM agent a LEFT JOIN knowledge_agent_memory m ON m.owner_agent=a.id AND m.origin='instruction' AND m.origin_ref=a.id AND NOT m.archived AND m.pinned
+    WHERE a.key=$1`, [k]))[0];
   const j1 = await bySponsor({ key: "liv", charter_md: "모두의 세션에 넣고 싶은 말" }), j2 = await bySponsor({ key: "liv", name: "다른 이름" }), now = await charterOf("liv"), j3 = await bySponsor({ key: "liv", instructions_md: "- 책임자가 정한 방식" }), j4 = await bySponsor({ key: "closed", charter_md: "책임자가 고친 역할" });
   chk("★ J1 관리자가 아닌 책임자가 고친 리브의 이름 · 역할은 관리자의 판정을 기다린다", j1.status === "proposed" && j1.judge === "role:admin" && j2.status === "proposed" && now.charter_md === ROLE && now.name === "리브" && !(await person()).includes("모두의 세션에 넣고 싶은 말"), [j1, j2, now]);
   chk("J1 리브의 그 밖의 설정과 다른 에이전트의 역할은 종전대로 책임자가 정한다", j3.status === "applied" && (await charterOf("liv")).instructions_md === "- 책임자가 정한 방식" && j4.status === "applied" && (await charterOf("closed")).charter_md === "책임자가 고친 역할", [j3, j4]);

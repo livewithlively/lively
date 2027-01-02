@@ -60,13 +60,13 @@
 //  | W4  | 배선(#6540) — browser-host 는 지킴이에 scroll(createScrollKeeper(document))을 넘긴다 | |
 //  | T*  | isTextEntry 표 — 글 칸만 «치는 자리»                          | |
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { createFocusGuard, createScrollKeeper, guardPlan, focusAction, holdAction, isTextEntry, MAX_HOLD_ACTS, FOCUS_TAIL_MS, TYPING_LULL_MS, TYPING_WAIT_MAX_MS, TYPING_POLL_MS } =
-  await import(join(root, "public/app/v2/browser-focus-guard.js"));
+  await import(pathToFileURL(join(root, "public/app/v2/browser-focus-guard.js")).href);
 
 let pass = 0;
 const ok = async (name, fn) => { await fn(); pass++; console.log(`ok  ${name}`); };
@@ -169,6 +169,38 @@ await ok("G3 ★ 사람이 웹 칸을 눌러 쥐고 있으면 지키지 않는�
   await w.guard.press(view, async () => { w.steal(view); }, w.wait);
   w.run(FOCUS_TAIL_MS + 100);
   assert.equal(w.doc.activeElement, view, "사람이 쥔 웹 칸을 빼앗았다");
+});
+
+await ok("W5 새 내 차례를 띄울 때 그 웹 칸의 클릭만 넘긴다", () => {
+  const src = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  assert.match(src, /focusGuard\.handoff\(t\.view\);\s*p = requestHandoff\(t, msg\)/);
+});
+
+await ok("G3a 내 차례 직후의 클릭은 사람이 잡는다. 다른 탭의 지킴은 유지된다", async () => {
+  const w = world(), input = w.el("input"), a = w.el("a"), b = w.el("b");
+  input.focus();
+  for (const view of [a, b]) await w.guard.press(view, async () => w.steal(view), w.wait);
+  w.guard.handoff(a);
+  w.steal(b);
+  assert.equal(w.doc.activeElement, input);
+  w.steal(a);
+  w.run(50);
+  assert.equal(w.doc.activeElement, a);
+});
+
+await ok("G3b 아직 초점이 안 왔거나 누르는 중이면 넘겨도 지킨다", async () => {
+  const w = world(), input = w.el("input"), view = w.el("view");
+  input.focus();
+  await w.guard.press(view, async () => {}, w.wait);
+  w.guard.handoff(view);
+  w.steal(view);
+  assert.equal(w.doc.activeElement, input);
+  await w.guard.press(view, async () => {
+    w.steal(view);
+    w.guard.handoff(view);
+    w.steal(view);
+    assert.equal(w.doc.activeElement, input);
+  }, w.wait);
 });
 
 await ok("G4 돌려줄 입력칸이 그새 사라졌다(다시 그려짐) → 웹 칸만 놓는다", async () => {

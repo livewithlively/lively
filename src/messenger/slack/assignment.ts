@@ -20,8 +20,8 @@ export async function assignSlack(bot: string | null, raw: string, prior: { inst
   const rows = raw.includes("[") ? (await itemsPool.query("SELECT key FROM agent")).rows : [];
   const picked = namedAgent(raw, bot, rows);
   if (picked || !prior) return picked;
-  // 같은 스레드에서 같은 구성원이 이어 말할 때만, 실제로 권한 확인을 마친 마지막 담당자에게 다시 요청한다.
-  const last = await itemsPool.query(`SELECT r.agent->>'key' AS key FROM org_messenger_run m
+  // 같은 스레드에서 같은 구성원이 이어 말할 때만, 실제로 권한 확인을 마친 마지막 담당자에게 다시 요청한다. 지명하지 않은 요청이었으면 지금의 기본 담당이 맡는다.
+  const last = await itemsPool.query(`SELECT CASE WHEN r.asked_agent IS NOT NULL THEN r.agent->>'key' END AS key FROM org_messenger_run m
     JOIN org_agent_conversation c ON c.installation_id=m.installation_id AND c.conversation_key=m.conversation_key
     JOIN org_agent_run r ON r.conversation_id=c.id AND m.run_id='r'||r.id
     WHERE m.installation_id=$1 AND m.conversation_key=$2 AND m.thread=$3 AND m.requester=$4 AND r.requester_member=$5

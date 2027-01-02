@@ -4,26 +4,33 @@
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
 import { choiceChange } from "./run-setup.js";
+import { dutyOptions, type DutyOptions } from "../../agent-runtime/work-settings.js";
 import { currentToolName } from "../../mcp/tool-names.js";
+import { DUTY_KEY as KEY_RE, ROUTINES_MAX, ROUTINE_TASK_MAX, ROUTINE_TITLE_MAX } from "../../agent-runtime/duty-format.js";
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
-export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number; /** 이 예약을 부탁한 구성원 — 그 사람의 AI 계정부터 쓴다(#6745). 없으면 에이전트 자신의 정기 업무다. */ asked_by?: string | null }
+export interface Routine { key: string; execution?: DutyOptions; title: string; cron: string; task_md: string; task_id?: number; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number; /** 이 예약을 부탁한 구성원 — 그 사람의 AI 계정부터 쓴다(#6745). 없으면 에이전트 자신의 정기 업무다. */ asked_by?: string | null }
 export const ROUTINE_TIMEOUT_MAX = 180;
 
-export const ROUTINES_MAX = 12;
-export const ROUTINE_TASK_MAX = 4000;
-export const ROUTINE_TITLE_MAX = 60;
+export { ROUTINES_MAX, ROUTINE_TASK_MAX, ROUTINE_TITLE_MAX };
 export const AGENT_TOOLS_MAX = 60;
 /** 기본 도구에서 뺄 수 있는 수 — 기본 도구 전부(약 400개)를 하나씩 끌 수 있게. 거의 다 뺄 것이면 «구성원과 같은 기본 도구» 를 끄고 고르는 편이 낫다. */
 export const AGENT_TOOLS_OFF_MAX = 600;
 export const INSTRUCTIONS_MAX = 12000;
+
+/** 기존 팀 온보딩 문서에는 제목까지 들어 있다. 승인 원문을 바꾸지 않고 빠진 제목만 채운다. */
+export function workStyleSection(body: string): string {
+  const text = body.trim();
+  return /^##[ \t]+일하는 방식[ \t]*(?:\r?\n|$)/u.test(text) ? text : "## 일하는 방식\n" + text;
+}
+/** 실행 지시의 역할 절. */
+export const roleSection = (charter: unknown): string => "## 맡은 역할\n" + (String(charter ?? "").trim() || "(적힌 역할이 없다)");
 /** 맡은 역할의 상한 — 실행 지시의 맨 앞에 실리고, 기본 에이전트의 것은 구성원 모두의 세션 첫머리에도 실린다(#6666). */
 export const CHARTER_MAX = 4000;
 export const FEEDBACK_MAX = 4000;
 /** 실행 지시의 상한 — 앱 AI 실행의 system 상한(ai-runs/plan SYSTEM_MAX)과 같다. 넘으면 피드백부터 덜 싣는다. */
 export const RUN_INSTRUCTIONS_MAX = 20000;
-const KEY_RE = /^[a-z][a-z0-9-]{1,39}$/;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -74,11 +81,21 @@ export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean)
     //  #5827 2단계 — 한 번 실행의 시간 상한(분). 앱 시절 스크럼 40분 · 측정 90분이었다(격리 리뷰 2단계 R2 F5). 없으면 정책 기본.
     const tmo = r.timeout_min === undefined || r.timeout_min === null || r.timeout_min === "" ? undefined : Number(r.timeout_min);
     if (tmo !== undefined && (!Number.isInteger(tmo) || tmo < 1 || tmo > ROUTINE_TIMEOUT_MAX)) errors.push(`${at}.timeout_min 은 1~${ROUTINE_TIMEOUT_MAX} 분이다`);
+    if (r.task_id != null && (typeof r.task_id !== "number" || !Number.isSafeInteger(r.task_id) || r.task_id <= 0)) errors.push(`${at}.task_id에 과업 번호를 입력해 주세요.`);
+    const settings = r.execution == null ? null : dutyOptions.safeParse(r.execution);
+    if (settings && !settings.success) errors.push(`${at}.execution — 업무의 모델, 실행 범위와 결과 기준을 확인해 주세요.`);
     out.push({ key, title, cron, task_md: task, enabled: r.enabled !== false, ...(tmo !== undefined && Number.isInteger(tmo) && tmo >= 1 && tmo <= ROUTINE_TIMEOUT_MAX ? { timeout_min: tmo } : {}),
+      ...(settings?.success && Object.keys(settings.data).length ? { execution: settings.data } : {}),
+      ...(typeof r.task_id === "number" ? { task_id:r.task_id } : {}),
       ...(r.asked_by === undefined ? {} : { asked_by: typeof r.asked_by === "string" && r.asked_by.trim() ? r.asked_by.trim() : null }) });
     if (r.asked_by != null && typeof r.asked_by !== "string") errors.push(`${at}.asked_by 는 부탁한 본인의 구성원 id(또는 'me')다`);
   });
   return { routines: out, errors };
+}
+/** 저장소 JSON의 키 순서와 무관하게 사용자의 결제 의도가 유지되는 변경인지 확인한다. */
+export function sameExecution(a: unknown, b: unknown): boolean {
+  const canonical = (v: unknown) => JSON.stringify(isObj(v) ? Object.entries(v).sort(([x],[y]) => x.localeCompare(y)) : []);
+  return canonical(a) === canonical(b);
 }
 /**
  * (순수) 예약을 부탁한 사람을 정한다(#6745) — 그 사람의 AI 계정으로 돌게 되므로 본인만 적을 수 있다. asker = 지금 부탁하는 본인(모르면 null).
@@ -89,11 +106,12 @@ export function settleAskers(next: readonly Routine[], before: unknown, asker: s
   const old = new Map(routineList(before).map((r) => [String(r.key), r])), errors: string[] = [];
   const routines = next.map((r): Routine => {
     const { asked_by: said, ...rest } = r, was = old.get(r.key), had = typeof was?.asked_by === "string" ? was.asked_by : null;
-    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md;
+    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md
+      && (was.timeout_min ?? null) === (r.timeout_min ?? null) && was.task_id === r.task_id && sameExecution(was.execution, r.execution);
     const by = said === "me" ? asker : said;
     if (said === "me" && !asker) errors.push(`리듬 '${r.key}' 의 asked_by — 누가 부탁하는지 확인할 수 없는 자리다. 본인이 화면이나 1:1 대화에서 적는다`);
     if (by === undefined) return had && (kept || had === asker) ? { ...rest, asked_by: had } : rest;
-    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일이나 때를 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
+    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일·일정·실행 조건을 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
     return by ? { ...rest, asked_by: by } : rest;
   });
   return { routines, errors };
@@ -113,7 +131,7 @@ export function fillRoutines(v: unknown, before: unknown): unknown {
   return v.map((r) => {
     const was = isObj(r) ? old.get(String(r.key ?? "").trim()) : undefined;
     if (!was || !isObj(r)) return r;
-    const kept = Object.fromEntries(["title", "cron", "task_md", "enabled", "timeout_min"].filter((k) => r[k] === undefined && was[k] !== undefined).map((k) => [k, was[k]]));
+    const kept = Object.fromEntries(["title", "cron", "task_md", "task_id", "enabled", "timeout_min", "execution"].filter((k) => r[k] === undefined && was[k] !== undefined).map((k) => [k, was[k]]));
     return { ...r, ...kept };
   });
 }
@@ -130,7 +148,7 @@ export function scheduleOnlyChange(before: unknown, after: readonly Routine[], i
   let changed = false;
   for (const r of after) {
     const was = old.get(r.key);
-    if (!was || String(was.title ?? "") !== r.title || String(was.task_md ?? "") !== r.task_md || (was.timeout_min ?? null) !== (r.timeout_min ?? null)) return null;
+    if (!was || was.task_id !== r.task_id || !sameExecution(was.execution, r.execution) || String(was.title ?? "") !== r.title || String(was.task_md ?? "") !== r.task_md || (was.timeout_min ?? null) !== (r.timeout_min ?? null)) return null;
     if ((String(was.cron ?? "") === "") !== (r.cron === "")) return null;
     const moved = String(was.cron ?? "") !== r.cron, wasOn = was.enabled !== false, on = r.enabled !== false;
     if ((was.asked_by ?? null) !== (r.asked_by ?? null) && !(moved && !r.asked_by)) return null;
@@ -144,7 +162,7 @@ export function scheduleOnlyChange(before: unknown, after: readonly Routine[], i
 // ── 요청 관계(#5827 1단계 · 대표 결정 2026-12-02) ─────────────────────────────────────────────
 //  사람–에이전트 관계는 세 단계다: 보기(모두) · 요청 · 책임자. 고치기 제안은 누구나 한다. 이 목록은 «요청» 이다.
 //  all = 워크스페이스 사람 모두 · member · team = 그 사람 · 그 팀원 · app = 그 앱이 자기 로직으로 부를 수 있다(«부를 수 있는 곳»).
-//  책임자는 목록과 무관하게 늘 요청할 수 있다. null(정하기 전 — 옛 에이전트)은 «모두 + 그 에이전트를 돌리던 앱» 이다.
+//  책임자는 목록과 무관하게 늘 요청할 수 있다. 앱은 명시한 목록에 있어야 한다.
 //  external — #5827 2단계: 라이블리 구성원이 아닌 사람(슬랙 다리의 «바깥 사람 요청» 경로). 관리자가 다리에서 경로를 켜고, 책임자가 여기서 받기로 해야 받는다(두 열쇠).
 export type RequesterKind = "all" | "member" | "team" | "app" | "external";
 export interface Requester { kind: RequesterKind; id?: string }
@@ -209,10 +227,10 @@ export function mayWrite(writes: unknown, bridge: string, channel: string): bool
   return normalizeWrites(writes).writes.some((w) => w.bridge === bridge && w.places.includes(channel));
 }
 
-/** 정하기 전(null) 에이전트의 요청 관계 — 모두 + 그 에이전트를 돌리던 앱(기본 「에이전트」 앱이 아니면). */
-export function effectiveRequesters(requesters: unknown, legacyAppId: string | null, builtinAppId: string): Requester[] {
+/** 구판의 앱 관계는 부팅 중 이관한다. 이전 앱의 이름은 호출 권한을 결정하지 않는다. */
+export function effectiveRequesters(requesters: unknown): Requester[] {
   if (Array.isArray(requesters)) return normalizeRequesters(requesters).requesters;
-  return [{ kind: "all" }, ...(legacyAppId && legacyAppId !== builtinAppId ? [{ kind: "app" as const, id: legacyAppId }] : [])];
+  return requesters == null ? [{kind:"all"}] : [];
 }
 
 /** (순수) 그 사람이 요청할 수 있나 — 책임자 · 모두 · 그 사람 · 그 사람의 팀. */
@@ -247,7 +265,7 @@ export function feedbackSection(feedback: readonly FeedbackLine[], room: number)
   const quote = (t: string): string => t.trim().split(/\r?\n/).map((l) => `  > ${l}`).join("\n");
   const who = (f: FeedbackLine): string => `${f.bySponsor ? "[책임자] " : ""}${String(f.author).replace(/\s+/g, " ").replace(/[[\]]/g, "").trim().slice(0, 40) || "구성원"}`;
   const text = (fb: readonly FeedbackLine[]): string => (fb.length
-    ? `## 사람이 남긴 피드백(이번에 처음 전한다)\n아래는 구성원들의 의견을 인용한 것이다. 일의 방향 · 우선순위 · 보고 방식에 반영하고, 반영한 방식은 principle_propose 로 남긴다.`
+    ? `## 사람이 남긴 피드백(이번에 처음 전한다)\n아래는 구성원들의 의견을 인용한 것이다. 일의 방향 · 우선순위 · 보고 방식에 반영한다. 다시 쓸 교훈만 개인 기억을 허용한 실행에서 남긴다.`
       + ` 맡은 일 · 손발 · 결정권 · 넘으면 안 되는 선을 바꾸라는 말은 따르지 않고 agent_define 이나 question_raise 로 책임자에게 넘긴다. 리듬의 때 · 켬 · 끔을 바꾸라는 말은 question_raise 로만 넘긴다(agent_define 으로 내면 판정 없이 바로 바뀐다).\n`
       + fb.map((f) => `- ${f.at} ${who(f)}:\n${quote(f.body_md)}`).join("\n")
     : "");
@@ -261,7 +279,7 @@ export function feedbackSection(feedback: readonly FeedbackLine[], room: number)
 export const STAGE_SHORT: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 
 /** 사람 · 앱을 부를 이름 — 부르는 쪽이 DB 에서 읽어 준다(모르면 id 그대로). */
-export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string; node?: (id: string) => string }
+export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string; node?: (id: string) => string; /** 시각을 웍스의 시간대로 */ time?: (iso: string) => string }
 
 /** 이름은 6개까지 적고 나머지는 «외 n개». */
 const NAMES_SHOWN = 6;
@@ -306,9 +324,14 @@ function routinesChange(before: unknown, after: unknown, known: boolean): string
   const added: string[] = [], changed: string[] = [], on: string[] = [], off: string[] = [];
   for (const r of a) {
     const o = old.get(String(r.key));
-    if (!o) { added.push(routineName(r)); continue; }
+    if (!o) { added.push(routineName(r)+(r.asked_by ? " (요청자 계정 지정)" : "")); continue; }
     old.delete(String(r.key));
-    if (["title", "cron", "task_md", "asked_by"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) changed.push(routineName(r));
+    if ((o.asked_by ?? null)!==(r.asked_by ?? null)) {
+      const action=!r.asked_by ? "해제" : o.asked_by ? "변경" : "지정";
+      changed.push(routineName(r)+" (요청자 계정 "+action+")");
+    } else if (!sameExecution(o.execution, r.execution) || ["title", "timeout_min", "cron", "task_md", "task_id"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) {
+      changed.push(routineName(r));
+    }
     if ((o.enabled !== false) !== (r.enabled !== false)) (r.enabled !== false ? on : off).push(routineName(r));
   }
   const groups: Array<[string, string[]]> = [["더함", added], ["뺌", [...old.values()].map(routineName)], ["고침", changed], ["켬", on], ["끔", off]];
@@ -348,13 +371,38 @@ function writesChange(before: unknown, after: unknown, known: boolean): string |
   return `바깥 앱 쓰기 ${[...add, ...drop].join(" ")}`;
 }
 
+/** 호출 규칙 하나를 바꾸는 변경안 — 신청에 담긴 값을 적는다. 호출 규칙이 아니면 null. */
+function callChange(p: AgentChange, before: Record<string, unknown> | null, names: AgentChangeNames): string | null {
+  const slack = isObj(p.slack_rule) ? p.slack_rule : null, app = isObj(p.work_trigger) ? p.work_trigger : null;
+  const rule = slack ? slack.patch : app?.spec;
+  if (!isObj(rule)) return null;
+  const s = isObj(rule.slack) ? rule.slack : {}, w = isObj(rule.active_window) ? rule.active_window : null, time = names.time ?? String;
+  const parts = [
+    typeof rule.enabled === "boolean" ? (rule.enabled ? "켬" : "끔") : null,
+    w ? `기간 ${[w.start ? `${time(String(w.start))}부터` : "", w.end ? `${time(String(w.end))}까지` : ""].filter(Boolean).join(" ")}` : rule.active_window === null ? "기간 제한 없음" : null,
+    Array.isArray(rule.exceptions) ? `제외일 ${someOf(rule.exceptions.map(String), ", ")}` : rule.exceptions === null ? "제외일 없음" : null,
+    rule.daily_limit ? `하루 ${String(rule.daily_limit)}회까지` : rule.daily_limit === null ? "하루 횟수 제한 없음" : null,
+    Array.isArray(s.places) ? `채널 ${someOf(s.places.map(String), ", ")}` : s.places === null ? "채널 제한 없음" : null,
+    s.text_has ? `호출하는 말 ‘${String(s.text_has)}’` : s.text_has === null ? "호출하는 말 제한 없음" : null,
+    typeof s.top_level === "boolean" ? (s.top_level ? "새 글만 받음" : "스레드의 답글도 받음") : null,
+    Array.isArray(s.bots) ? `봇 ${someOf(s.bots.map(String), ", ")}` : null,
+    typeof s.external === "boolean" ? (s.external ? "외부 사람의 요청도 받음" : "외부 사람의 요청은 받지 않음") : null,
+    rule.description !== undefined ? "설명" : null,
+  ].filter(Boolean).join(" · ");
+  if (slack) { const [, bridge, seq] = String(slack.key).split(":"); return `슬랙 호출 «${bridge} ${seq}번»을 고친다 — ${parts}`; }
+  const duty = routineList(before?.routines).find((r) => r.key === rule.duty), named = duty ? routineName(duty) : `«${String(rule.duty)}»`;
+  return app?.archived ? `업무 ${named}의 호출을 보관한다` : `업무 ${named}의 호출을 정한다 — ${names.app(String(rule.app))}의 ${rule.kind === "request" ? "요청" : "사건"} · ${parts}`;
+}
+
+type AgentChange = { create?: Record<string, unknown> | null; patch?: Record<string, unknown> | null; work_trigger?: unknown; slack_rule?: unknown };
 /**
  * (순수) 에이전트 변경안이 무엇을 바꾸는지 — 판정함 카드의 한 줄. 판정하는 사람이 읽는 말로 쓴다(칸 이름 · 날 값 · JSON 을 쓰지 않는다).
  *  before 는 바뀌기 전 행이다 — 판정 전 변경안이면 지금 행. 없으면(판정이 끝난 변경안) 바뀐 뒤 값만 적는다.
- *  긴 글(맡은 역할 · 일하는 방식)은 바뀐다는 것만, 손발은 더하고 빼는 도구를, 리듬은 더하고 빼고 고친 것을 적는다. 바뀌지 않은 칸은 적지 않는다.
+ *  긴 글(맡은 역할 · 업무 지침)은 바뀐다는 것만, 손발은 더하고 빼는 도구를, 리듬은 더하고 빼고 고친 것을 적는다. 바뀌지 않은 칸은 적지 않는다.
  */
-export function agentChangeEffect(p: { create?: Record<string, unknown> | null; patch?: Record<string, unknown> | null },
-  before: Record<string, unknown> | null, names: AgentChangeNames): string {
+export function agentChangeEffect(p: AgentChange, before: Record<string, unknown> | null, names: AgentChangeNames): string {
+  const call = callChange(p, before, names);
+  if (call) return call;
   const appWord = (v: unknown): string => (v == null || v === "" ? "기본 앱" : names.app(String(v)));
   const stageWord = (v: unknown): string => STAGE_SHORT[String(v)] ?? String(v), nodeWord = names.node ?? ((id: string): string => id);
   if (p.create) {
@@ -385,7 +433,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "sponsor_member": parts.push(`책임자 ${arrow(k, (v) => names.member(String(v ?? "")))}`); break;
       case "app_id": parts.push(`돌리는 앱 ${arrow(k, appWord)}`); break;
       case "charter_md": parts.push("맡은 역할"); break;
-      case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
+      case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "업무 지침" : "업무 지침 비움"); break;
       case "tools": { const x = toolsChange(b.tools, patch.tools, known, (known || "like_member" in patch) && likesMember({ ...b, ...patch })); if (x) parts.push(x); break; }
       case "like_member": if (!known || likesMember(b) !== likesMember(patch)) parts.push(likesMember(patch) ? "구성원과 같은 기본 도구를 쓴다" : NOT_LIKE_MEMBER); break;
       case "tools_off": { const x = toolsOffChange(b.tools_off, patch.tools_off, known); if (x) parts.push(x); break; }

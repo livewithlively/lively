@@ -25,7 +25,6 @@ const t = async (name: string, fn: () => Promise<void>): Promise<void> => { awai
 
 const mode = (p: string): number => fs.statSync(p).mode & 0o7777;
 const groupCanWrite = (p: string): boolean => (mode(p) & 0o020) !== 0;
-const groupCanRead = (p: string): boolean => (mode(p) & 0o040) !== 0;
 const setgid = (p: string): boolean => (mode(p) & 0o2000) !== 0;
 
 // 공유 루트 + 워크스페이스를 실제로 만든다(게이트웨이가 하는 것과 같은 모양).
@@ -40,7 +39,7 @@ async function fixture(umask: number): Promise<{ root: string; ws: string; resto
 await t("P1 그룹 쓰기를 깎는 umask(022) 에서도 작업 폴더를 그룹이 쓸 수 있다 (+ 그룹 상속)", async () => {
   const f = await fixture(0o022);
   try {
-    const dir = await prepareTaskDir(f.ws, f.root, 9, "프롬프트");
+    const dir = await prepareTaskDir(f.ws, f.root, 9);
     assert.ok(groupCanWrite(dir),
       `작업 폴더를 그룹이 못 쓰면 워커가 결과를 한 글자도 못 남긴다(실제 장애). mode=${mode(dir).toString(8)}`);
     assert.ok(setgid(dir), "그룹 상속(setgid)이 없으면 하위 산출물이 워커 개인그룹으로 떨어진다");
@@ -50,7 +49,7 @@ await t("P1 그룹 쓰기를 깎는 umask(022) 에서도 작업 폴더를 그룹
 await t("P2 작업 폴더의 상위 체인도 전부 그룹이 쓸 수 있다", async () => {
   const f = await fixture(0o022);
   try {
-    const dir = await prepareTaskDir(f.ws, f.root, 9, "p");
+    const dir = await prepareTaskDir(f.ws, f.root, 9);
     // dir(.lively-task/9) → .lively-task → task-9 → delegated 까지, 공유 루트 직전까지 전부.
     let cur = path.dirname(dir);
     const checked: string[] = [];
@@ -68,55 +67,41 @@ await t("P3 공유 루트 자신은 건드리지 않는다(경계 — 루트를 
   try {
     await fsp.chmod(f.root, 0o755);            // 루트는 그룹 쓰기 없음으로 고정
     const before = mode(f.root);
-    await prepareTaskDir(f.ws, f.root, 9, "p");
+    await prepareTaskDir(f.ws, f.root, 9);
     assert.equal(mode(f.root), before, "공유 루트의 권한이 바뀌면 안 된다");
   } finally { f.restore(); await fsp.rm(f.root, { recursive: true, force: true }); }
 });
 
-await t("P4 프롬프트 파일을 워커(그룹)가 읽을 수 있다", async () => {
-  const f = await fixture(0o022);
+// ── P4 · P5 — 재시도·멱등 ──────────────────────────────────────────────────
+await t("P4 재시도 시 이전 시도의 끝 표시 · 기록 · 지시를 모두 지운다(안 지우면 즉시 '가짜 완료'로 오인)", async () => {
+  const f = await fixture(0o022), left = ["exit", "stream.jsonl", "stderr.log", "prompt.txt"];
   try {
-    const dir = await prepareTaskDir(f.ws, f.root, 9, "이 프롬프트를 워커가 cat 한다");
-    const p = path.join(dir, "prompt.txt");
-    assert.ok(groupCanRead(p), `워커가 프롬프트를 못 읽으면 실행 자체가 안 된다. mode=${mode(p).toString(8)}`);
-    assert.equal(await fsp.readFile(p, "utf8"), "이 프롬프트를 워커가 cat 한다");
+    const dir = await prepareTaskDir(f.ws, f.root, 9);
+    for (const name of left) await fsp.writeFile(path.join(dir, name), "이전 시도 잔재");
+    await fsp.writeFile(path.join(dir, "남길 것"), "x");
+    assert.equal(await prepareTaskDir(f.ws, f.root, 9), dir);
+    //  지시는 판의 계정이 스스로 적는다 — 다른 계정이 적은 옛 파일이 남아 있으면 덮어쓰지 못한다.
+    assert.deepEqual(fs.readdirSync(dir), ["남길 것"]);
   } finally { f.restore(); await fsp.rm(f.root, { recursive: true, force: true }); }
 });
 
-// ── P5 · P6 — 재시도·멱등 ──────────────────────────────────────────────────
-await t("P5 재시도 시 이전 종결·로그 흔적이 모두 제거된다(안 지우면 즉시 '가짜 완료'로 오인)", async () => {
+await t("P5 재실행은 멱등 — 자리와 권한이 유지된다", async () => {
   const f = await fixture(0o022);
   try {
-    const dir = await prepareTaskDir(f.ws, f.root, 9, "1회차");
-    for (const name of ["exit", "stream.jsonl", "stderr.log"]) {
-      await fsp.writeFile(path.join(dir, name), "이전 시도 잔재");
-    }
-    await prepareTaskDir(f.ws, f.root, 9, "2회차");
-    for (const name of ["exit", "stream.jsonl", "stderr.log"]) {
-      assert.equal(fs.existsSync(path.join(dir, name)), false, `${name} 이 남으면 스케줄러가 시작 즉시 완료로 오인한다`);
-    }
-  } finally { f.restore(); await fsp.rm(f.root, { recursive: true, force: true }); }
-});
-
-await t("P6 재실행은 멱등 — 권한은 유지되고 프롬프트만 갱신된다", async () => {
-  const f = await fixture(0o022);
-  try {
-    const a = await prepareTaskDir(f.ws, f.root, 9, "처음");
+    const a = await prepareTaskDir(f.ws, f.root, 9);
     const m = mode(a);
-    const b = await prepareTaskDir(f.ws, f.root, 9, "나중");
+    const b = await prepareTaskDir(f.ws, f.root, 9);
     assert.equal(b, a);
     assert.equal(mode(b), m, "재실행이 권한을 바꾸면 안 된다");
-    assert.equal(await fsp.readFile(path.join(b, "prompt.txt"), "utf8"), "나중");
   } finally { f.restore(); await fsp.rm(f.root, { recursive: true, force: true }); }
 });
 
-// ── P7 — umask 비의존 ──────────────────────────────────────────────────────
-await t("P7 더 빡센 umask(077) 에서도 그룹이 쓸 수 있다(umask 값에 의존하지 않는다)", async () => {
+// ── P6 — umask 비의존 ──────────────────────────────────────────────────────
+await t("P6 더 빡센 umask(077) 에서도 그룹이 쓸 수 있다(umask 값에 의존하지 않는다)", async () => {
   const f = await fixture(0o077);
   try {
-    const dir = await prepareTaskDir(f.ws, f.root, 9, "p");
+    const dir = await prepareTaskDir(f.ws, f.root, 9);
     assert.ok(groupCanWrite(dir), `umask 가 무엇이든 보장돼야 한다. mode=${mode(dir).toString(8)}`);
-    assert.ok(groupCanRead(path.join(dir, "prompt.txt")), "프롬프트도 마찬가지");
   } finally { f.restore(); await fsp.rm(f.root, { recursive: true, force: true }); }
 });
 

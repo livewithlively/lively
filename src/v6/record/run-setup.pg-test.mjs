@@ -25,6 +25,7 @@
 //   H5  설정 화면이 같은 말을 한다 — 실리는 것과 까닭
 //   H6  끝난 실행 · 없는 실행에는 주지 않는다
 //   H8  훅을 부르지 못하는 AI 도구(코덱스)로 도는 실행 → 기본값으로 온 훅과 그 훅이 지키는 스킬이 빠지고 뺀 이름이 남는다 · 에이전트에게 짚어 켠 훅 · 필수 훅은 남는다(그것 없이 돌지 않게)
+//   H8b 같은 정기 업무의 계정을 바꾸면 공용과 실제 하네스 전용 스킬만 간다. 코덱스에서 실행할 수 없는 필수 훅은 조용히 생략하지 않는다.
 //   H9  라이블리가 심은 훅 → 도구에 붙어도 싣지 않는다 · 이 에이전트에게 따로 배정하면 싣는다
 import { policyWorld } from "./test-world.mjs";
 
@@ -94,11 +95,13 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const spent = async (o, results) => { const id = Number((await run(o))[0].id); for (const [i, result] of results.entries()) { const seg = Number((await sql(W1, `INSERT INTO org_agent_run_segment(run_id, n, why, state, executor) VALUES ($1, $2, 'start', 'ended', 'job') RETURNING id`, [id, i + 1]))[0].id);
     if (result !== undefined) await sql(W1, `INSERT INTO org_agent_job(status, requester, account_kind, cwd, prompt, timeout_sec, reaped, run_segment, result) VALUES ('done', 'boss', 'api_key', '/w', 'p', 60, true, $1, $2::jsonb)`, [seg, JSON.stringify(result)]); } return id; };
   const use = (i, o, c) => ({ usage: { input_tokens: i, output_tokens: o, cache_read_input_tokens: 90000 }, cost_usd: c }), W = { conv: cW, state: "done", scope: "group", mode: "autonomous" }, T = (title) => ({ agentKey: "closed", routine: "daily", title });
+  const codex = (i, cached, wrote, o) => ({ usage: { input_tokens: i, cached_input_tokens: cached, cache_write_input_tokens: wrote, output_tokens: o } });
+  await spent({ ...W, work: T("코덱스로 돈 일"), ago: 1 }, [codex(5000, 4000, 300, 7), codex(10, 4000, 0, 2)]);
   await spent({ ...W, work: T("두 번에 나눠 돈 일"), ago: 0.9 }, [use(10, 2000, 0.25), use(5, 1000, 0.5)]); await spent({ ...W, work: T("기록이 지워진 일"), ago: 0.8 }, [undefined]); await spent({ ...W, work: T("꼴이 이상한 일"), ago: 0.7 }, [{ usage: { input_tokens: "많이", output_tokens: null }, cost_usd: "비쌈" }, null, { usage: [] }]);
   await spent({ conv: cDm, state: "done", scope: "person", mode: "personal", ago: 0.6 }, [use(1, 700, 0.75)]); await spent({ ...W, work: { ...T("남의 일"), agentKey: "liv" }, key: "liv", ago: 0.5 }, [use(1, 99999, 99)]);
-  const used = async (who, admin) => (await see(who, admin)).runs.slice(0, 4).map((r) => [r.label, r.tokens, r.cost_usd]), WORK = [["꼴이 이상한 일", null, null], ["기록이 지워진 일", null, null], ["두 번에 나눠 돈 일", 3015, 0.75]];
+  const used = async (who, admin) => (await see(who, admin)).runs.slice(0, 5).map((r) => [r.label, r.tokens, r.cost_usd]), WORK = [["꼴이 이상한 일", null, null], ["기록이 지워진 일", null, null], ["두 번에 나눠 돈 일", 3015, 0.75], ["코덱스로 돈 일", 709, null]];
   const u = { sp: await used("sp"), boss: await used("boss", true), u2: await used("u2") };
-  chk("★ R3 맡긴 일이 쓴 토큰과 비용은 이어 돈 구간까지 더해 보인다 · 기록이 없거나 이상하면 비운다 · 대화가 쓴 것은 책임자와 관리자에게만 보인다", eq(u.sp, [["1:1 대화", 701, 0.75], ...WORK]) && eq(u.boss, u.sp) && eq(u.u2, [["1:1 대화", null, null], ...WORK]), u);
+  chk("★ R3 맡긴 일이 쓴 토큰과 비용은 이어 돈 구간까지 더해 보인다 · 입력은 하네스와 관계없이 캐시를 뺀 것이다 · 기록이 없거나 이상하면 비운다 · 대화가 쓴 것은 책임자와 관리자에게만 보인다", eq(u.sp, [["1:1 대화", 701, 0.75], ...WORK]) && eq(u.boss, u.sp) && eq(u.u2, [["1:1 대화", null, null], ...WORK]), u);
 
   //  #6745 어느 계정으로 왜 — 마지막 구간의 것. 로그인한 적이 없어 지나친 것은 까닭이 아니다.
   const acct = (id, provider = "anthropic") => ({ kind: "login", provider, id }), noted = async (o, notes) => { const id = Number((await run(o))[0].id); for (const [i, n] of notes.entries()) await sql(W1, `INSERT INTO org_agent_run_segment(run_id, n, why, state, executor, account) VALUES ($1, $2, 'start', 'ended', 'job', $3::jsonb)`, [id, i + 1, n ? JSON.stringify(n) : null]); return id; };
@@ -141,6 +144,84 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   }
   chk("★ H8 훅을 부르지 못하는 AI 도구에는 기본값으로 온 훅과 그 훅이 지키는 스킬이 빠지고, 무엇을 뺐는지 남는다 — 서브에이전트 · 커맨드는 그대로다", k7.hooks === null && k7.left?.includes("guard-shell") && !k7.files.some((f) => f.path.startsWith("hooks/")) && mine(k7) === "agents/reviewer.md commands/greet.md" && s7 === "plain" && k7all.left === undefined && !!k7all.hooks, [k7.left, mine(k7), s7]);
   chk("★ H8 에이전트에게 짚어 켠 훅과 필수로 정한 훅은 남는다 — 그것 없이 돌지 않게 · 사람 전체나 모두에게 켠 기본값은 남지 않는다", kept7.join() === "true,true,true,false,false", kept7);
+  {
+    await mkHook("claude-only", "PreToolUse", "Bash", { harness: "claude" });
+    for (const harness of ["all", "claude", "codex"]) {
+      await mkAsset("h8-" + harness, "skill", { harness });
+      await rule("skill", "h8-" + harness, "closed", "on");
+    }
+    await mkAsset("h8-guarded", "skill", { paired_hook_id: "codex-only" });
+    const h8 = await open({ conv: "h8", agent: "closed", requester: work("closed"), audience: place, mode: "autonomous" });
+    chk("H8e 계정 자동 선택 전에는 공용 스킬만 미리 안내한다",
+      h8.r.ok && h8.r.policy.setup.model === null && h8.r.policy.instructions.includes("h8-all")
+      && !/h8-claude|h8-codex/.test(h8.r.policy.instructions), h8.r.ok && h8.r.policy.setup.model);
+    const claude = { harness: "claude", hooks: true }, codex = { harness: "codex", hooks: false };
+    const evaluate=(runId,harness)=>inW(W1,()=>P.resolvePolicy({...h8.input,runId,boundHarness:harness}));
+    const fixed=await evaluate("h8-auto-codex","codex");
+    chk("H8f 배정한 계정의 하네스를 확인하고 실제 실을 스킬만 안내한다",
+      fixed.ok && fixed.policy.kitHarness==="codex" && fixed.policy.instructions.includes("h8-codex") &&
+      !fixed.policy.instructions.includes("h8-claude") && !fixed.policy.instructions.includes("h8-guarded"));
+    const selected = async (can) => (await inW(W1, () => P.runSkills(h8.id, can)))
+      .map((s) => s.id).filter((id) => id.startsWith("h8-")).sort().join();
+    const lists = [await selected(claude), await selected(codex), await selected(claude)];
+    chk("H8b 같은 정기 업무에 계정을 바꿔도 그 하네스의 스킬만 오고 짝훅이 없는 스킬은 오지 않는다",
+      eq(lists, ["h8-all,h8-claude", "h8-all,h8-codex", "h8-all,h8-claude"]), lists);
+    const files = async (can) => inW(W1, () => P.runKit(h8.id, can));
+    const c = await files(claude), x = await files(codex);
+    chk("H8b 클로드에는 클로드 전용 훅이 오고 코덱스에는 기본 훅 파일이 오지 않는다",
+      c.files.some((f) => f.path === "hooks/claude-only.mjs") && !c.files.some((f) => f.path === "hooks/codex-only.mjs")
+      && x.hooks === null && !x.files.some((f) => f.path.startsWith("hooks/")) && x.left?.includes("codex-only"),
+      [c.files.map((f) => f.path), x.files.map((f) => f.path), x.left]);
+    for (const id of ["guard-shell", "codex-only", "claude-only"]) {
+      const target = { kind: "hook", id, subject: { kind: "all", id: "" } };
+      await inW(W1, () => setHarnessRule(target, "require", null, ctx));
+      let blocked;
+      try {
+        // 실행 정책이 거절하거나, 남은 훅을 본 작업 실행기가 시작을 거절한다.
+        const first=await evaluate("h8-required-"+id,"codex");
+        chk("H8f 지정한 훅 없이는 계정이 정해진 순간부터 실행을 거절한다 "+id,
+          !first.ok && first.code==="policy_denied" && /훅/.test(first.message));
+        const next = await files(codex);
+        blocked = !!next.hooks && Object.keys(next.hooks).length > 0;
+      } catch (e) {
+        if (!/훅/.test(e.message)) throw e;
+        blocked = true;
+      } finally {
+        await inW(W1, () => setHarnessRule(target, null, null, ctx));
+      }
+      chk(`H8b 필수 훅 ${id} 없이 코덱스 업무를 시작할 수 없다`, blocked);
+    }
+    chk("H8b 필수 설정을 풀면 같은 업무의 코덱스 실행에 차단이 남지 않는다", (await files(codex)).hooks === null);
+    // 실행을 접수할 때의 선택만 고정한다. 대기 중 웍스에서 배정을 거두면 시작 직전에 다시 확인한다.
+    const assign = (id) => sql(W1, "UPDATE agent_run_policy SET execution=$2::jsonb WHERE run_id=$1",
+      [h8.id, JSON.stringify({ hooks:[id] })]);
+    const loadKit = (can) => inW(W1, () => P.runKit(h8.id, can, {includeSkills:true}));
+    const refusal = async (can) => {
+      try { await loadKit(can); return ""; } catch(e) { if (!/훅/.test(e.message)) throw e; return e.message; }
+    };
+    await assign("guard-shell");
+    const ok = await loadKit(claude);
+    const unsupported = await refusal(codex);
+    await rule("hook", "guard-shell", "closed", "forbid");
+    const revoked = await refusal(claude);
+    await rule("hook", "guard-shell", "closed", null);
+    await mkHook("guard-shell", "PreToolUse", "Bash", {enabled:false});
+    const disabled = await refusal(claude);
+    await mkHook("guard-shell", "PreToolUse", "Bash");
+    await assign("no-such-guard");
+    const absent = await refusal(claude);
+    await assign("guard-shell");
+    chk("H8c 업무에서 직접 고른 훅과 스킬의 배정을 함께 읽고 미지원·회수·중지·부재 시 시작하지 않는다",
+      ok.files.some(f=>f.path==="hooks/guard-shell.mjs") && ok.skills?.some(s=>s.id==="danger")
+      && unsupported && revoked && revoked===disabled && disabled===absent && !absent.includes("no-such-guard")
+      && !!(await loadKit(claude)).hooks, [!!ok.skills,!!unsupported,!!revoked,!!disabled,!!absent]);
+    await sql(W1, "UPDATE agent_run_policy SET execution=$2::jsonb WHERE run_id=$1",
+      [h8.id, JSON.stringify({hooks:["guard-shell"],readOnly:true})]);
+    let skipped=false;
+    try { await selected(claude); } catch (e) { if (!/훅/.test(e.message)) throw e; skipped=true; }
+    chk("H8d 구판에 저장된 읽기 전용 업무도 스킬만 준비하다가 직접 고른 훅을 빼고 시작할 수 없다",
+      skipped && !!(await refusal(claude)));
+  }
   await inW(W1, () => P.closeRun(h1.id, "시험")); const gone = []; for (const id of [h1.id, "no-such-run"]) { try { await kit(id); gone.push("줌"); } catch { gone.push("거절"); } }
   chk("H6 끝난 실행 · 없는 실행에는 주지 않는다", gone.join() === "거절,거절", gone);
 

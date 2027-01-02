@@ -2,7 +2,7 @@
 //
 // 왜 서버에 두나: 데스크톱 앱이 알림을 띄우려면 "나에게 온 것"을 알아야 하는데, 종전엔 그걸 아는 자리가
 //  대시보드 위젯뿐이었다 — 위젯은 조회 시점에 activity·프로젝트별 코멘트·세션·검토큐를 **화면에서 합성**한다
-//  (web/dash/widget-notifications.ts). 앱이 그 합성을 재현하면 ① 내 프로젝트 수만큼 요청이 나가고
+//  (apps/builtin/dashboard/ui/widget-notifications.ts). 앱이 그 합성을 재현하면 ① 내 프로젝트 수만큼 요청이 나가고
 //  ② 판정이 두 벌로 갈라져 화면과 배너가 서로 다른 말을 한다. 그래서 판정을 서버 한 자리로 내린다.
 //
 // 무엇이 알림인가 (#1571 이 좁혀 둔 정의를 그대로 쓴다):
@@ -16,6 +16,7 @@
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 import { projectVisFor, projectVisPredicate, PROJECT_VIS_ALL, type Viewer } from "./visibility.js";
+import { notificationActorJoin } from "../org/store/app-notifications.js";
 
 export type NotifyKind = "mention" | "comment" | "invite" | "app";   // app — 워크스페이스 앱이 보낸 알림(#4769, 팀 채널 등)
 
@@ -83,7 +84,7 @@ export async function listMyNotifications(
       FROM task_comment c
       JOIN project p ON p.id = c.task_id
       ${ROOT_JOIN}
-      LEFT JOIN org_member m ON m.id = c.author
+      ${notificationActorJoin("c.author")}
      WHERE c.created_at > $3::timestamptz
        AND c.author IS DISTINCT FROM $1
        AND ${visWhere}
@@ -116,7 +117,7 @@ export async function listMyNotifications(
   const invites = await q(itemsPool, `
     SELECT n.id, n.title, n.body, n.href, n.created_at, n.actor, m.display_name
       FROM org_app_notification n
-      LEFT JOIN org_member m ON m.id = n.actor
+      ${notificationActorJoin("n.actor")}
      WHERE n.member_id = $1 AND n.kind = 'invite' AND n.created_at > $2::timestamptz
        AND n.actor IS DISTINCT FROM $1
      ORDER BY n.created_at DESC
@@ -134,7 +135,7 @@ export async function listMyNotifications(
   const appRows = await q(itemsPool, `
     SELECT n.id, n.app_id, n.title, n.body, n.href, n.created_at, n.actor, m.display_name
       FROM org_app_notification n
-      LEFT JOIN org_member m ON m.id = n.actor
+      ${notificationActorJoin("n.actor")}
      WHERE n.member_id = $1 AND n.kind = 'app' AND n.created_at > $2::timestamptz
        AND n.actor IS DISTINCT FROM $1
      ORDER BY n.created_at DESC

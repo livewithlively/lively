@@ -35,10 +35,13 @@ await t("B1·B2 확보 훅이 있는 배포(매니지드)는 늘 broker — 스�
   assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_SESSION_ENSURE: "/x {slug}", LIVELY_AGENT_JOBS: "host" })), "broker");
 });
 
-await t("B3·B4 훅 없는 로컬 배포 — 스위치가 host 면 host, 아니면 none", () => {
+await t("B3·B4 설치형에서 미설정이면 도커를 확인하고 host를 지정해야 호스트에서 실행한다", () => {
   assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_AGENT_JOBS: "host" })), "host");
   assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_AGENT_JOBS: " host " })), "host");
-  assert.equal(jobSurfaceKind(computeExecTopology({})), "none");
+  assert.equal(jobSurfaceKind(computeExecTopology({})), "docker");
+  for (const value of ["off", "", "auto", "typo"]) assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_AGENT_JOBS: value })), "none");
+  assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_NODE_TOKEN: "local-node" })), "none");
+  assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_TMUX_EXEC: "relay {slug}" })), "none");
   assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_AGENT_JOBS: "Host" })), "none");
   assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_AGENT_JOBS: "docker" })), "docker", "도커 실행면(2단계 — launch-docker.test 가 그 갈래를 본다)");
   assert.equal(jobSurfaceKind(computeExecTopology({ LIVELY_AGENT_JOBS: "hosts" })), "none", "모르는 값은 꺼짐");
@@ -65,7 +68,7 @@ await t("S1 세션 spawn 훅(LIVELY_SESSION_SPAWN)이 있는 로컬 배포는 �
   assert.doesNotMatch(jobsUnavailableMessage("none", computeExecTopology({ LIVELY_NODE_TOKEN: "lvk_x", LIVELY_AGENT_JOBS: "host" })), /LIVELY_AGENT_JOBS=host 를 넣고/);
 });
 
-await t("R1 관리자 보기 — 이 시험 프로세스(스위치 없음)는 none · 못 띄우는 까닭(501 문장과 같다) · 계정 없음 · 상한 안 걸림", async () => {
+await t("R1 관리자 보기에서 꺼진 실행면의 이유와 상한을 표시한다", async () => {
   const ambient = computeExecTopology(process.env);
   if (jobSurfaceKind(ambient) !== "none") { console.log("# R1 건너뜀 — 이 시험 프로세스의 env 가 실행면을 켰다"); return; }
   resetJobSurfaceForTest();

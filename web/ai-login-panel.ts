@@ -8,7 +8,7 @@
 //  · agy·그 밖        — 주소·코드로 안 끝나므로 **터미널을 이 칸에 액자로** 띄운다(?embed=1, #1744).
 //  ⚠ 칸(panel)은 **부른 쪽이 화면에 붙인다.** 안 붙이면 `panel.hidden=false` 가 아무 데도 안 보이고,
 //   `alive: () => document.body.contains(panel)` 이 늘 false 라 폴링도 즉시 죽는다 — 눌러도 아무 일도 안 일어난다(실측 2026-09-01).
-import { api, el, toast } from './core.js';
+import { api, el, sayInto, toast } from './core.js';
 import { AI_BRAND } from './lib/ai-logos.js';
 import { sessionTermUrl } from './lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import {
@@ -261,7 +261,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   let fellBack = false;   // 카드가 못 떠서 터미널로 옮겼나(한 번만)
   let noteEl: HTMLElement | null = null;
   let waitEl: HTMLElement | null = null;   // 지금 카드의 «기다리는 중» 글 — 실패하면 걷는다(#6870)
-  const note = (t: string) => { if (noteEl) noteEl.textContent = t || ''; };
+  const note = (t: string) => { if (noteEl) sayInto(noteEl, t || ''); };
 
   /**
    * «터미널에서 직접 로그인 (개발자용)» — 어떤 갈래에서도 갇히지 않게 늘 곁에 둔다. 이미 만든 세션이 있으면 **그것**을 연다.
@@ -519,7 +519,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const failEl = el('p', { class: 'ob-gs-fail', role: 'alert', hidden: true });
     const sInst = step(APP_GUIDE.install, prep, inst);
     const sLogin = step(APP_GUIDE.login(brand), loginRow, twice);
-    const sAllow = step(APP_GUIDE.allow, el('span', { class: 'ob-gs-hint', text: APP_GUIDE.allowDo }));
+    const sAllow = step(APP_GUIDE.allow, el('span', { class: 'ob-gs-hint', say: APP_GUIDE.allowDo }));
     let round = { index: 1, total: 1 };
     let pctNow: number | null = null;
     /** 지금 단계를 칸에 적고 위로 알린다(머리말 AiLoginPhase). 밀린 앞 로그인(live 거짓)은 알리지 않는다. */
@@ -609,7 +609,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       disarm();   // 취소 · 실패 — 이 칸은 더 받지 않는다([다시 시도] 가 다시 붙든다). 나중에 줄이 «연결됨» 이 돼도 이 칸을 되살리지 않는다.
       wait.hidden = true; prep.hidden = true; reopen.hidden = true; twice.hidden = true; inst.hidden = true;
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
-      if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
+      if (out.state === 'failed') { sayInto(failEl, out.error); failEl.hidden = false; note(''); }
       else note('취소했습니다.');
     });
   };
@@ -623,7 +623,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       el('div', { class: 'aiacct-termbar' }, st, out),
       frame,
       el('div', { class: 'aiacct-foot' },
-        el('span', { class: 'aiacct-note', text: touchText('창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 입력칸을 길게 누르세요. 끝나면 [상태 새로고침]을 누르세요.', '창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 ⌘V(윈도우는 Ctrl+V)를 누르세요. 끝나면 [상태 새로고침]을 누르세요.') }),
+        el('span', { class: 'aiacct-note', say: touchText('창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 입력칸을 길게 누르세요. 끝나면 [상태 새로고침]을 누르세요.', '창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 ⌘V(윈도우는 Ctrl+V)를 누르세요. 끝나면 [상태 새로고침]을 누르세요.') }),
         el('button', { type: 'button', class: 'ob-linkbtn', text: '상태 새로고침', onclick: () => void reload() })));
     try {
       term = await ensureLoginTerminal(a.key, a.label, term);
@@ -632,7 +632,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       out.setAttribute('href', loginTerminalPopoutUrl(term)); out.hidden = false;
     } catch (e: any) {
       //  막다른 액자를 만들지 않는다 — 여기서 못 띄웠으면 그렇게 말하고 **사람이 누르는** 탈출로를 준다.
-      st.textContent = '여기에 로그인 화면을 띄우지 못했습니다. ' + ((e && e.message) || e);
+      sayInto(st, '여기에 로그인 화면을 띄우지 못했습니다. ' + ((e && e.message) || e));
       out.textContent = '새 탭에서 열기 ↗'; out.hidden = false;
       out.onclick = (ev) => { ev.preventDefault(); openWindow(); };
     }
@@ -709,7 +709,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       bar.node.hidden = true; prep.hidden = true; skip.hidden = false; retry.hidden = false;
       phase(out.state === 'failed' ? 'failed' : 'cancelled');
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
-      if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
+      if (out.state === 'failed') { sayInto(failEl, out.error); failEl.hidden = false; note(''); }
       else note('취소했습니다.');
     });
   };

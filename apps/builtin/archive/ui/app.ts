@@ -197,7 +197,7 @@ export function renderPast(host: HTMLElement, data: V2Data, changed: () => void,
       el('td', { class: 'c-cb' }, cb(ui.sel.has(it.key), it.name + ' 선택', (on) => { if (on) ui.sel.add(it.key); else ui.sel.delete(it.key); paintBar(); paintAside(); })),
       el('td', { class: 'c-name' }, sessIcon(),
         el('a', { class: 't', href: '#/s/' + encodeURIComponent(it.key), 'data-ctx-name': '열기', text: it.name, title: '세션을 열어요. 대화를 계속할 수 있어요', onclick: (ev: Event) => { ev.stopPropagation(); dismissedAt = 0; } }),
-        it.dismissed ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. [홈 목록으로]를 누르면 다시 보여요' }) : null),
+        it.dismissed ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. ‘홈 목록으로’를 누르면 다시 보여요' }) : null),
       ...(ui.group ? [] : [el('td', { class: 'c-in' }, projIcon(!!it.projectId), el('span', { text: it.projectId ? projName(data, it.projectId) : NO_PROJECT_NAME }))]),   // #4233 — 세션 목록의 같은 열과 맞춘다
       el('td', { class: 'c-kind' }, dot(it.stateKey), el('span', { text: it.stateLabel || '지난 세션' })),
       el('td', { class: 'c-when' }, el('span', { class: 'm', text: whenMs(Number(it.lastSeen) || 0), title: it.lastSeen ? new Date(Number(it.lastSeen)).toLocaleString() : '' })),
@@ -227,7 +227,7 @@ export function renderPast(host: HTMLElement, data: V2Data, changed: () => void,
         el('button', { class: 'v2-bin-gt', type: 'button', 'aria-expanded': String(!closed), title: closed ? '펴기' : '접기',
           onclick: () => { if (closed) ui.closed.delete(g.id); else ui.closed.add(g.id); paint(); } },
           el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }), projIcon(!!g.id), el('b', { text: name }), el('span', { class: 'n', text: num(g.rows.length) })),
-        p && isArchivedProj(p) ? el('span', { class: 'v2-bin-tag', text: '보관됨', title: '보관한 프로젝트예요. [보관한 프로젝트]에서 해제할 수 있어요' }) : null),
+        p && isArchivedProj(p) ? el('span', { class: 'v2-bin-tag', text: '보관됨', title: '보관한 프로젝트예요. ‘보관한 프로젝트’에서 해제할 수 있어요' }) : null),
       el('td', { class: 'c-acts' }, g.id
         ? el('a', { class: 'btn-text', href: '#/p/' + g.id, text: '프로젝트 열기', title: '그 프로젝트 화면을 엽니다' })
         : null));
@@ -401,7 +401,7 @@ function archivedProjects(tblWrap: HTMLElement, barEl: HTMLElement, data: V2Data
         el('th', { class: 'c-cb' }, master), el('th', { text: '이름' }), el('th', { text: '세션' }),
         el('th', { text: '보관한 때' }), el('th', {}))),
       body),
-    ...(!vis.length ? [el('p', { class: 'v2-bin-empty', text: '보관한 프로젝트가 없어요. 사이드바에서 프로젝트의 메뉴를 열고 [보관]을 고르면 여기에서 볼 수 있어요.' })] : []));
+    ...(!vis.length ? [el('p', { class: 'v2-bin-empty', say: '보관한 프로젝트가 없어요. 사이드바에서 프로젝트의 메뉴를 열고 [보관]을 고르면 여기에서 볼 수 있어요.' })] : []));
 
   const picked = vis.filter((p) => ui.sel.has(p.id));
   barEl.hidden = !picked.length;

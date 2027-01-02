@@ -33,6 +33,18 @@ export const APP_COMPONENT_KINDS = [
 ] as const;
 
 export async function initAppRegistry(pool: Pool): Promise<void> {
+  // 요청·응답 원문을 보관하지 않는다. 대기 중인 호출이 중단되어도 쓰기를 자동으로 재시도하지 않는다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_operation_request (
+      request_key TEXT PRIMARY KEY,
+      payload_hash TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('pending','finished','unknown')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      finished_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS org_operation_request_finished_idx ON org_operation_request(finished_at)
+      WHERE state='finished';
+  `);
   // ── org_app — 설치된 앱 1건 + 저널 상태 ──
   //  id = 매니페스트 id(워크스페이스 유일 — tenant_id 와 복합키는 ensureTenantColumn 이 만든다).
   //  content_hash = 앱 패키지 지문(src/apps/package-hash.ts — 전체 sha256). manifest = 정규화된 매니페스트 JSON.
@@ -104,6 +116,22 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
       PRIMARY KEY (app_id, member_id)
     );
   `);
+  // 개인 동의와 별도다. 구판 복귀 때도 일반 앱 권한으로 인식되지 않는다.
+  // 기존 웍스는 org_app의 기본키가 이미 복합키다. 테넌트 열을 붙인 뒤 복합 외래키를 건다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_agent_app_grant(
+      app_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
+      tools JSONB NOT NULL DEFAULT '[]'::jsonb,
+      granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      granted_by TEXT NOT NULL,
+      agent_assignment JSONB NOT NULL,
+      revoked_at TIMESTAMPTZ,
+      PRIMARY KEY (app_id,member_id)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_app_grant_member_idx ON org_agent_app_grant(member_id) WHERE revoked_at IS NULL;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_grant_member_idx ON org_app_grant(member_id) WHERE revoked_at IS NULL;`);
 
   // ── org_app_ui_asset — 앱 UI 페이지/위젯 entry HTML 보존(#1780 PR5) ──
@@ -331,6 +359,9 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   개인 구독을 쓰지 못한다 — 공용 시트 · 워크스페이스 API 키만(ai-runs/plan.subscriptionRefusal · 공용 시트는 상민 2026-11-22 부터 받는다). 시작할 때 정해지고 작업이 시작한 작업은 물려받는다.
   //   unattended 와 같은 까닭으로 칸 묶음(LIGHT) 밖에 두고 그 작업일 때만 적는다(롤 창).
   await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS automation BOOLEAN NOT NULL DEFAULT false;`);
+  // 앱에서 만든 사건의 연쇄 확인용이다. 작업의 권한, 실행자 및 공개 응답은 변경하지 않는다.
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS origin_run TEXT;`);
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS agent_assignment JSONB;`);
   //  org_app_call(#5053 앱 v2-42) — 게이트웨이가 앱 서버의 라우트 하나를 **동기로** 부른 한 건(지금은 앱이 선언한 MCP 도구 · run.kind "server").
   //   흐름: dispatched(함수를 불렀다 · call_hash = 그 부르기의 한 번 쓰는 비밀) → running(검사 층이 claim — run_hash = 도는 동안의 신원) → done · failed
   //   (게이트웨이가 답을 다 받았을 때 · 하우스키핑이 끝맺지 못한 줄을 닫는다). 판정은 apps/app-server-call-plan.ts · 흐름은 apps/app-server-call.ts.
@@ -364,6 +395,8 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   `);
   //  #1639 unattended — org_app_job 의 같은 칸과 같은 뜻(사람이 보지 않는 자리에서 부른 도구). ⚠ COLS 에 넣지 않는다(apps/app-server-call-store.ts — 롤 창).
   await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS unattended BOOLEAN NOT NULL DEFAULT false;`);
+  await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS origin_run TEXT;`);
+  await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS agent_assignment JSONB;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_call_open_idx ON org_app_call(id) WHERE status IN ('dispatched','running');`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_call_ended_idx ON org_app_call(ended_at) WHERE ended_at IS NOT NULL;`);
   //  #4791 org_app_server_build.keep_until — 걷은 함수가 쓰던 빌드의 정리 유예(그때까지 30일 정리에서 뺀다 · 되돌리면 빌드 없이 다시 만든다).
@@ -545,11 +578,19 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   세션 대기·완료(session)는 배너만 울리고 목록엔 서지 않는다(회의 2026-09-21: «하루에 세션을 수십 개 쓰면 모든 답이
   //   쌓여 무의미»). comment·mention(사람이 나를 지목한 것)·liv(리브의 답)·app(앱이 보낸 것)이 목록에 선다.
   //   actor 는 «누가 한 일인가»(구성원 id) — 화면이 얼굴·이름을 붙이는 재료. 앱 알림은 비어 있다.
-  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'app';`);
-  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS actor TEXT;`);
+  const hadKind = (await pool.query(`SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('org_app_notification') AND attname='kind' AND NOT attisdropped`)).rows.length > 0;
   //  옛 행 되분류 — 이 열이 생기기 전에 ai-session 스윕이 남긴 «답을 기다려요» 는 전부 세션 알림이다. 그대로 두면
-  //   열이 생긴 첫날 「확인할 것」에 옛 세션 알림 수십 건이 그대로 서 있다(이 프로젝트가 지우려는 바로 그 화면). 멱등.
-  await pool.query(`UPDATE org_app_notification SET kind='session' WHERE app_id='ai-session' AND kind='app';`);
+  //   열이 생긴 첫날 「확인할 것」에 옛 세션 알림 수십 건이 그대로 서 있다(이 프로젝트가 지우려는 바로 그 화면).
+  //   열을 만들 때 한 번만 하고, 그때 빠지지 않게 한 요청(한 트랜잭션)으로 보낸다. 그 뒤에 같은 이름으로 보낸
+  //   «승인을 기다려요» · «정기 업무가 멈췄어요» 는 「확인할 것」에 남아야 한다(#6933).
+  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'app';
+    ${hadKind ? "" : "UPDATE org_app_notification SET kind='session' WHERE app_id='ai-session' AND kind='app';"}`);
+  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS actor TEXT;`);
+  // #7038 같은 사건은 이력이 남아 있는 동안 한 번만 저장한다. 기존 60초 상태 억제와 무관하다.
+  // tenant-column 초기화가 다른 자연키와 같이 웍스 열을 인덱스 맨 앞에 붙인다.
+  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS event_id TEXT;`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS org_app_notification_event_idx
+    ON org_app_notification(app_id, member_id, kind, event_id) WHERE event_id IS NOT NULL;`);
 
   // ── org_session_app — 일반 세션에 **붙은** 앱(#4225) ──
   //  앱 세션(토큰에 app_id 를 구운 세션)과 다르다: 세션은 사람의 평범한 세션이고, 앱은 필요할 때 붙였다 뗀다
@@ -567,7 +608,26 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
       PRIMARY KEY (session_id, app_id)
     );
   `);
+  await pool.query(`ALTER TABLE org_session_app ADD COLUMN IF NOT EXISTS instruction_receipt TEXT;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_session_app_live_idx ON org_session_app(session_id) WHERE detached_at IS NULL;`);
+
+  // 세션은 공유 홈과 독립적으로 선택을 보관한다. 원본·토큰·입력 본문은 적지 않는다.
+  // 실제 실행 시에는 이 목록과 현재 원본·권한을 모두 다시 확인한다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_session_assets(
+      session_id TEXT PRIMARY KEY,
+      member_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      revision TEXT NOT NULL,
+      harness TEXT NOT NULL,
+      agent_key TEXT,
+      app_id TEXT,
+      selection JSONB NOT NULL,
+      applied JSONB NOT NULL,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      ended_at TIMESTAMPTZ
+    );
+  `);
 
   //  #5827 4단계 — 대화 세션에 붙인 에이전트(세션 = 에이전트). 세션 · 사람마다 붙은 것 하나(새로 붙이면 앞의 것을 뗀다).
   //   붙이면 그 세션의 기록 도구는 그 에이전트로 적고(도구 권한은 그 사람의 것), 붙일 때 그 에이전트의 지시 · 기억 · 자산이 세션에 실린다(capabilities/session-agent.ts).

@@ -119,27 +119,16 @@ function pjvTaskStatusDefs(projectId) {
 // 커스텀 상태 defs 에서 (status_raw 우선, 없으면 네이티브 status 흡수) 현재 상태 def 해소 — 프로젝트/태스크 공용.
 function pjvResolveStatusDef(statusRaw, status, defs) {
   if (!defs || !defs.length) return null;
-  const rawKey = statusRaw || status;
-  let d = defs.find((x) => x.key === rawKey);
-  if (!d) {
-    if (status === 'done') d = defs.find((x) => x.category === 'done') || defs.find((x) => x.category === 'closed') || null;
-    else d = defs.find((x) => x.category === 'active') || null;
-  }
-  return d;
+  const selected = defs.find((x) => x.key === (statusRaw || status));
+  // 자동 완료는 지정한 단계 없이 status만 done이다. 사용자가 진행 중 단계에 붙인 같은 키와 구별한다.
+  if (selected && (statusRaw || status !== 'done' || selected.category === 'done')) return selected;
+  if (status === 'done') return defs.find((x) => x.category === 'done') || defs.find((x) => x.category === 'closed') || null;
+  return defs.find((x) => x.category === 'active') || null;
 }
 // 프로젝트의 실제 상태 정의(커스텀 리스트면 커스텀 def, 아니면 null=기본 meta). status_raw 우선, 없으면 카테고리로 흡수.
 function pjvResolveProjStatus(p) {
   if (p == null || p.list_id == null) return null;
-  const defs = pjvStatusReg.get(Number(p.list_id));
-  if (!defs || !defs.length) return null;
-  const rawKey = p.status_raw || p.status;
-  let d = defs.find((x) => x.key === rawKey);
-  if (!d) {
-    // 미스매치는 네이티브 status 로 흡수 — done 은 Done(없으면 Closed), 그 외는 Active 첫 상태.
-    if (p.status === 'done') d = defs.find((x) => x.category === 'done') || defs.find((x) => x.category === 'closed') || null;
-    else d = defs.find((x) => x.category === 'active') || null;
-  }
-  return d;
+  return pjvResolveStatusDef(p.status_raw, p.status, pjvStatusReg.get(Number(p.list_id)));
 }
 // 카테고리 → 기본 클래스(버킷별 CSS 훅). 아이콘 자체는 pjvStatusIcon 이 그린다(#499).
 function pjvCatMeta(category) {

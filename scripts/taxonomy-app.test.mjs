@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { transform } from "esbuild";
 import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,8 +93,8 @@ if (lib) {
 const APPS = read("web/v2/apps.ts");
 const appsTable = cut(APPS, "export const APPS", "\n];");
 const appRow = (appsTable.split("\n").find((l) => /key:\s*'taxonomy'/.test(l)) || "");
-ok(/kind:\s*'native'/.test(appRow) && /route:\s*'taxonomy'/.test(appRow) && /icon:\s*'tags'/.test(appRow) && /title:\s*'분류 편집'/.test(appRow) && /hidden:\s*true/.test(appRow),
-  "W1 앱 표에 「분류 편집」(route taxonomy · 아이콘 tags) 줄이 남아 있고 숨겨져 있다(지우면 빌트인 패키지가 앱 찾기에 도로 선다)");
+ok(/kind:\s*'native'/.test(appRow) && /route:\s*'taxonomy'/.test(appRow) && /icon:\s*'tags'/.test(appRow) && /title:\s*'분류'/.test(appRow) && /hidden:\s*true/.test(appRow),
+  "W1 앱 표에 「분류」(route taxonomy · 아이콘 tags) 줄이 남아 있고 숨겨져 있다(지우면 빌트인 패키지가 앱 찾기에 도로 선다)");
 ok(/tags:\s*ICONS\.tags/.test(APPS) && /'tags'/.test(cut(APPS, "export interface AppDef", "\n}")), "W1 앱 아이콘 유니온 · 선 아이콘 표에 tags");
 ok(/ROUTE_ALIAS[^=]*=\s*\{[^}]*categories:\s*'#\/taxonomy'/.test(APPS) && !/categories:\s*'context'/.test(code(APPS)), "W2 새 셸에서 #/categories 는 액자가 아니라 #/taxonomy 로 간다");
 let mani = null; try { mani = JSON.parse(read("apps/builtin/taxonomy/lively-app.json")); } catch { /* 빨간불 */ }
@@ -105,11 +106,22 @@ const MAIN = read("web/v2/main.ts");
 const route = code(cut(MAIN, "async function renderRoute", "\nfunction markActive"));
 ok(/page === 'taxonomy'/.test(route) && /openAppScreen\(tab\.center, 'taxonomy'/.test(route) && /ensureSingletonAppInstance\('taxonomy'/.test(route) && /markActive\('taxonomy'\);\s*noteAppUse\('knowledge'\);/.test(route),
   "W1 라우터가 #/taxonomy 에 화면 · 인스턴스를 세우고, 최근 앱에는 위키로 적는다");
-ok(/const aliasTo = aliasRoute\(page, segs\);\s*if \(aliasTo\)/.test(route) && /export function aliasRoute\(/.test(APPS), "W2 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
+ok(/const landing = page === 'app' && segs\[1\] === 'projects2'[^;]+: null;\s*const aliasTo = landing && landing !== '#\/app\/projects2' \? landing : aliasRoute\(page, segs, params\);\s*if \(aliasTo\)/.test(route)
+  && /export function aliasRoute\(/.test(APPS), "W2 프로젝트 첫 화면 외에 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
+{
+  // 분류 주소가 실제로 어느 화면으로 바뀌는지도 확인한다.
+  const aliases = cut(APPS, "export const ROUTE_ALIAS", "\nexport function appIcon");
+  const js = await transform(aliases, { loader: "ts", format: "esm" });
+  const { aliasRoute } = await import("data:text/javascript;base64," + Buffer.from(js.code).toString("base64"));
+  const query = new URLSearchParams("id=99");
+  eq(aliasRoute("categories", ["categories"], query), "#/taxonomy", "W2 옛 분류 목록은 전체 지도를 연다");
+  eq(aliasRoute("categories", ["categories", "73"], query), "#/taxonomy/73", "W2 분류 주소에 적힌 번호를 유지한다");
+  eq(aliasRoute("domainmap", ["domainmap", "73"], query), "#/taxonomy", "W2 옛 전체 지도는 뒤 칸을 분류로 해석하지 않는다");
+}
 ok(/if \(p === 'taxonomy'\) return 'taxonomy';/.test(read("web/v2/tabs.ts")), "W1 분류체계는 한 창(탭 키 하나)");
 const SIDE = read("web/v2/side.ts");
 //  #6689 — 분류 편집은 위키 구역의 화면이다(lib/side-owner DOOR). 줄은 앱 폴더가 준다. 실제로 서는 모양은 app-side-foot-phone.test.mjs F8 이 브라우저로 잰다.
-ok(/if \(sec === 'wiki' && last\.activeKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류 편집'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
+ok(/if \(sec === 'wiki' && sideKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
   "W4 분류 편집은 위키 구역에 서고 사이드바 줄은 앱이 준다");
 ok(/aka:\s*\[[^\]]*'분류체계'/.test(appsTable.split("\n").find((l) => /key:\s*'knowledge'/.test(l)) || ""), "W4 「분류체계」 로 찾으면 위키가 나온다(aka)");
 const LF = code(read("web/projects/list-forms.ts"));
@@ -150,7 +162,7 @@ const CMAIN = code(read("web/main.ts"));
 ok(/page === 'domainmap' \|\| page === 'categories'/.test(CMAIN) && /openTaxonomyApp\(/.test(CMAIN) && !/location\.replace\('#\/context\/topics'\)/.test(CMAIN),
   "W2 클래식 #/categories · #/domainmap 은 새 셸이면 앱으로(클래식 단독이면 종전 전체 페이지)");
 ok(/\(window\.top \|\| window\)\.location\.hash = to/.test(read("web/taxonomy-link.ts")), "W2 액자 안 클래식 화면은 셸 창(window.top)을 옮긴다");
-const wikiSide = code(cut(SIDE, "function renderWiki(", "\nfunction renderLegacy"));
+const wikiSide = code(cut(SIDE, "function renderWiki(", "\nfunction updateSlot"));
 ok(/v2-ksp-edit', href: '#\/taxonomy'/.test(wikiSide) && /v2-kedit', href: '#\/taxonomy'/.test(wikiSide) && !/#\/categories/.test(wikiSide),
   "W2 위키 사이드바 「분류 · 편집」 · 묶음 ✎ 은 분류 편집 화면으로");
 ok(/v2-kcat-edit'[\s\S]{0,400}'#\/taxonomy\/' \+ encodeURIComponent\(String\(c\.id\)\)/.test(wikiSide), "W2 위키 분류 줄의 ✎ 는 그 분류를 앱에서 연다");

@@ -110,7 +110,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     listEl.replaceChildren(el('p', { class: 'v2-empty', text: '불러오는 중…' }));
     let data: any;
     try { data = await api(sUrl('/ls?path=' + encodeURIComponent(curDir))); }
-    catch (e: any) { if (mine === seq) listEl.replaceChildren(el('p', { class: 'v2-empty', text: '폴더를 읽지 못했어요. ' + (e?.message || e) })); return; }
+    catch (e: any) { if (mine === seq) listEl.replaceChildren(el('p', { class: 'v2-empty', say: '폴더를 읽지 못했어요. ' + (e?.message || e) })); return; }
     if (destroyed || mine !== seq) return;
     shareRoot = data.shareRoot || null;
     sharePath = data.sharePath || '';
@@ -175,7 +175,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
         onError: (m: string) => toast('저장하지 못했습니다. ' + m, true),
       });
     } catch (e: any) {
-      if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', text: '미리보기를 열지 못했어요. ' + (e?.message || e) }));
+      if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', say: '미리보기를 열지 못했어요. ' + (e?.message || e) }));
       return;
     }
     if (destroyed || mine !== seq) return;

@@ -38,13 +38,14 @@ test("[M1] 지정 노드 · 능력 있음 · 슬롯 만석 · 하네스 목록�
   assert.equal(matchNode(actionTask("n1"), [node({})])?.id, "n1");
 });
 test("[M2] 지정 노드가 중앙 → null", () => assert.equal(matchNode(actionTask("central"), [node({ id: "central", central: true })]), null));
-test("[M3] 지정 노드 능력 없음 → null", () => assert.equal(matchNode(actionTask("n1"), [node({ caps: ["runTask"] })]), null));
+test("[M3] 지정 노드 능력 없음 → null", () => assert.equal(matchNode(actionTask("n1"), [node({ caps: ["runWork"] })]), null));
 test("[M4] 다른 노드만 능력 있음 → null", () => assert.equal(matchNode(actionTask("n1"), [node({ caps: [] }), node({ id: "n2" })]), null));
 test("[M5] 하네스 위탁(회귀) — 슬롯 만석 → null · 하네스 없음 → null · 자리 있으면 그 노드", () => {
+  const free = (over: Partial<SchedulableNode>): SchedulableNode => node({ caps: [...CAPS, "runWork"], ...over });
   const t = { need_cpu: null, need_ram_mb: null, need_disk_mb: null, needs_docker: false, node_pref: null, harness: "claude" };
-  assert.equal(matchNode(t, [node({ running: 1, capacity: 1 })]), null);
-  assert.equal(matchNode({ ...t, harness: "codex" }, [node({ running: 0 })]), null);
-  assert.equal(matchNode(t, [node({ running: 0 })])?.id, "n1");
+  assert.equal(matchNode(t, [free({ running: 1, capacity: 1 })]), null);
+  assert.equal(matchNode({ ...t, harness: "codex" }, [free({ running: 0 })]), null);
+  assert.equal(matchNode(t, [free({ running: 0 })])?.id, "n1");
 });
 
 // ── F nodeActionFeedback ────────────────────────────────────────────────────

@@ -157,9 +157,21 @@
   .tnote-h, .tnote-d { display: block; }
   .tnote-two .tnote-h { font-weight: 700; }
   .tnote-d { margin-top: 3px; font-size: 13px; line-height: 19px; color: #49566B; }
-  .tnote-x { position: absolute; right: 10px; top: 12px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: 500 12px/1 inherit; cursor: pointer; opacity: .7; }
-  .tnote-x::before { content: ""; position: absolute; inset: -8px; }
-  .tnote-x:hover { opacity: 1; }
+  .tnote-x { position: absolute; right: 8px; top: 10px; width: 28px; height: 28px; padding: 6px; border: 0; border-radius: 8px; background: none; color: #8892A3; cursor: pointer; }
+  .tnote-x svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+  .tnote-x::before { content: ""; position: absolute; inset: -6px; }
+  .tnote-x:hover { color: inherit; }
+  /* 단추가 있는 알림 — 아래쪽 한 줄 전체가 단추다. 작은 단추 하나만 두면 그 줄의 나머지가 비어 한쪽으로 치우쳐 보인다 */
+  .tnote-ask { padding-right: 14px; padding-bottom: 0; }
+  .tnote-ask .tnote-h { padding-right: 28px; }
+  .tnote-ask .tnote-d { margin-top: 4px; white-space: pre-line; }
+  .tnote-mark { white-space: nowrap; }
+  .tnote-action { grid-column: 1 / -1; margin: 14px -14px 0; height: 42px; padding: 0; border: 0; border-top: 1px solid #E6E9EF; border-radius: 0 0 11px 11px; background: none; color: #15233B;
+    font: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; }
+  .tnote-action:hover, .tnote-action:focus-visible { background: #F5F7FA; }
+  .tnote-action:focus-visible { outline: 2px solid #2D6BF0; outline-offset: -3px; }
+  html[data-theme="dark"] .tnote-action { border-top-color: #2B3951; color: #EAF0FA; }
+  html[data-theme="dark"] .tnote-action:hover, html[data-theme="dark"] .tnote-action:focus-visible { background: #222E45; }
   .tnote[data-kind="error"] { background: #FDECEC; border-color: #F5C6C6; color: #8C2020; }
   .tnote[data-kind="error"] .tnote-d { color: inherit; }
   html[data-theme="dark"] .tnote { background: #1A2336; border-color: #2B3951; color: #EAF0FA; box-shadow: 0 8px 30px rgba(0,0,0,.12); }
@@ -319,6 +331,8 @@
     padding: 6px 8px calc(6px + var(--sa-b, env(safe-area-inset-bottom))); gap: 6px; }
   /* #6197 — --sa-b: 세션 화면 액자 안이면 바깥이 잰 아래 시스템 막대 높이(session-chat.ts). 안드로이드 앱 웹뷰는 액자에 env() 를 0 으로 준다. */
   #mdock[hidden] { display: none; }
+  html.sc-reading #mdock { display: none; }
+  html.sc-reading #main { padding-bottom: var(--sa-b, env(safe-area-inset-bottom)); }
   .mkeys { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 1px; }
   .mkeys::-webkit-scrollbar { display: none; }
   .mkey { flex: none; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;

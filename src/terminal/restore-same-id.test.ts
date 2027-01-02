@@ -84,7 +84,7 @@ function blockAfter(src: string, start: string): string {
 
 test("[W1] 복원 라우트의 같은 id 갈래 — 옮길 것이 없다: 승계·옛 id 정리를 하지 않고, 실패해도 행을 남긴다", () => {
   const routes = read(join(SRC, "terminal", "routes.ts"));
-  assert.match(routes, /const sameId = await sameIdRestoreOn\(goneVerdict\);/, "판정이 옛 판의 생사 확답(goneVerdict)으로 이뤄져야 한다");
+  assert.match(routes, /const sameId = await sameIdRestoreOn\(goneVerdict\) && !\(history\.pending && !mappedId\);/, "옛 실행 종료 확인 뒤에도 문답 없는 인계는 원래 번호를 다시 쓰지 않는다");
   assert.match(routes, /\.\.\.\(sameId \? \{ reuseId: id \} : \{\}\)/, "같은 id 면 createSession 에 그 id 를 넘겨야 한다");
   //  주석은 호출이 아니다 — 왜 안 부르는지를 적은 주석까지 걸리지 않게 줄 주석을 떼고 잰다.
   const blk = blockAfter(routes, "if (sameId) {").split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
@@ -104,7 +104,22 @@ test("[W2] createSession — 같은 id 재생성의 실패 되돌림이 이 호�
   //  행 삭제는 dropOwnRow 한 자리에서만 — 그 자리는 reuseId 면 지우지 않는다.
   assert.equal(fn.split("deleteSessionState(id)").length - 1, 1, "🔴 createSession 안에 dropOwnRow 밖의 행 삭제가 생겼다");
   assert.match(fn, /const dropOwnRow = \(\): Promise<void> => \(mirrored && !reuseId \? deleteSessionState\(id\)/, "🔴 되돌림이 같은 id 재생성의 행을 지운다");
-  assert.equal(fn.split("await dropOwnRow()").length - 1, 3, "되돌림 세 자리(컨테이너 확보 · 판 · 표식)가 전부 dropOwnRow 를 지나야 한다");
+  assert.match(fn, /mirrored && reuseId && prevEnd !== undefined \? restoreSessionEndNote\(id, prevEnd\)/,
+    "기존 행이 있는 복원은 실패했을 때 원래 종료 기록을 되돌려야 한다");
+  const code = fn.replace(/\/\/[^\n]*/g, "");
+  const ensure = code.indexOf("await ensureSessionContainerViaRelay(");
+  const credentials = code.indexOf("await prepareMemberHome(user, memberAt);");
+  const pane = code.indexOf("await openSessionHome(id, view, launchAt,");
+  const meta = code.indexOf("try { await tmuxBatch(meta); }");
+  const project = code.indexOf("await setExecutionSessionProject(");
+  assert.ok(ensure > 0 && ensure < credentials && credentials < pane && pane < meta && meta < project);
+  assert.match(code.slice(ensure, credentials), /catch \(e\) \{\s*await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw seatFailure\(e, onNode\(\)\);/);
+  assert.match(code.slice(credentials, pane), /await memberWriteFile\(osUser, file,[^\n]+\s*\} catch \(err\) \{\s*if \(inside\) await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw err;/);
+  assert.match(code.slice(pane, meta), /catch \(e\) \{\s*if \(inside\) await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw e;/);
+  const rollback = /const gone = await tmuxKill\(id\)\.then\(\(\) => true, \(\) => false\);\s*if \(gone && inside\) await dropOwnRow\(\);\s*if \(gone\) await dropCarried\(\);/;
+  assert.match(code.slice(meta, project), rollback, "표식 기록에 실패하면 종료를 확인한 뒤에만 행과 승계를 되돌린다");
+  assert.match(code.slice(project), rollback, "프로젝트 기록에 실패해도 종료를 확인한 뒤에만 행과 승계를 되돌린다");
+  assert.equal(code.match(/await dropOwnRow\(\)/g)?.length, 5, "컨테이너 확보 · 자격 준비 · 판 열기 · 표식 · 프로젝트 실패에서 되돌린다");
 });
 
 test("[W3] createSession — 같은 id 면 «끝났다» 표식을 지우고(두 경로) 컨테이너는 새 자리로 청하고, 받아 줄 수 없는 id 면 던진다", () => {
@@ -131,4 +146,16 @@ test("[W5] 매니지드 스위치 — 관리 창구가 그 값을 받는다(검�
   const rc = read(join(SRC, "capabilities", "delivery", "runtime-config.ts"));
   assert.match(rc, /if \(s\.restore_same_id !== undefined\) patchIn\.restore_same_id = Boolean\(s\.restore_same_id\);/, "🔴 검증 블록에 없으면 저장 버튼이 200 을 받고도 값이 사라진다");
   assert.match(rc, /restore_same_id: z\.boolean\(\)\.optional\(\)/, "🔴 스키마(zod)에 없으면 미선언 키로 지워진다");
+});
+
+test("중앙에서 같은 번호로 다시 열거나 새 번호로 옮겨도 원래 기록 범위와 읽기 제한을 유지한다", () => {
+  const routes = read(join(SRC, "terminal", "routes.ts"));
+  const start = routes.indexOf("const sameId = await sameIdRestoreOn(goneVerdict) && !(history.pending && !mappedId);");
+  const open = routes.indexOf("const session = await createSession(owner, {", start);
+  const end = routes.indexOf("}, rollback => { undoBoxCarry", open);
+  assert.ok(start > 0 && open > start && end > open);
+  const input = routes.slice(open, end);
+  assert.match(input, /sameId \? \{ reuseId: id \} : \{\}/);
+  assert.match(input, /sameId \? \{\} : \{ carryAppsFrom: id \}/);
+  assert.match(input, /^\s+writeVis: st\.write_vis \?\? undefined, restrictRead: !!st\.restrict_read,/m);
 });

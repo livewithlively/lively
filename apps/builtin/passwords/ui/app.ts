@@ -20,8 +20,8 @@
 //  말: 칸 → 로그인 · 일회용 번호 씨앗 → 2단계 인증 키 · 기기 → 연결된 컴퓨터 · AI 규칙 → AI 사용 권한.
 //  ⚠ 모든 요청은 사람 문(apps/builtin/passwords/server/gate.ts)을 지난다 — 웹 로그인 세션이거나, 등록된 이 컴퓨터의 서명(x-lively-vault-sig)이 실린 것만.
 //   데스크톱 앱이면 화면이 메인에 서명을 받아 싣는다(vapi). 서명 열쇠는 메인 밖으로 나오지 않는다.
-import { confirmDialog, copyText, el, icon, relTime, replaceKids, secretInput, showCtxMenu, toast } from '@lively/ui';
-import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace } from '@lively/shell';
+import { confirmDialog, copyText, el, icon, relTime, replaceKids, sayInto, sayPlain, secretInput, showCtxMenu, toast } from '@lively/ui';
+import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, productOn, state } from '@lively/shell';
 import { connectState as connectStateOf, type ConnectAction, type ConnectState } from './connect.js';
 import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './api.js';   // 사람 문 요청 · 데스크톱 앱 다리(browserVault)
 import { syncThisComputer } from './sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
@@ -81,7 +81,7 @@ function updateAction(side: boolean): HTMLElement {
         onclick: () => { b.disabled = true; void applyDesktopUpdate(); } }) as HTMLButtonElement;
       replaceKids(wrap, b, el('span', { class: 'pw-muted', text: s.busy ? '지금 실행 중인 작업이 끝나면 바꿀 수 있습니다.' : `새 버전${s.version ? '(' + s.version + ')' : ''}을 받아 두었습니다.` }));
     } else {
-      replaceKids(wrap, el('span', { class: 'pw-muted', text: '앱은 켤 때와 6시간마다 새 버전을 자동으로 받습니다. 받으면 여기에 [다시 시작] 버튼이 생깁니다. 바로 받으려면 앱을 껐다 켜세요.' }));
+      replaceKids(wrap, el('span', { class: 'pw-muted', say: '앱은 켤 때와 6시간마다 새 버전을 자동으로 받습니다. 받으면 여기에 [다시 시작] 버튼이 생깁니다. 바로 받으려면 앱을 껐다 켜세요.' }));
     }
   });
   return wrap;
@@ -151,7 +151,7 @@ function pairPanel(st: VState): HTMLElement | null {
     const [t, d] = stepText(pairRun);
     const run = pairRun;
     return el('div', { class: 'pw-callout pw-pair', role: 'status', 'aria-live': 'polite' },
-      el('div', {}, el('b', { text: t }), d ? el('p', { class: 'pw-muted', text: d }) : null),
+      el('div', {}, el('b', { text: t }), d ? el('p', { class: 'pw-muted', say: d }) : null),
       run.cancel ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '그만두기', onclick: () => run.cancel?.() }) : null);
   }
   if (!st.this_device) return null;
@@ -174,7 +174,7 @@ function pairPanel(st: VState): HTMLElement | null {
   } });
   return el('div', { class: 'pw-callout pw-pair pw-pair-ask', role: 'alert' },
     el('div', {}, el('b', { text: `${label}에서 내 로그인을 가져오려고 합니다` }),
-      el('p', { class: 'pw-muted', text: canPair()
+      el('p', { class: 'pw-muted', say: canPair()
         ? `지금 그 컴퓨터에서 직접 [다른 컴퓨터에서 가져오기]를 눌렀다면 [네, 저예요]를 누르세요. 이 컴퓨터에 나온 번호를 새 컴퓨터에 입력하면 이 컴퓨터의 내 로그인 ${n}개를 암호화해 보냅니다. 내가 한 것이 아니면 [아니요]를 누르세요.`
         : '이 데스크톱 앱은 다른 컴퓨터 승인이 들어가기 전 판입니다. 새 버전으로 다시 시작한 뒤 승인하세요.' })),
     canPair() ? el('div', { class: 'pw-pair-btns' }, yes, no) : updateAction(false));
@@ -297,7 +297,7 @@ let ctx: { host: HTMLElement; st: VState; app: HTMLElement; detail: HTMLElement 
 
 export async function renderPasswords(host: HTMLElement): Promise<void> {
   //  암호 관리가 꺼진 워크스페이스(서버 vault/enabled.ts)는 주소로 들어온 사람에게 안내를 보여 준다.
-  if (!featureOn('vault')) {
+  if (!featureOn('vault') || !productOn(state.me, 'passwords')) {
     ctx = null;
     replaceKids(host, el('div', { class: 'pw-app pw-app-msg' }, el('div', { class: 'pw-locked' },
       el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
@@ -491,9 +491,9 @@ function navPane(st: VState): HTMLElement {
 /** 왼쪽 아래 — AI 가 값을 넣을 컴퓨터가 있는가. 없으면 무엇을 해야 하는지 한 줄. */
 function deviceStatus(st: VState): HTMLElement {
   const c = connectState(st);
-  if (c.tone === 'ok') return el('div', { class: 'pw-devline pw-tone-ok', title: c.sub }, el('span', { class: 'pw-dot' }), el('span', { text: c.title }));
+  if (c.tone === 'ok') return el('div', { class: 'pw-devline pw-tone-ok', title: sayPlain(c.sub) }, el('span', { class: 'pw-dot' }), el('span', { text: c.title }));
   return el('div', { class: 'pw-devstat pw-tone-' + c.tone }, el('div', { class: 'pw-devstat-t' }, el('span', { class: 'pw-dot' }), el('span', { text: c.title })),
-    el('div', { class: 'pw-devstat-s', text: c.sub }), connectActionEl(st, c.action, true));
+    el('div', { class: 'pw-devstat-s', say: c.sub }), connectActionEl(st, c.action, true));
 }
 
 function registerButton(me: string | null, again: () => void, label = '이 컴퓨터 연결하기'): HTMLElement {
@@ -948,7 +948,7 @@ function itemView(st: VState, it: Item, group: Grouped<Item> | null): HTMLElemen
         return fieldRow(label, el('span', { class: 'pw-fr-v pw-mono pw-masked', text: '••••••••••••' }), here ? iconBtn('eye', `${label} 보기`, () => void editOnThisComputer(st, it)) : null);
       }),
       fieldRow('웹사이트', sites),
-      el('div', { class: 'pw-card-foot' }, icon('lock', 'pw-ic'), el('p', { class: 'pw-muted', text: here
+      el('div', { class: 'pw-card-foot' }, icon('lock', 'pw-ic'), el('p', { class: 'pw-muted', say: here
         ? `${computerName(st, it)}의 키체인에 저장되어 있습니다. 라이블리 서버와 AI는 값을 볼 수 없습니다.`
         : heldHere(st, it) && !localVault()
           ? '데스크톱 앱을 새 버전으로 바꾸면 여기서 보고 고칠 수 있습니다.'
@@ -1023,7 +1023,7 @@ function policyCard(st: VState, it: Item): HTMLElement {
       type: 'button', role: 'radio', 'aria-checked': String(p === it.ai_policy), class: 'pw-seg-b pw-pol-' + p + (p === it.ai_policy ? ' on' : ''),
       onclick: () => void setPolicy(p),
     }, el('span', { class: 'pw-dot' }), el('span', { text: POLICY_LABEL[p] }))));
-    help.textContent = POLICY_HELP[it.ai_policy];
+    sayInto(help, POLICY_HELP[it.ai_policy]);
   };
   const device = it.store === 'device';
   const setPolicy = async (p: Policy): Promise<void> => {
@@ -1067,7 +1067,7 @@ function usesCard(st: VState, it: Item): HTMLElement {
     const uses: Use[] = r?.uses || [];
     if (!uses.length) { replaceKids(body, el('p', { class: 'pw-muted', text: 'AI가 아직 이 로그인을 쓴 적이 없습니다.' })); return; }
     replaceKids(body, ...uses.map((u) => useRow(st, u, false)));
-  }).catch((e) => replaceKids(body, el('p', { class: 'pw-muted', text: errMsg(e) })));
+  }).catch((e) => replaceKids(body, el('p', { class: 'pw-muted', say: errMsg(e) })));
   return el('section', { class: 'pw-card pw-card-pad' },
     el('div', { class: 'pw-card-hrow' }, el('h3', { class: 'pw-card-h', text: '최근 AI 사용' }),
       el('button', { type: 'button', class: 'pw-link', text: '전체 기록 보기', onclick: () => go({ view: 'uses' }) })),
@@ -1091,7 +1091,7 @@ function useRow(st: VState, u: Use, withItem: boolean): HTMLElement {
   },
   withItem ? siteTile(u.item_title || '?', it?.hosts || [u.host || ''], 'sm') : null,
   el('span', { class: 'pw-use-main' }, el('span', { class: 'pw-use-t', text: main }), el('span', { class: 'pw-use-s', text: sub }),
-    u.reason && tone === 'bad' ? el('span', { class: 'pw-use-r', text: REASON_LABEL[u.reason] || u.reason }) : null),
+    u.reason && tone === 'bad' ? el('span', { class: 'pw-use-r', say: REASON_LABEL[u.reason] || u.reason }) : null),
   el('span', { class: 'pw-out pw-tone-' + tone, text: OUTCOME_LABEL[u.outcome] || u.outcome }));
 }
 
@@ -1136,7 +1136,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
     replaceKids(pol, ...POLICIES.map((p) => el('button', {
       type: 'button', class: 'pw-opt pw-pol-' + p + (p === policy ? ' on' : ''), role: 'radio', 'aria-checked': String(p === policy),
       onclick: () => { policy = p; paintPol(); },
-    }, el('span', { class: 'pw-opt-t' }, el('span', { class: 'pw-dot' }), el('b', { text: POLICY_LABEL[p] })), el('span', { class: 'pw-opt-d', text: POLICY_HELP[p] }))));
+    }, el('span', { class: 'pw-opt-t' }, el('span', { class: 'pw-dot' }), el('b', { text: POLICY_LABEL[p] })), el('span', { class: 'pw-opt-d', say: POLICY_HELP[p] }))));
   };
   paintPol();
 
@@ -1185,7 +1185,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
       if (!it && !inScope({ owner: scope === 'me' ? ownerKey(st) : scope, fields: [], ai_policy: policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
       if (!it) { ui.q = ''; ui.filter = ''; }
       reload();
-    } catch (e) { err.hidden = false; err.textContent = errMsg(e); save.disabled = false; }
+    } catch (e) { err.hidden = false; sayInto(err, errMsg(e)); save.disabled = false; }
   });
 
   const form = el('div', { class: 'pw-det pw-form' },
@@ -1193,7 +1193,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
     el('header', { class: 'pw-det-head' },
       it ? siteTile(it.title, it.hosts, 'lg') : el('span', { class: 'pw-tile pw-tile-lg pw-tile-new', 'aria-hidden': 'true' }, icon('plus', 'pw-ic')),
       el('div', { class: 'pw-det-ttl' }, el('h2', { text: it ? `${it.title} 고치기` : '새 로그인' }),
-        el('div', { class: 'pw-det-sub', text: it ? ownerName(st, it.owner) : '여럿이 같이 쓰는 로그인을 공유 그룹에 저장합니다. 그룹의 값은 라이블리 서버에 잠가 둡니다. 개인 로그인은 데스크톱 앱에서 [새 로그인]을 누르면 그 컴퓨터에만 저장합니다.' }))),
+        el('div', { class: 'pw-det-sub', say: it ? ownerName(st, it.owner) : '여럿이 같이 쓰는 로그인을 공유 그룹에 저장합니다. 그룹의 값은 라이블리 서버에 잠가 둡니다. 개인 로그인은 데스크톱 앱에서 [새 로그인]을 누르면 그 컴퓨터에만 저장합니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '사이트' }),
       fld('이름', title, 'AI가 이 이름으로 부탁합니다. 알아보기 쉽게 적으세요.'),
@@ -1244,7 +1244,7 @@ function personalNew(st: VState): HTMLElement {
     el('header', { class: 'pw-det-head' },
       el('span', { class: 'pw-tile pw-tile-lg pw-tile-new', 'aria-hidden': 'true' }, icon('plus', 'pw-ic')),
       el('div', { class: 'pw-det-ttl' }, el('h2', { text: '새 로그인' }), el('div', { class: 'pw-det-sub', text: '내 로그인. 저장한 컴퓨터에만 보관합니다' }))),
-    el('section', { class: 'pw-callout' }, el('div', {}, el('b', { text: '개인 로그인은 데스크톱 앱에서 저장합니다' }), el('p', { class: 'pw-muted', text: why })),
+    el('section', { class: 'pw-callout' }, el('div', {}, el('b', { text: '개인 로그인은 데스크톱 앱에서 저장합니다' }), el('p', { class: 'pw-muted', say: why })),
       connectActionEl(st, c.action)),
     el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '다른 사람과 같이 쓰는 로그인이면' }),
       el('p', { class: 'pw-muted', text: '공유 그룹에 저장합니다. 그룹의 값은 그룹 사람끼리 나눠 써야 해서 라이블리 서버에 잠가 두고, 그룹 사람 각자의 컴퓨터로 보냅니다.' }),
@@ -1256,7 +1256,7 @@ function personalNew(st: VState): HTMLElement {
 function steps(): HTMLElement {
   const s = (n: string, ic: string, t: string, d: string): HTMLElement =>
     el('li', { class: 'pw-step' }, el('span', { class: 'pw-step-top' }, el('span', { class: 'pw-step-n', text: n }), el('span', { class: 'pw-step-ic' }, icon(ic, 'pw-ic'))),
-      el('b', { text: t }), el('span', { text: d }));
+      el('b', { text: t }), el('span', { say: d }));
   return el('ol', { class: 'pw-steps' },
     s('1', 'window', '컴퓨터 연결', '라이블리 데스크톱 앱에서 [이 컴퓨터 연결하기]를 한 번 누릅니다.'),
     s('2', 'plus', '로그인 저장', '[새 로그인]을 누르면 데스크톱 앱이 저장 창을 띄웁니다. 값은 이 컴퓨터의 키체인에만 저장되고 서버에는 가지 않습니다.'),
@@ -1282,7 +1282,7 @@ async function renderUses(main: HTMLElement, st: VState): Promise<void> {
     chips, body));
   let uses: Use[] = [];
   try { uses = (await vapi('/api/ui/vault/uses?limit=300')).uses || []; }
-  catch (e) { replaceKids(body, el('p', { class: 'pw-muted', text: errMsg(e) })); return; }
+  catch (e) { replaceKids(body, el('p', { class: 'pw-muted', say: errMsg(e) })); return; }
   const paintUses = (): void => {
     const counts = { all: uses.length, ok: uses.filter((u) => u.outcome === 'filled').length, bad: uses.filter((u) => OUTCOME_TONE[u.outcome] === 'bad').length };
     replaceKids(chips, ...([['all', '전체'], ['ok', '입력함'], ['bad', '막힘 · 거절 · 실패']] as Array<[typeof ui.usesFilter, string]>).map(([k, label]) =>
@@ -1324,7 +1324,7 @@ function renderDevices(main: HTMLElement, st: VState): void {
   //  왼쪽 아래 상태와 같은 판정(connectState) — 할 일이 있을 때(warn)만 위에 띄운다.
   const cs = connectState(st);
   const connect = cs.tone === 'warn'
-    ? el('div', { class: 'pw-callout' }, el('div', {}, el('b', { text: cs.title }), el('p', { class: 'pw-muted', text: cs.sub })), connectActionEl(st, cs.action))
+    ? el('div', { class: 'pw-callout' }, el('div', {}, el('b', { text: cs.title }), el('p', { class: 'pw-muted', say: cs.sub })), connectActionEl(st, cs.action))
     : null;
   replaceKids(main, el('div', { class: 'pw-wide' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: '연결된 컴퓨터' }),
@@ -1389,7 +1389,7 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
   find.addEventListener('input', paintPeople);
 
   const err = el('p', { class: 'pw-form-err', role: 'alert', hidden: true });
-  const fail = (m: string): void => { err.hidden = false; err.textContent = m; };
+  const fail = (m: string): void => { err.hidden = false; sayInto(err, m); };
   const save = el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: g ? '저장' : team ? '옮기기' : '만들기' }) as HTMLButtonElement;
   const cancel = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '취소', onclick: () => go({ view: 'items', gid: null, moveTeam: null }) });
   save.addEventListener('click', async () => {
@@ -1436,7 +1436,7 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
     el('div', { class: 'pw-form-foot' }, del, leave, el('span', { class: 'pw-grow' }), cancel, save)));
   if (!g) setTimeout(() => name.focus(), 0);
   try { all = await groupCandidates(); }
-  catch (e) { replaceKids(people, el('p', { class: 'pw-form-err', text: `사람 목록을 불러오지 못했습니다. ${errMsg(e)}` })); return; }
+  catch (e) { replaceKids(people, el('p', { class: 'pw-form-err', say: `사람 목록을 불러오지 못했습니다. ${errMsg(e)}` })); return; }
   //  목록에 없는 사람(이미 그룹에 있지만 비활성이 된 사람 등)도 고른 채로 보인다 — 저장하면 서버가 거절하니 빼게 한다.
   for (const id of chosen) if (!all.some((p) => p.id === id)) all.push({ id, name: personDisplayName(id) || id });
   paintPeople();
@@ -1445,7 +1445,7 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
 // ── 사용 방법 ──────────────────────────────────────────────────────────────────────
 
 function renderHelp(main: HTMLElement, st: VState): void {
-  const qa = (q: string, a: string): HTMLElement => el('details', { class: 'pw-qa' }, el('summary', { text: q }), el('p', { text: a }));
+  const qa = (q: string, a: string): HTMLElement => el('details', { class: 'pw-qa' }, el('summary', { say: q }), el('p', { say: a }));
   replaceKids(main, el('div', { class: 'pw-wide' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: '사용 방법' }),
       el('p', { class: 'pw-muted', text: 'AI가 사이트에 로그인해야 할 때 쓸 비밀번호를 저장하는 곳입니다. 비밀번호를 대화에 붙여 넣지 않아도 됩니다.' })),
@@ -1455,7 +1455,7 @@ function renderHelp(main: HTMLElement, st: VState): void {
       el('div', { class: 'pw-chat' },
         el('div', { class: 'pw-bub me', text: '깃허브에 로그인해서 새 저장소 하나 만들어 줘' }),
         el('div', { class: 'pw-bub ai', text: '로그인 화면입니다. 저장된 GitHub 로그인으로 입력해 달라고 하겠습니다.' }),
-        el('div', { class: 'pw-bub sys' }, icon('lock', 'pw-ic-xs'), el('span', { text: '데스크톱 앱: GitHub 비밀번호를 github.com에 입력할까요?   [입력]' })),
+        el('div', { class: 'pw-bub sys' }, icon('lock', 'pw-ic-xs'), el('span', { say: '데스크톱 앱: GitHub 비밀번호를 github.com에 입력할까요?   [입력]' })),
         el('div', { class: 'pw-bub ai', text: '로그인됐습니다. 저장소를 만들겠습니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '자주 묻는 것' }),

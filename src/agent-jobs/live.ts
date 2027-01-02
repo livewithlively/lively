@@ -23,7 +23,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { MCP_TOKEN_SLACK_SEC, assertSharedSeatJob, type AgentJobDeps } from "./service.js";
-import { appServerOwnJobRefusal, isWorkSession, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
+import { LOGIN_UNAVAILABLE, appServerOwnJobRefusal, isWorkSession, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
 import type { AgentJobRow } from "./store.js";
 
 /** 이 작업이 공용 시트로 도는 작업인가(#5081) — 구독 작업만 표시를 읽는다(API 키 작업은 그 표시가 생기지 않는다). */
@@ -67,8 +67,8 @@ async function assertLentJobAllowed(job: Pick<AgentJobRow, "app_id" | "account_m
   if (!job.app_id || !job.account_member || job.project_id != null || job.cwd !== appFolderCwd(job.app_id)) throw new HttpError(409, "빌린 AI 계정으로는 앱 폴더에서 도는 앱의 작업만 돕니다");
   if (!(await memberFactsOf(job.requester)).active) throw new HttpError(409, `보낸 사람(${job.requester})이 이 워크스페이스의 활성 구성원이 아닙니다`);
   const picker = livePicker({ dailyLimitUntil: async () => null }), a = { kind: "login", provider: "anthropic", id: job.account_member } as const, q = { asker: { kind: "person", memberId: job.requester }, agentKey: null, provider: "anthropic" } as const;
-  if (!(await picker.entitled(a, q))) throw new HttpError(409, "이 일에 쓰던 AI 계정의 승격이 해제돼 멈췄어요.");
-  if (lending && !(await picker.lendable(a, q))) throw new HttpError(409, "이 일에 쓰던 AI 계정이 다른 계정으로 바뀌어 멈췄어요.");
+  if (!(await picker.entitled(a, q))) throw new HttpError(409, "이 작업에 쓰던 AI 계정이 워크스페이스 계정에서 빠져 작업을 멈췄습니다. 다시 실행해 주세요.");
+  if (lending && !(await picker.lendable(a, q))) throw new HttpError(409, "이 작업에 쓰던 AI 계정이 다른 계정으로 바뀌어 작업을 멈췄습니다. 다시 실행해 주세요.");
   const r = await getMember(job.requester);
   await assertAppUsableFor({ userId: job.requester, scopes: Array.isArray(r?.scopes) ? r!.scopes : [] } as LivelyUser, job.app_id);
 }
@@ -93,7 +93,7 @@ async function leaseForJob(job: AgentJobRow, conversation: boolean, waitMs: numb
   if (why) throw new HttpError(403, why);
   const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member! }, needMsOf(provider, job.timeout_sec), waitMs);
   if (lease.state === "pending") return null;
-  if (lease.state !== "ready") throw new HttpError(409, "AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다");
+  if (lease.state !== "ready") throw new HttpError(409, LOGIN_UNAVAILABLE);
   return { provider, env: lease.env, until: lease.until };
 }
 
@@ -167,6 +167,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     store,
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
+    autoDocker: surface.autoDocker,
     homeless: surface.kind !== "host",
     agentFolders: surface.kind === "broker",
     unavailableMessage: () => surface.unavailableMessage(),
@@ -204,7 +205,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const agentMember = await agentJobMember(job);
       if (agentMember) {
         const am = await getMember(agentMember);
-        if (!am || am.state !== "active") throw new HttpError(409, `에이전트 구성원(${agentMember})이 활성이 아닙니다 — 에이전트가 멈췄거나 물러났습니다`);
+        if (!am || am.state !== "active") throw new HttpError(409, `${am?.display_name || agentMember} 에이전트가 멈춤이나 물러남 상태라 실행할 수 없습니다. 에이전트의 상태를 확인해 주세요.`);
         return;
       }
       //  #6745 앱의 AI 실행이 빌린 계정 — 계정 주인이 아니라 보낸 사람의 일이다. 자리에 구성원의 홈이 없으므로 아래의 판정(실행 계정 = 자리의 구성원)을 타지 않는다.
@@ -252,6 +253,11 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     //  #5082 앱 판 지시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
     jobSystem: async (job) => (await import("./store.js")).agentJobAppInstructions(job.id),
+    standalone: {
+      guide: async () => (await import("../agent-runtime/guide-store.js")).readGuide(),
+      prepared: store.recordStandaloneJob,
+      read: store.standaloneJobReport,
+    },
     //  «라이블리 MCP 만» 표시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
     jobMcpOnly: async (job) => (await import("./store.js")).agentJobMcpOnly(job.id),
     //  작업별 라이블리 도구 허용 목록 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람이 보는 앱 판의 ai.tools 로 적었다).
@@ -280,6 +286,8 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       saves: runSaves,
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
       kit: async (id, can) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id, can),
+      prepared: async (id, report) => (await import("../agent-runtime/job-bridge.js")).recordPreparedJob(id, report),
+      received: async id => (await import("../agent-runtime/job-bridge.js")).confirmPreparedJob(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
     },
     //  #6830 위탁의 판 — 시킨 사람의 컴퓨터에서 돈다.

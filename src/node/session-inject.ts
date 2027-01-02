@@ -6,7 +6,7 @@
 //  두면 terminal → node 가 생겨 순환이 된다. 그래서 라우팅은 node 계층이 진다 — '노드가 있으면 노드로'라는
 //  판단 자체가 node 의 관심사이기도 하다.
 import { nodeOfSession, nodeRpc } from "./registry.js";
-import { sessionPastes } from "../terminal/send-keys.js";
+import { sessionInput } from "../terminal/send-keys.js";
 import { sendWhenInputReady } from "../terminal/session-first-prompt.js";
 
 /**
@@ -26,7 +26,7 @@ export async function injectPrompt(sessionId: string, text: string, opts?: { har
     if (r?.held) console.warn(`[terminal] 지시를 노드가 들고 있다(${sessionId}) — 입력창이 뜨면 넣는다.`);
     return;
   }
-  const paste = await sessionPastes(sessionId, opts?.harness);
+  const input = await sessionInput(sessionId, opts?.harness);
   //  #6591 — 입력창이 보일 때만 친다 · #4852 — 넣은 뒤 지킨다. 노드 쪽 sendKeys 와 같은 함수(session-ops).
-  await sendWhenInputReady(sessionId, text, paste);
+  await sendWhenInputReady(sessionId, text, input);
 }

@@ -3,6 +3,7 @@
 //  node-pty 만 external(네이티브 애드온 — 실행환경 node_modules 에서 해소). 멤버 노드(lively node pull)·워커(baked) 공용.
 //  전제: npm run build(tsc) 로 dist/node/agent.js 가 먼저 있어야 한다.
 import { leaseGuardSource } from "./lease-guard-bundle.mjs";
+import { nodeStorage } from "./node-storage.mjs";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -34,6 +35,7 @@ const result = await build({
   entryPoints: [join(root, "dist", "node", "agent.js")],
   bundle: true,
   platform: "node",
+  plugins: [nodeStorage(root)],
   format: "esm",
   target: "node20",
   outfile,
@@ -62,6 +64,9 @@ const result = await build({
   const here = dirname(fileURLToPath(import.meta.url));
   const allowPath = join(here, "node-agent-allowed-modules.json");
   const debtPath = join(here, "node-agent-known-debt.json");
+  const sources = Object.keys(result.metafile.inputs);
+  const forbidden = sources.filter(p => /(?:^|[\\/])(?:libpg-query[\\/]|dist[\\/](?:db[\\/](?:app-data|data-stores|data-client)\.js|apps[\\/]providers[\\/]))/.test(p));
+  if (forbidden.length) throw new Error("실행 노드에 서버 전용 저장소가 들어갔습니다. " + forbidden.join(", "));
   const bundled = Object.keys(result.metafile.inputs)
     .filter((p) => p.startsWith("dist/"))
     .sort();

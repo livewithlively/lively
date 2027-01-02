@@ -23,7 +23,7 @@
 //  서랍에서 세션을 갈아 끼울 때 이 셸은 다시 그리지 않는다(자료·지식·문패가 그대로 산다) — 주소만 바뀐다.
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
-import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
+import { anchoredPopover, api, apiUrl, el, sayInto, sv, toast, TOKEN_KEY } from '../core.js';
 import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, safeWebUrl, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
@@ -106,6 +106,9 @@ export interface PanesOpts {
    *  파일을 열었는데 서랍이 닫혀 있으면 «눌렀는데 아무 일도 없다» 가 된다 — 곁칸에 무언가를 켤 때마다 부른다. */
   onOpenDrawer?: () => void;
   onCloseDrawer?: () => void;
+  /** 그 서랍을 화면 폭 전체로 넓히거나 원래 폭으로 줄인다(#7089) — 상태는 셸이 쥐고 watchDrawerWide 로 알린다(부르면 곧바로 한 번 · 돌려주는 함수로 뗀다). */
+  onToggleDrawerWide?: () => void;
+  watchDrawerWide?: (fn: (wide: boolean) => void) => () => void;
   /** 이 셸이 그리는 세션이 **리브 세션**이다(#4970 «리브 = 세션 하나» — 셸이 리브 좌표로 알아본다). 프로젝트 없는 세션 화면의 곁칸 맨 앞에
    *  «리브» 칸(지금 손볼 것 · 외부 앱 연결 상태)을 켜서 세운다. 다른 세션엔 세우지 않는다. */
   livSession?: boolean;
@@ -385,7 +388,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const readDefaultApps = (): TabKey[] => {
     try {
       const a = JSON.parse(localStorage.getItem(DEFAULT_APPS_KEY) || '[]');
-      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => typeof k === 'string' && !isMustApp(k)) : [];
+      //  없앤 앱은 여기서 걸러진다 — 그대로 두면 이름도 내용도 없는 탭이 곁칸에 늘 선다(#6830 «프로젝트 대화»).
+      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => isTabKey(k) && ALL.has(tabBase(k)) && !isMustApp(k)) : [];
       return [...MUST_APPS, ...xs];
     } catch (_) { return [...MUST_APPS]; }
   };
@@ -2058,7 +2062,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  «앱» 칸은 pickable:false — 세션에 앱을 붙이는 일은 아래 «이 세션에 붙이기» 묶음이 한다(원준 10-05 «애초에 어떻게 앱을 +해서 탭으로»).
     const rest = PART_DEFS.filter((d) => d.pickable !== false   // pickable:false(뷰어 · 앱) — 파일에서만 · 묶음으로 연다
       && !(d.type === 'sessions' && zone !== 'main')     // 세션은 가운데 칸의 것 — 여기 넣으면 뺄 수가 없다(위 불변식)
-      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
+      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
     const side: DrawerItem[] = rest.map((d) => {
       const existing = zoneTabs(zone).find((k) => tabBase(k) === d.type);
       return { id: d.type, name: d.name, hint: existing && !d.multi ? '이미 열려 있습니다. 누르면 열린 앱으로 이동합니다.' : d.hint,
@@ -2129,18 +2133,32 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); openFromBlank('web', input.value.trim()); } });
       page.append(face,
         el('b', { class: 'pn-blank-t', text: '열린 웹 탭이 없습니다' }),
-        el('p', { class: 'pn-fine', text: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
+        el('p', { class: 'pn-fine', say: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
         el('div', { class: 'pn-blank-row' }, input,
           el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '열기', onclick: () => openFromBlank('web', input.value.trim()) })));
       return page;
     }
     page.append(face,
       el('b', { class: 'pn-blank-t', text: `열린 ${d.name} 탭이 없습니다` }),
-      el('p', { class: 'pn-fine', text: d.hint }),
+      el('p', { class: 'pn-fine', say: d.hint }),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: () => openFromBlank(app) }, pnIcon('plus', 'pn-i sm'), el('span', { text: `${d.name} 열기` })));
     return page;
   }
 
+  //  [넓게 보기](#7089) — 넓힘은 셸(mobile.ts)이 쥔다. 줄을 다시 그려도 같은 단추를 쓰고, 상태가 바뀌면 그림과 이름만 갈아 끼운다.
+  let wideEl: HTMLElement | null = null;
+  let drawerWide = false;
+  const paintWide = (): void => {
+    if (!wideEl) return;
+    wideEl.replaceChildren(pnIcon(drawerWide ? 'unwiden' : 'widen', 'pn-i sm'));
+    wideEl.setAttribute('aria-label', drawerWide ? '원래 폭으로 줄이기' : '화면 폭으로 넓히기');
+    wideEl.title = drawerWide ? '원래 폭으로 줄입니다' : '화면 폭 전체로 넓힙니다';
+  };
+  const offWide = opts.watchDrawerWide?.((on) => { drawerWide = on; paintWide(); }) ?? null;
+  function drawerWideBtn(): HTMLElement {
+    if (!wideEl) { wideEl = el('button', { class: 'pn-pane-wide', type: 'button', onclick: () => opts.onToggleDrawerWide?.() }) as HTMLElement; paintWide(); }
+    return wideEl;
+  }
   function paintPane(zone: Zone): void {
     const pane = panes.get(zone)!;
     const n = narrow();
@@ -2175,6 +2193,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       : zone === 'bottom'
         ? el('button', { class: 'pn-pane-hide', type: 'button', title: '아래 칸을 닫습니다', 'aria-label': '아래 칸 닫기', onclick: () => { lay.bottomOn = false; saveLayout(); saveView({ bottomOn: false }); paintAll(); } }, pnIcon('x', 'pn-i sm'))
         : null;
+    //  좁은 폭의 서랍을 화면 폭 전체로(#7089) — 폰은 서랍이 이미 화면 폭이라 CSS 가 감춘다(50-mobile.css).
+    const wideBtn = n && zone === 'side' && opts.onToggleDrawerWide ? drawerWideBtn() : null;
     // 'sessions' 는 탭 하나가 아니라 **세션마다 탭 하나**로 펼친다(그 부품이 살아 있어야 하므로 먼저 만든다).
     const tabsOf = (t: TabKey): HTMLElement[] => {
       if (tabBase(t) !== 'sessions') return [tabEl(zone, t, t === act)];
@@ -2241,6 +2261,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         pane.tabs.childElementCount > 1 ? moreBtn(zone) : null,
         //  폰의 줄에는 더하기가 하나다(#6920) — [＋ 새 탭] 과 [＋] 가 나란히 서서 무엇이 다른지 읽히지 않았다. 같은 앱을 하나 더 여는 일도 [＋] 의 목록에 있다.
         sessionOnly || zone === 'bottom' ? null : addBtn(zone),   // #4443 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)
+        wideBtn,
         hideBtn,
       ].filter(Boolean) as HTMLElement[]);
       // 세션만 든 칸에는 탭도 손잡이도 없다 → 줄 자체를 감춘다(빈 띠가 남으면 그게 더 이상하다).
@@ -2274,7 +2295,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       }
       const hint = '이 칸이 비어 있습니다. 위의 [＋]로 추가할 것을 고르세요.';
       const p = ph.querySelector('p') as HTMLElement | null;
-      if (p && p.textContent !== hint) p.textContent = hint;
+      if (p && p.dataset.say !== hint) { p.dataset.say = hint; sayInto(p, hint); }
       ph.hidden = false;
     } else {
       const ph = pane.bodyEl.querySelector('.pn-pane-empty') as HTMLElement | null;
@@ -2710,8 +2731,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     .filter((k) => tabBase(k) !== 'sessions' && tabBase(k) !== 'apps' && !(!narrow() && (isFileTab(k) || isKdocTab(k)) && lay.side.includes(k)));   // #5577 지식 문서 탭도 독 아래 줄 몫
   const dockApps = (): DockApp[] => PART_DEFS.filter((d) => d.type !== 'sessions').map((d) => ({
     type: d.type, name: d.name, glyph: d.icon, hint: d.hint, multi: !!d.multi,
-    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일·리브가 없다([+] 목록과 같은 규칙).
-    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')),
+    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일이 없다([+] 목록과 같은 규칙).
+    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')),
   }));
   dock = mountDock({
     pane: sidePane.root,
@@ -2806,6 +2827,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
       offWebLabels?.();
+      offWide?.();   // #7089
       offReveal?.();   // #4993
       offOpen?.();   // #6305
       offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건

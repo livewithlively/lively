@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<!-- 안드로이드 앱은 SystemBars가 웹뷰 전체를 시스템 막대 사이에 맞춘다. 액자나 고정 메뉴마다 여백을 중복 계산하지 않는다. -->
+<script>if (/Android/.test(navigator.userAgent) && /LivelyMobile\//.test(navigator.userAgent)) document.querySelector('meta[name="viewport"]').content = 'width=device-width, initial-scale=1, interactive-widget=resizes-content';</script>
 <title>Lively Context</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%2316C79A'/%3E%3C/svg%3E">
 <!-- 테마 pre-paint(#1683) — 저장된 선호(lv:theme)를 CSS 로드 전에 <html data-theme> 으로 찍는다.
@@ -267,7 +269,7 @@
       <a href="#/dashboard" data-tab="dashboard">홈</a>
       <a href="#/terminal" data-tab="terminal">세션 목록</a>
       <a href="#/projects2" data-tab="projects2">프로젝트</a>
-      <a href="#/knowledge" data-tab="knowledge">WIKI</a>
+      <a href="#/knowledge" data-tab="knowledge">지식</a>
       <!-- [맥락 관리]는 WIKI 뒤 · [설정] 앞 — WIKI 가 '쌓인 결과', 맥락 관리가 '그걸 쌓는 장치',
            설정이 '조직 전반'이다. 결과를 먼저 보고 장치로 넘어가는 순서(#1419). -->
       <a href="#/context" data-tab="context">수집 · 증류</a>

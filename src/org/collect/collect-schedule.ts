@@ -21,6 +21,7 @@
 //   단위를 한 판에 묶는다. 구성원마다 하루 주기 판 수에 안전망이 있다(env LIVELY_COLLECT_DAILY_MAX · 기본 288 — 넘으면 멈추지 않고 그 비율로
 //   고르게 늦춘다). 동시 실행 상한(기본 2)은 세션 노드 자리를 사람 세션과 나눠 쓰기 때문이다(예약 640MB 씩). 이 루프는 org_cron 브레이커 밖이라
 //   끄개(env)를 따로 둔다. 중계 호출 하나가 멈춰도 틱 전체가 서지 않게 호출마다 마감이 있다(CALL_DEADLINE_MS).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import type { LivelyUser } from "../../context.js";
@@ -172,6 +173,9 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
     const read = opts.read ?? (allowed ? defaultRead : defaultReadDirect);
     res.swept = await sweepUningested((m, id) => withDeadline(read(m, id), deadlineMs, "수집 실행 상태 읽기"), now, allowed);
     if (!allowed) return { ...res, skipped: "policy" };
+    // 앞서 시작한 실행의 회수와 기록은 계속하되 새 조회·새 수집만 막는다.
+    if (!await (await import("../../apps/optional-package-gate.js")).optionalAppGate.connectOn())
+      return { ...res, skipped:"off" };
     const { dueAssignments } = await import("./unit-store.js");
     const groups = new Map<string, Map<CollectProvider, ProviderDueGroup>>();
     const addDue = (member: string, provider: CollectProvider, units: number, oldestDueMs: number): void => {
@@ -409,7 +413,7 @@ async function sweepUningested(read: ReadRun, now: number, includeModelRuns: boo
 async function closeUnreadable(runId: string, why: string): Promise<void> {
   await releaseRunLeases(runId);
   try {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE collect_run SET
           ingest = jsonb_build_object('state', 'failed', 'error', $2::text, 'at', now()),
           outcome = COALESCE(outcome, 'lost'), ended_by = COALESCE(ended_by, 'gateway'), ended_at = COALESCE(ended_at, now()),

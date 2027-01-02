@@ -5,6 +5,7 @@ import fsp from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
@@ -46,9 +47,11 @@ async function startGateway() {
     const state = states.get(sid) || { found: false, project_id: null, revision: 0, binding_epoch: 0 };
     const known = Number(u.searchParams.get("knownRevision"));
     const changed = known !== state.revision;
-    const content = state.project_id ? AGENTS[state.project_id] : undefined;
+    const content = state.content ?? (state.project_id ? AGENTS[state.project_id] : undefined);
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ...state, session_id: sid, changed, ...(changed && content !== undefined ? { content } : {}) }));
+    const view = { ...state, session_id: sid, changed, ...(changed && content !== undefined ? { content } : {}) };
+    if (!state.found && view.run_guide?.revision === u.searchParams.get("knownGuideRevision")) delete view.run_guide;
+    res.end(JSON.stringify(view));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { server, base: `http://127.0.0.1:${server.address().port}`, hits, acks, states, setFail: (v) => { fail = v; } };
@@ -58,7 +61,8 @@ async function runHook(cwd, base, env = {}, input = {}) {
   const child = spawn(process.execPath, [HOOK], {
     cwd,
     env: { ...process.env, ...offlineLivelyEnv(), LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: base, LIVELY_HOME: cwd,
-      LIVELY_SESSION_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "", ...env },
+      LIVELY_SESSION_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "",
+      LIVELY_RUN_NESTED: "", LIVELY_SESSION_KIND: "human", LVLY_TENANT_SLUG: "", LIVELY_HOOK_TURN_FILE: "", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdin.end(JSON.stringify({ cwd, prompt: "이 프로젝트 어떻게 되고 있어?", ...input }));
@@ -67,7 +71,8 @@ async function runHook(cwd, base, env = {}, input = {}) {
   assert.equal(code, 0, `훅은 항상 exit 0 — 실제 ${code}`);
   return out;
 }
-const statePathOf = (sid) => path.join(os.tmpdir(), "lively-hooks", `${sid}.projagents`);
+const statePathOf = (sid, base) => path.join(os.tmpdir(), "lively-hooks",
+  createHash("sha256").update(JSON.stringify([base, "", sid])).digest("hex") + ".projagents");
 const namingPathOf = (sid) => path.join(os.tmpdir(), "lively-hooks", `${sid}.naming`);   // #5552
 
 async function main() {
@@ -77,6 +82,86 @@ async function main() {
   // run-tests가 파일 단위를 병렬 실행해도 tmp 상태파일이 서로 충돌하지 않게 프로세스별 id를 쓴다.
   const sid = (n) => { const id = `box-test-${process.pid}-${n}`; sids.push(id); return id; };
   try {
+    {
+      const id = sid("scope");
+      const dir = path.join(root, "lively-hooks");
+      await fsp.mkdir(dir, { recursive: true });
+      const legacy = path.join(dir, `${id}.projagents`);
+      const old = JSON.stringify({ revision: 0, guide: "8", project_id: 9822, agent: true });
+      await fsp.writeFile(legacy, old);
+      const prompt = async (gateway, slug, body) => {
+        gateway.states.set(id, { found: false, project_id: null, revision: 0, run_guide: { revision: "8", body } });
+        return (await runHook(root, gateway.base, { LIVELY_SESSION_ID: id, LVLY_TENANT_SLUG: slug,
+          TMPDIR: root, TMP: root, TEMP: root })).trim();
+      };
+      const other = await startGateway();
+      try {
+        assert.equal(await prompt(gw, "alpha-private", "가 웍스 안내"), "가 웍스 안내");
+        assert.equal(await prompt(gw, "beta-private", "나 웍스 안내"), "나 웍스 안내");
+        assert.equal(await prompt(other, "alpha-private", "다 웍스 안내"), "다 웍스 안내");
+        assert.equal(await prompt(gw, "alpha-private", "가 웍스 안내"), "");
+        assert.equal(await fsp.readFile(legacy, "utf8"), old);
+        for (const name of await fsp.readdir(dir)) {
+          assert.doesNotMatch(name + await fsp.readFile(path.join(dir, name), "utf8"), /웍스 안내|private|test-token|127\.0\.0\.1/);
+        }
+      } finally { other.server.close(); }
+      ok("같은 홈·세션 번호라도 게이트웨이·웍스별로 첫 안내를 받으며 출처가 없는 옛 판은 건드리지 않는다");
+    }
+    {
+      const id = sid("unbound");
+      const prompt = () => runHook(root, gw.base, { LIVELY_SESSION_ID: id });
+      const set = (revision, body) => gw.states.set(id, {
+        found: false, project_id: null, revision: 0, run_guide: { revision, body },
+      });
+      set("0", "첫 대화의 공통 지시");
+      assert.equal((await prompt()).trim(), "첫 대화의 공통 지시");
+      assert.equal((await prompt()).trim(), "");
+      assert.equal(new URL(gw.hits.at(-1).url, gw.base).searchParams.get("knownGuideRevision"), "0");
+      assert.doesNotMatch(await fsp.readFile(statePathOf(id, gw.base), "utf8"), /공통 지시/);
+      set("1", "변경한 공통 지시");
+      assert.equal((await prompt()).trim(), "변경한 공통 지시");
+      assert.equal((await prompt()).trim(), "");
+      assert.equal(gw.acks.some(x => x.sid === id), false, "소속이 생기기 전에는 소속 변경 확인을 보내지 않는다");
+      gw.states.set(id, { found: true, project_id: 11, revision: 1, run_guide: { revision: "1", body: "변경한 공통 지시" } });
+      const bound = await prompt();
+      assert.match(bound, /프로젝트 11 규칙/);
+      assert.doesNotMatch(bound, /공통 지시/);
+      ok("미지정인 대화도 안내문을 새 판마다 한 번만 받고 나중에 프로젝트에 붙인다");
+    }
+    {
+      const a = sid("role-a"), b = sid("role-b");
+      gw.states.set(a, { found: true, project_id: null, revision: 1, agent_context: "문장 점검 담당" });
+      gw.states.set(b, { found: true, project_id: null, revision: 1, agent_context: "자료 조사 담당" });
+      const talk = s => runHook(root, gw.base, { LIVELY_SESSION_ID: s });
+      const [left, right] = await Promise.all([talk(a), talk(b)]);
+      assert.equal(left.trim(), "문장 점검 담당");
+      assert.equal(right.trim(), "자료 조사 담당");
+      assert.equal((await talk(a)).trim(), "");
+      gw.states.set(a, { found: true, project_id: null, revision: 2 });
+      assert.match(await talk(a), /담당.*해제/);
+      assert.equal((await talk(b)).trim(), "");
+      ok("프로젝트 없는 같은 홈의 두 대화도 각각 지정한 담당만 주입하고 해제한다");
+    }
+    {
+      const id = sid("guide");
+      const prompt = () => runHook(root, gw.base, { LIVELY_SESSION_ID: id });
+      const state = (revision, project_id, version, body) => gw.states.set(id, {
+        found: true, project_id, revision, run_guide: { revision: version, body },
+      });
+      state(1, null, "0", "웍스 안내 첫 판");
+      assert.equal((await prompt()).trim(), "웍스 안내 첫 판");
+      assert.equal((await prompt()).trim(), "");
+      state(2, 11, "0", "웍스 안내 첫 판");
+      const changed = await prompt();
+      assert.match(changed, /프로젝트 11 규칙/);
+      assert.doesNotMatch(changed, /웍스 안내/);
+      state(3, 11, "1", "웍스 안내 둘째 판");
+      const second = await prompt();
+      assert.equal(second.split("웍스 안내 둘째 판").length, 2);
+      state(4, null, "2", "");
+      assert.match(await prompt(), /안내문을 해제/);
+      ok("공통 안내는 새 판마다 한 번만 받으며 프로젝트 이동으로 반복되지 않는다");
+    }
     {
       const s = sid("f1"); gw.states.set(s, { found: true, project_id: 11, revision: 1, binding_epoch: 1 });
       const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s });
@@ -150,9 +235,10 @@ async function main() {
     {
       const s = sid("f7"); gw.states.set(s, { found: true, project_id: 11, revision: 1, binding_epoch: 1 });
       gw.setFail(true); const out1 = await runHook(root, gw.base, { LIVELY_SESSION_ID: s }); gw.setFail(false);
-      assert.equal(out1.trim(), ""); assert.equal(fs.existsSync(statePathOf(s)), false);
+      assert.equal(out1.trim(), ""); assert.equal(fs.existsSync(statePathOf(s, gw.base)), false);
       assert.ok(!gw.acks.some((a) => a.sid === s), "조회 실패를 applied로 오인하면 안 된다");
       const out2 = await runHook(root, gw.base, { LIVELY_SESSION_ID: s }); assert.ok(out2.includes("프로젝트 11"));
+      assert.ok(fs.existsSync(statePathOf(s, gw.base)), "재시도에 성공해야 이 게이트웨이의 적용 상태를 남긴다");
       ok("B11 조회 실패 → 무출력·다음 턴 재시도");
     }
     {
@@ -160,6 +246,54 @@ async function main() {
       const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s });
       assert.ok(out.length < AGENTS[33].length && out.includes("project_get_v6(33)"));
       ok("B12 상한 초과 → 절단 + 전문 안내");
+    }
+    {
+      // Claude Code 와 Cursor 는 훅의 글이 1만 자 안팎을 넘으면 앞부분만 싣는다. 이 훅은 8,300자까지 쓰고 나머지는 다른 훅에 남긴다.
+      //  서버에 그 길이를 알려 맞춰 받고, 길이를 모르는 서버가 긴 글을 주면 이 훅이 자른다.
+      for (const [harness, room] of [["", 8300], ["claude", 8300], ["cursor", 8300], ["codex", 24576]]) {
+        const s = sid(`room-${harness || "none"}`); gw.states.set(s, { found: true, project_id: 33, revision: 1, binding_epoch: 1 });
+        const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HARNESS: harness });
+        const asked = gw.hits.filter((h) => h.session === s && !h.url.includes("/applied"));
+        assert.deepEqual(asked.map((h) => new URL(h.url, gw.base).searchParams.get("room")), [String(room)], harness);
+        const sent = out.slice(out.indexOf("\n\n") + 2).trimEnd();
+        assert.equal(sent.length, room, `${harness} 에 실은 글자 수`);
+        assert.match(out, /가운데 생략 — 전문은 프로젝트 폴더의 AGENTS\.md, `project_get_v6\(33\)`, session_agent, session_task 로 읽는다/);
+      }
+      ok("하네스가 전달할 수 있는 길이를 서버에 알리고, 더 긴 글을 받으면 그 길이에 맞춘다");
+    }
+    {
+      // 길이를 모르는 앞 판의 서버 — 앞의 역할과 뒤의 규칙 · 태스크가 모두 남고, 뺀 것이 있다고 적는다. 역할만 있는 글은 뒤의 기억을 뺀다(소환이 다시 싣는다).
+      const long = (first, last) => `${first}\n${"중간에 있는 글이다.\n".repeat(1500)}${last}`;
+      const role = sid("long-role"), whole = sid("long-whole"), brief = sid("long-brief"), native = "3f1b2c4d-0000-4000-8000-000000000001";
+      const pins = { length: 12, receipts: ["a".repeat(64)] }, saved = (s) => JSON.parse(fs.readFileSync(statePathOf(s, gw.base), "utf8")).pins;
+      gw.states.set(brief, { found: true, project_id: 11, revision: 1, binding_epoch: 1, content: "맡은 역할과 고정한 기억이다.", agent_pins: pins });
+      await runHook(root, gw.base, { LIVELY_SESSION_ID: brief, LIVELY_HARNESS: "claude" }, { session_id: native });
+      assert.deepEqual(saved(brief)?.ids, pins.receipts, "배선: 모두 실은 글의 기억은 전했다고 적는다");
+      gw.states.set(role, { found: true, project_id: null, revision: 1, binding_epoch: 1, agent_context: long("맡은 역할이다.", "고정한 기억이다."), agent_pins: pins });
+      gw.states.set(whole, { found: true, project_id: 11, revision: 1, binding_epoch: 1, content: long("맡은 역할이다.", "## 규칙\n- 먼저 확인한다.\n## 이 세션의 태스크"), agent_pins: pins });
+      for (const [s, kept, where] of [[role, ["맡은 역할이다."], "이하 생략 — 전문은 session_agent 로 읽는다"], [whole, ["맡은 역할이다.", "- 먼저 확인한다.", "## 이 세션의 태스크"], "가운데 생략 — 전문은 프로젝트 폴더의 AGENTS.md"]]) {
+        const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HARNESS: "claude" }, { session_id: native });
+        for (const k of [...kept, where]) assert.ok(out.includes(k), `${k} 가 빠졌다`);
+        assert.ok(out.length <= 8300 + 220, String(out.length));
+        assert.equal(saved(s), undefined, "줄인 글의 기억을 전했다고 적지 않는다");
+      }
+      ok("긴 글을 받아도 역할 · 규칙 · 맡은 태스크가 남고 뺀 자리를 알린다");
+    }
+    {
+      const turn = path.join(root, "turn.json");
+      const viaTurn = async (n, content) => {
+        const s = sid(n); gw.states.set(s, { found: true, project_id: 11, revision: 1, binding_epoch: 1 });
+        const scope = createHash("sha256").update(JSON.stringify([gw.base, "", s])).digest("hex");
+        await fsp.writeFile(turn, JSON.stringify({ scope, exec: s, node: "", known: -1, body: { found: true, changed: true, session_id: s, project_id: 11, revision: 1, content } }));
+        const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HOOK_TURN_FILE: turn });
+        return { out, asked: gw.hits.filter((h) => h.session === s && !h.url.includes("/applied")).length };
+      };
+      const fits = await viaTurn("turn-fits", "가".repeat(8300));
+      assert.deepEqual([fits.asked, fits.out.split("가").length - 1], [0, 8300], "앞 훅이 받은 답을 그대로 쓴다");
+      const long = await viaTurn("turn-long", "가".repeat(8301));
+      assert.equal(long.asked, 1, "길이를 알리지 않고 받은 답이면 다시 묻는다");
+      assert.ok(long.out.includes("# 프로젝트 11 규칙") && !long.out.includes("가가"), long.out.slice(0, 200));
+      ok("앞 훅이 받아 둔 답은 전달할 수 있는 길이일 때만 쓴다");
     }
     {
       const before = gw.hits.length;
@@ -264,7 +398,7 @@ async function main() {
     console.log(`\n${pass} passed`);
   } finally {
     gw.server.close();
-    for (const s of sids) await fsp.rm(statePathOf(s), { force: true }).catch(() => {});
+    for (const s of sids) await fsp.rm(statePathOf(s, gw.base), { force: true }).catch(() => {});
     for (const s of sids) await fsp.rm(namingPathOf(s), { force: true }).catch(() => {});
     await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
   }

@@ -48,13 +48,13 @@ async function assertPathVisible(path: string, ctx: any): Promise<void> {
 async function assertGrantSubjectsValid(members: string[], visibility: string, ctx: any): Promise<void> {
   if (visibility !== "members") return;
   const ids = [...new Set((members || []).map((m) => String(m).trim()).filter(Boolean))];
-  if (!ids.length) throw new HttpError(400, "공개 대상을 한 명 이상 지정하세요 — 비우면 관리자 외에는 아무도 볼 수 없습니다");
+  if (!ids.length) throw new HttpError(400, "볼 수 있는 사람을 한 명 이상 지정해 주세요. 비워 두면 관리자 외에는 아무도 볼 수 없습니다.");
   const found = await activeMemberIdsAmong(ids);
   const missing = ids.filter((m) => !found.includes(m));
   if (missing.length) throw new HttpError(400, `구성원이 아닌 대상입니다: ${missing.join(", ")}`);
   const me = ctx?.viewer ?? null;
   if (me !== null && !ids.includes(String(me))) {
-    throw new HttpError(400, "본인을 대상에서 빼면 이 폴더를 다시 열 수 없습니다 — 본인을 포함해 주세요(관리자는 예외)");
+    throw new HttpError(400, "나를 빼면 이 폴더를 다시 열 수 없습니다. 나를 포함해 주세요. 관리자는 빼도 열 수 있습니다.");
   }
 }
 
@@ -110,7 +110,7 @@ const sharedFolderAclSet: Capability = {
   handler: async (input: any, user: any, ctx: any) => {
     const path = parsePath(input.path);
     if (isProjectManagedPath(path)) {
-      throw new HttpError(400, "프로젝트 폴더는 해당 프로젝트의 공개범위를 그대로 따릅니다 — 프로젝트에서 설정하세요");
+      throw new HttpError(400, "프로젝트 폴더의 공개범위는 프로젝트의 공개범위를 따릅니다. 프로젝트에서 바꿔 주세요.");
     }
     await assertPathVisible(path, ctx);
     const members = input.visibility === "members" ? (input.members ?? []) : [];

@@ -74,7 +74,7 @@ export async function memberToolsView(agentMember: string): Promise<MemberToolsV
 
 export interface MemberTools { /** 라이블리의 도구 */ own: Set<string>; /** 바깥 앱의 도구 */ shared: Set<string>; /** 확인을 받고 쓰는 것(confirm-tools) — confirm 을 준 실행만 */ confirm: Set<string> }
 /** 확인 단추가 없어 처음부터 꺼 둔 지우기 가운데 아무도 손대지 않은 것 — 관리자가 직접 껐으면 여기 없다. */
-async function offUntilConfirmed(): Promise<Set<string>> {
+export async function offUntilConfirmed(): Promise<Set<string>> {
   const r = await itemsPool.query(`SELECT name FROM org_tool WHERE kind = 'builtin' AND NOT enabled AND updated_by IS NULL AND name = ANY($1)`, [[...OFF_UNTIL_CONFIRMED]]);
   return new Set((r.rows as Array<{ name: string }>).map((x) => x.name));
 }

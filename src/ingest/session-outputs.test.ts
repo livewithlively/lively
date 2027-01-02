@@ -285,5 +285,5 @@ test("안내 — 프로젝트 AGENTS.md 에 «결과물은 이 프로젝트 폴�
   assert.match(A, /"## 결과물 파일"/);
   assert.match(A, /이 프로젝트 폴더 안에/);
   assert.match(A, /바탕화면·홈·\/tmp/);
-  assert.match(A, /L\.push\(OUTPUTS_RULE, ""\);\s*\n\s*L\.push\(SESSION_TASK_RULE, ""\);/, "digest 에 안 싣는다");
+  assert.match(A, /L\.push\(OUTPUTS_RULE, ""\);\s*\n[^\n]*L\.push\(SESSION_TASK_RULE, ""\);/, "digest 에 안 싣는다");
 });

@@ -7,6 +7,7 @@
 //   I4 권한 청하기 → 본인에게만 묻고 → 남은 못 누르고 → 허락하면 새 토큰으로 이어서 읽는다     I5 되묻기 → 단추 → 이어서     I6 도는 중에 보탠 말이 판에 간다
 //   I7 중단 — 토큰이 먼저 죽고, 판이 멎은 뒤에 «중단했어요», 늦은 답은 나가지 않는다 · 라이블리의 실행 목록에서도 멈춘다     I8 끝난 뒤의 토큰은 죽는다
 //   I4b 메신저가 아니라 웹의 판정함에서 허락해도 기다리던 일이 이어진다     I12 실행 계정 — 설정 화면 · 메신저 · 실제 실행이 같은 판정. 쓸 수 없으면 시작하지 않고, 되돌리면 다시 돈다
+//   I12b 모델을 지정하지 않았을 때도 실제 고른 계정에 맞는 스킬만 실행 폴더로 간다.
 //   I9 다른 앱의 보내기 — 동의가 없으면 거절, 있으면 한 번만     I10 대화 방식을 끄면 종전 경로     I11 두 워크스페이스가 섞이지 않는다
 //   I15 승격한 워크스페이스 계정 — 도는 중에 막히면 다음 계정으로     I17 요청한 사람의 계정이 먼저 · 할당과 해제
 //   I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 그 순간부터 채널에 보이지 않는다
@@ -48,6 +49,7 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
 
   await inT(async () => {
     const add = (id, o = {}) => itemsPool.query(`INSERT INTO org_harness_asset(id, kind, harness, description, body, frontmatter, target_members, paired_hook_id) VALUES ($1,'skill',$2,$3,'본문 ' || $1,$4::jsonb,$5::jsonb,$6)`, [id, o.harness ?? "all", `${id} 설명`, J(o.fm ?? {}), o.to ? J(o.to) : null, o.hook ?? null]);
+    await add("sk-claude", { harness: "claude" });
     await add("sk-common"); await add("sk-mine", { to: ["u1"] }); await add("sk-codex", { harness: "codex" }); await itemsPool.query(`INSERT INTO org_hook(id, event) VALUES ('pgt-hook','PreToolUse')`); await add("sk-hook", { hook: "pgt-hook" }); await add("sk-human", { fm: { "disable-model-invocation": true } }); await add("sk-barred");
     await (await at("org/store/harness-rules.js")).setHarnessRule({ kind: "skill", id: "sk-barred", subject: { kind: "agent", id: liv.key } }, "forbid", null, { actor: "pgt" });
   });
@@ -99,13 +101,28 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     chk("I12 실행 계정 — 설정 화면 · 첫 인사 검사 · 실행 코어가 같은 까닭을 말하고, 메신저는 시작하지 않는다. API 키는 관리자만 켜고 끈다", base.code === "ready" && no?.status === 403 && off.keys === false && [off.availability, first, run].every((x) => x.code === "no_account") && still === n && p.env.ANTHROPIC_BASE_URL?.includes("/api/llm/anthropic") && slack.texts("C1", root2).some((x) => x.includes("다시 됩니다")),
       { base: base.code, no, off, first: first.code, run: run.code, said, still: still - n }); }
 
+  // 모델을 지정하지 않은 리브. 공용 키가 있어도 개인 ChatGPT로 먼저 답한다.
+  { const { agentRuntime } = await at("agent-runtime/live.js"), { notReadyWhy } = await at("messenger/link.js"), { openInstallation } = await at("messenger/installation.js");
+    const sample = J({ auth_mode: "chatgpt", tokens: { id_token: "demo", access_token: `demo.${Buffer.from(J({ exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url")}.demo`, account_id: "test" } });
+    await inT(() => setMemberSecret(memberOwner("u1"), "codex_auth_json", "", { secret: sample, meta: {} }, "pgt"));
+    try {
+      const why = await inT(async () => notReadyWhy(await agentRuntime(), await (await openInstallation("liv")).actor("U0000001")));
+      const root = slack.newTs(); await mention("U0000001", "오늘 회의 정리해 줘", { ts: root }); const p = await pane();
+      await p.end("회의를 정리했습니다."); const out = await shown("C1", root, "회의를 정리했습니다.");
+      chk("I12b 개인 ChatGPT로 인사와 슬랙 요청을 처리한다", why === null && p.codex === true && p.argv[0] === "codex" && out.filter((x) => x.includes("회의를 정리했습니다.")).length === 1, { why, codex: p.codex, out });
+      chk("I12b 계정으로 코덱스를 고르면 채널 실행에 공용과 코덱스 전용 스킬만 싣는다",
+        p.argv[0] === "codex" && skillsOf(p) === "sk-codex,sk-common", skillsOf(p));
+    } finally { await inT(() => deleteMemberSecret(memberOwner("u1"), "codex_auth_json", "")); }
+  }
+
   // ── I15 승격 — 화면에서 승격하고, 도는 중에 막히면 다음 계정으로 ──
   { await login("u2", 2); await login("boss", 3); const theirs = await errOf(web("ai_account_share", { id: "login:anthropic:u2" }, admin)); await web("ai_account_share", { id: "login:anthropic:u2" }, person("u2")); await web("ai_account_share", { id: "login:anthropic:boss" }, admin);
     const mine = await web("ai_accounts", {}, person("u1")), root = slack.newTs(); await mention("U0000001", "구독으로 도는 부탁", { ts: root }); const p = await pane(); await p.fail("You've hit your limit · resets 11pm (Asia/Seoul)"); const p2 = await pane(); await p2.end("다음 계정으로 답합니다."); const out = await shown("C1", root, "다음 계정으로 답"), after = await web("ai_accounts", {}, admin);
     const root2 = slack.newTs(); await mention("U0000001", "그다음 부탁", { ts: root2 }); const p3 = await pane(); await p3.end("곧바로 다음 계정입니다."); await shown("C1", root2, "곧바로 다음 계정");
-    const noted = await inT(async () => (await itemsPool.query(`SELECT account FROM org_agent_run_segment ORDER BY id DESC LIMIT 3`)).rows.map((x) => `${x.account?.why}:${x.account?.account.id}:${x.account?.passed.map((y) => y.code)}`));
+    const noted = await inT(async () => (await itemsPool.query(`SELECT account FROM org_agent_run_segment ORDER BY id DESC LIMIT 3`)).rows.map((x) => `${x.account?.why}:${x.account?.account.id}:${x.account?.passed.map((y) => y.account.provider + "/" + y.code)}`));
     chk("I15 승격은 주인만 하고, 앞의 계정으로 돌다 막히면 다음 계정으로 잇고, 그다음 일은 처음부터 다음 계정이다. 고른 까닭이 기록에 남는다", theirs?.status === 403 && J([p, p2, p3].map(envOf)) === J([tok(2), tok(3), tok(3)]) && p2.prompt.includes("구독으로 도는 부탁") && out.filter((x) => x.includes("다음 계정으로 답")).length === 1 && !out.some((x) => /한도/.test(x))
-      && J(after.workspace.map((x) => [x.owner, x.state])) === J([["u2", "limit"], ["boss", "ready"], [null, "ready"]]) && noted[0] === "workspace:boss:none,limit" && noted[1] === "workspace:boss:none,limit" && noted[2] === "workspace:u2:none", { theirs, env: [p, p2, p3].map((x) => envOf(x)?.slice(12, 16)), out, after, noted });
+      && J(after.workspace.map((x) => [x.owner, x.state])) === J([["u2", "limit"], ["boss", "ready"], [null, "ready"]]) && noted[0] === "workspace:boss:anthropic/none,openai/none,anthropic/limit"
+      && noted[1] === "workspace:boss:anthropic/none,anthropic/limit" && noted[2] === "workspace:u2:anthropic/none,openai/none", { theirs, env: [p, p2, p3].map((x) => envOf(x)?.slice(12, 16)), out, after, noted });
     chk("I15 관리자가 아닌 구성원에게는 워크스페이스 계정의 이름과 AI 만 간다", mine.is_admin === false && mine.workspace.length === 3 && mine.workspace.every((x) => J(Object.keys(x).sort()) === J(["kind", "name", "owner_name", "provider"])), mine);
     await web("ai_account_unshare", { id: "login:anthropic:u2" }, admin); await web("ai_account_unshare", { id: "login:anthropic:boss" }, admin); await inT(() => itemsPool.query(`DELETE FROM org_model_account_state`)); }
 
@@ -149,7 +166,8 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     await p2.end("누구나 봐도 되는 앞부분입니다. 메모에는 4711 이 있습니다."); await until(() => slack.texts("D0000001").some((x) => x.includes("4711 이 있습니다")), 9000); await quiet(); const end = slack.texts("C1", root), out = (await owner(`SELECT payload->>'text' AS t FROM org_agent_event WHERE kind='text_delta' ORDER BY id`)).map((x) => x.t);   // 메신저는 좁은 답으로 끝나면 앞부분을 걷는다 — 화면이 아니라 나간 사건을 본다
     chk("I14 부분 답 — 읽기 전의 글은 채널에 보이고, 본인만 볼 자료를 읽는 순간부터는 멈추며, 답은 본인에게만 간다", early.some((x) => x.includes("앞부분입니다")) && doc.j?.knowledge?.body_md?.includes("4711") && out.length === 1 && !J([mid, end, out]).includes("4711") && slack.texts("D0000001").some((x) => x.includes("4711 이 있습니다")), { ask: ask.j, early, doc: doc.s, out, mid, end, dm: slack.texts("D0000001").slice(-3) }); }
 
-  chk("I13 신원에 배정된 스킬이 판에 실린다 — 채널과 허락 전 1:1 은 리브의 것만, 허락한 1:1 은 본인의 것까지", chan === "sk-common" && skillSeen.shy === "sk-common" && skillSeen.own === "sk-common,sk-mine", { chan, ...skillSeen });
+  chk("I13 클로드는 채널과 허락 전 1:1에서 리브의 공용과 클로드 전용 스킬을, 허락한 1:1에서 본인의 스킬까지 받는다",
+    chan === "sk-claude,sk-common" && skillSeen.shy === "sk-claude,sk-common" && skillSeen.own === "sk-claude,sk-common,sk-mine", { chan, ...skillSeen });
 
   // 운영 실행 경로를 거친다. 모델이 호출할 동작만 직접 보내며 실제 슬랙에 게시하지 않는다.
   {

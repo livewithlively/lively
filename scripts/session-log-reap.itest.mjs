@@ -42,7 +42,12 @@ try {
       role TEXT NOT NULL, ts TIMESTAMPTZ, body TEXT NOT NULL, PRIMARY KEY (node_id, session_id, at_offset, idx));
     CREATE TABLE session_msg_cursor(node_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL, indexed_to BIGINT NOT NULL DEFAULT 0,
       state JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (node_id, session_id));
+    CREATE TABLE session_card(node_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL, card_id TEXT NOT NULL,
+      PRIMARY KEY (node_id, session_id));
+    CREATE TABLE knowledge_search_log(id BIGSERIAL PRIMARY KEY, session_id TEXT, tool TEXT NOT NULL, ts TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
+  const { ensureTenantColumn } = await import("../dist/db/tenant-column.js");
+  await ensureTenantColumn();
   const S = await import("../dist/v6/session-log-store.js");
   const B = (s) => Buffer.from(s, "utf8");
   const chunkCount = async (sid) => (await itemsPool.query(`SELECT count(*)::int c FROM session_log_chunk WHERE session_id=$1`, [sid])).rows[0].c;
@@ -53,6 +58,8 @@ try {
     await itemsPool.query(`UPDATE session_log SET updated_at = now() - interval '40 days' WHERE session_id='old1'`);
     await S.appendSessionLog({ nodeId: "", sessionId: "fresh1", atOffset: 0, data: B("livedata"), owner: "u" });
 
+    await itemsPool.query(`INSERT INTO session_card(session_id, card_id) VALUES ('old1', '|old1'), ('fresh1', '|fresh1');
+      INSERT INTO knowledge_search_log(session_id, tool, ts) VALUES ('old1', 'search', now() - interval '40 days'), ('fresh1', 'search', now())`);
     const res = await S.reapSessionLogs(30);
     assert.equal(res.logs, 1, "30일 지난 로그 1개만 reap");
     assert.ok(res.chunks >= 1, "reap 된 세션의 청크도 함께 삭제");
@@ -61,6 +68,8 @@ try {
     assert.equal(await S.sessionLogWatermark("", "fresh1"), Buffer.byteLength("livedata"), "🔑 활성 로그는 보존(delete-all 아님)");
     assert.equal(await chunkCount("fresh1"), 1, "활성 세션의 청크 보존");
     assert.equal(await S.sessionOwner("", "old1"), "u", "🔑 로그가 reap 돼도 session 레코드(owner)는 불멸");
+    assert.deepEqual((await itemsPool.query("SELECT session_id FROM session_card")).rows, [{ session_id: "fresh1" }]);
+    assert.deepEqual((await itemsPool.query("SELECT session_id FROM knowledge_search_log")).rows, [{ session_id: "fresh1" }]);
     ok("retention reap — 오래된 로그·청크만 통째 삭제, 활성 로그·session 레코드는 보존");
   }
 

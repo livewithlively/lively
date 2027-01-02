@@ -6,10 +6,28 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import express from "express";
 import { WebSocket } from "ws";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 process.env.ANTHROPIC_API_KEY??="시험"; // 중앙에 AI 로그인이 있다
 process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 그 컴퓨터가 파일을 올릴 주소다. 가짜 컴퓨터는 올리지 않는다
+const terminal = process.platform === "win32" ? "" : mkdtempSync(join(tmpdir(),"lively-session-gone-"));
+if (terminal) {
+  process.env.TMUX_BIN=join(terminal,"tmux");
+  process.env.HOME=terminal; // 중앙이 읽고 쓰는 대화 기록도 시험용 폴더에 둔다
+  // 번호가 a11fe로 시작하는 세션만 중앙에서 돌고 있다.
+  writeFileSync(process.env.TMUX_BIN,`#!/bin/sh
+case "$*" in
+  *kill-session*) exit 0 ;;
+  *has-session*-a11fe*) exit 0 ;;
+  *) echo "can't find session" >&2; exit 1 ;;
+esac
+`,{mode:0o700});
+  process.once("exit",()=>rmSync(terminal,{recursive:true,force:true}));
+}
 const D=new URL("../../dist",import.meta.url).href;
+const {stampForNew}=await import(D+"/terminal/legacy-chat-session.js");
 const [{itemsPool},{setupNodeUpgrade,nodeRpc,nodeSessionGone,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{banLease,leaseOf,revokeLease},{appendSessionLog},{bindReopening},{restoreKey,restoreSerial},{REOPENED},{registerTerminal},{takeOver},{boxes,deliverQueued},{registerGatewayCapabilities},{kickOutbox}]=
   await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js",
     "/agent-runtime/reopen-in-place.js","/terminal/restore-line.js","/agent-runtime/transfer-texts.js","/terminal/routes.js","/agent-runtime/transfer-control.js",
@@ -22,7 +40,10 @@ const clean=async()=>{
   for (const t of ["org_execution_lease","org_execution_transfer","org_execution_confirm","org_execution_effect"]) await sql(`DELETE FROM ${t} WHERE run_ref LIKE $1`,[mine]);
   for (const t of ["session_log_chunk","session_log","session"]) await sql(`DELETE FROM ${t} WHERE node_id=ANY($1::text[])`,[nodes]);
   await sql("DELETE FROM org_session_outbox WHERE session_id LIKE $1",[mine]); await sql("DELETE FROM org_node_session_map WHERE box_id LIKE $1",[mine]);
+  await sql("DELETE FROM org_session_assets WHERE session_id LIKE $1",[mine]);
+  await sql("DELETE FROM org_session_conv WHERE box_id LIKE $1",[mine]);
   await sql("DELETE FROM org_session_trash WHERE owner=$1",[P]);
+  await sql("DELETE FROM session_run_segment WHERE run_id IN (SELECT id FROM session_run WHERE owner=$1)",[P]); await sql("DELETE FROM session_run WHERE owner=$1",[P]);
   await sql("DELETE FROM org_session_state WHERE id LIKE $1",[mine]); await sql("DELETE FROM org_node_state WHERE node_id=ANY($1::text[])",[nodes]);
   await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); await sql("DELETE FROM auth_token WHERE user_id=$1",[P]);
   await sql("DELETE FROM project WHERE folder=$1",[folder]); await sql("DELETE FROM org_member WHERE id=$1",[P]);
@@ -30,20 +51,27 @@ const clean=async()=>{
 const app=express(); app.use(express.json());
 const server=createServer(app); setupNodeUpgrade(server);
 // 화면이 부르는 실제 라우트다. 인증만 가짜다.
-registerTerminal(app,server,{verifyAccessToken:async t=>({token:t,clientId:t,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,extra:{userId:t,scopes:[],projects:[]}})});
+const reportAuth=new Map();
+registerTerminal(app,server,{verifyAccessToken:async t=>({token:t,clientId:reportAuth.has(sha(t)) ? P : t,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,
+  extra:reportAuth.has(sha(t)) ? await reportAuth.get(sha(t))(t) : {userId:t,scopes:[],projects:[]}})});
 server.listen(0,"127.0.0.1"); await once(server,"listening");
 watch.bindExecution(); bindReopening();
 registerGatewayCapabilities({trackedSession:{at:watch.trackedAt,movedTo:watch.movedTo,leaving:watch.leaving,lost:watch.promptForLost,deliver:(id,node)=>deliverQueued(id,{kind:"node",id:node})}}); // index.ts와 같다
 
-/** 그 컴퓨터. rows가 지금 떠 있는 세션이고, push하면 목록을 올린다. 세션의 said에 적은 답을 먼저 쓴다. 답이 던지면 그 컴퓨터가 실패했다고 답한 것이다. */
-async function computer(id="guest-"+randomBytes(8).toString("hex")) {
+/** 그 컴퓨터. rows가 지금 떠 있는 세션이고, push하면 목록을 올린다. 세션의 said에 적은 답을 먼저 쓴다. 답이 던지면 그 컴퓨터가 실패했다고 답한 것이다. knows가 거짓이라고 답한 연산은 모르는 컴퓨터다. */
+async function computer(id="guest-"+randomBytes(8).toString("hex"), knows=()=>true) {
   const token="lvk_"+randomUUID().replaceAll("-",""), c={id,rows:new Map(),said:new Map(),heard:[],ws:null};
   nodes.push(id);
   await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')",[sha(token),P,"node:"+id]);
   await sql("INSERT INTO org_node(id,name,owner_member,token_hash,guest) VALUES ($1,$1,$2,$3,$4::jsonb)",[id,P,sha(token),id.startsWith("guest-") ? JSON.stringify({state:"ready",at:new Date().toISOString()}) : null]);
-  const start=a=>{ const at=a.input.preissued.id; c.rows.set(at,shown(at)); c.push(); return {...shown(at),dir:"/다시/"+at}; };
+  const start=async a=>{
+    await c.beforeCreate?.(a.input);
+    if (c.rejectCreate) throw Error("열기 거절");
+    const at=a.input.preissued.id, row=shown(at,{harness:a.input.harness,runtimeRaw:stampForNew(a.input.harness)});
+    c.rows.set(at,row); c.push(); return {...row,dir:"/다시/"+at};
+  };
   const usual={gone:a=>!c.rows.has(a.id),list:()=>[...c.rows.values()],create:start,createAppSession:start,kill:a=>{ c.rows.delete(a.id); c.push(); return {}; },
-    observe:()=>({state:"running",at:Date.now()}),adopt:()=>({ok:true,marked:false,at:Date.now()}),stop:a=>{ c.rows.delete(a.session); c.push(); return {ok:true}; },
+    forkStage:()=>({state:'done',created:true,file:'/tmp/converted.jsonl'}),observe:()=>({state:"running",at:Date.now()}),adopt:()=>({ok:true,marked:false,at:Date.now()}),stop:a=>{ c.rows.delete(a.session); c.push(); return {ok:true}; },
     read:()=>({size:0,data:""}),prepareTransfer:()=>({ok:false,code:"too-long"})};
   c.push=()=>c.ws.send(JSON.stringify({t:"state",sessions:[...c.rows.values()],res:null}));
   c.attach=async()=>{
@@ -56,7 +84,7 @@ async function computer(id="guest-"+randomBytes(8).toString("hex")) {
     });
     await once(ws,"open");
     // 로그인을 빌려주는 능력은 알리지 않는다. 시험을 돌리는 컴퓨터의 진짜 로그인을 읽지 않게 한다.
-    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin"),harnesses:["claude","codex"],platform:"linux"}));
+    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin" && knows(o)),harnesses:["claude","codex"],platform:"linux"}));
     await until("붙음",()=>nodeSupports(id,"exec")); c.push();
   };
   await c.attach();
@@ -74,8 +102,8 @@ const deaf={read:()=>{ throw Error("바쁩니다"); }}, later=o=>{ let n=0; retu
 
 let n=0;
 /** 그 컴퓨터에서 도는 세션. phase가 null이면 훅이 이 서버에 알린 것이 없다. cols는 행에 적을 값, seen은 목록에 실릴 값이다. */
-async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true}={}) {
-  const id=`box-${P}-${++n}`, conv=randomUUID(), s={id,conv,c};
+async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true,id=`box-${P}-${++n}`}={}) {
+  const conv=randomUUID(), s={id,conv,c};
   const v={owner:P,harness:"claude",node_id:c.id,claude_session_id:conv,root_key:"shared",subpath:folder,kind:"human",created:1,...cols};
   if (v.owner) await sql(`INSERT INTO org_session_state(id,${Object.keys(v).join()}) VALUES ($1,${Object.keys(v).map((_,i)=>"$"+(i+2)).join()})`,[id,...Object.values(v)]);
   if (recorded) await appendSessionLog({nodeId:c.id,sessionId:conv,atOffset:0,data:Buffer.from('{"type":"user"}\n'),harness:"claude",owner:P});
@@ -103,8 +131,8 @@ const undone=async(s,{tokens=0}={})=>{
 /** 서버가 그 컴퓨터의 목록을 여기까지 다 읽었다. */
 const seenBy=c=>nodeRpc(c.id,"list",{});
 /** 사람이 화면에서 누르는 것. */
-const press=async(method,at,body)=>{
-  const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/${at}`,{method,headers:{authorization:"Bearer "+P,"content-type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})}), said=await r.json().catch(()=>({}));
+const press=async(method,at,body,by=P)=>{
+  const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/${at}`,{method,headers:{authorization:"Bearer "+by,"content-type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})}), said=await r.json().catch(()=>({}));
   assert.equal(r.status,200,JSON.stringify(said)); return said;
 };
 const shelve=s=>press("DELETE",`sessions/${s.id}?node=${s.c.id}&reclaim=1`);
@@ -124,7 +152,7 @@ const move=async(s,stage="fenced")=>{
 const told=(s,ago)=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status,created_at) VALUES ($1,(SELECT COALESCE(MAX(seq),0)+1 FROM org_session_outbox WHERE session_id=$1),$2,'sent',now()-$3::interval)",[s.id,REOPENED+" 앞서",ago]);
 
 let failed=0, hook=false;
-const only=process.env.ONLY?.split(","), tests=[], test=(name,f)=>{ if (!only || only.includes(name.split(" ")[0])) tests.push({name,f}); };
+const only=process.env.ONLY?.split(","), tests=[], alone=[], test=(name,f,into=tests)=>{ if (!only || only.includes(name.split(" ")[0])) into.push({name,f}); };
 const run=async({name,f})=>{ try { await f(); console.log("ok "+name); } catch (e) { failed++; console.error("not ok "+name+"\n   "+String(e?.message ?? e).split("\n").slice(0,6).join("\n   ")); } };
 try {
   await clean(); await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$1)",[P]); await sql("INSERT INTO project(name,folder) VALUES ($1,$2)",[P,folder]);
@@ -226,7 +254,32 @@ try {
     const s=await live(g); let at=null; g.said.set(s.id,{create:async()=>{ at=(await leaseOf(s.id)).leaseUntil-Date.now(); g.rows.set(s.id,shown(s.id)); g.push(); return shown(s.id); }});
     await sql("UPDATE org_execution_lease SET lease_until=now()+interval '3 seconds' WHERE run_ref=$1",[s.id]); vanish(s); await reopened(s); assert.ok(at>50_000,"여는 때 남은 임대: "+at);
   });
-  test("N10 codex는 대화에 적힌 모델로 이어 연다",async()=>{ const s=await live(g,{cols:{harness:"codex",flags:{"--model":"옛 모델","--sandbox":"x"}},recorded:false}); vanish(s); await reopened(s); assert.deepEqual(heard(s,"create")[0].args.input.flags,{"--sandbox":"x"}); });
+  test("N10 codex는 대화에 적힌 모델로 이어 연다",async()=>{
+    const s=await live(g,{cols:{harness:"codex",flags:{"--model":"옛 모델","--sandbox":"x"}},recorded:false});
+    vanish(s); await reopened(s);
+    assert.equal(g.rows.get(s.id).runtimeRaw,"terminal");
+    assert.equal(heard(s,"sendKeys").length,1,"복원 안내를 터미널로 딱 한 번 보낸다");
+    const {flags,savedFlags}=heard(s,"create")[0].args.input; assert.deepEqual([flags,savedFlags],[{"--sandbox":"x"},true],"저장해 둔 값이라고 알린다(#6830)");
+  });
+  test("N10b 새 격리 환경에서 코덱스의 중앙 로그인이 끊겼으면 자동으로 다시 열지 않는다",async()=>{
+    const {guestLogins,createGuestLogins}=await import(D+"/ai-accounts/guest-login.js");
+    const c=await computer(), s=await live(c,{cols:{harness:"codex"},recorded:false,phase:null,seen:{working:true}});
+    const logins=await guestLogins(), before=logins.beforeSession;
+    // 이 컴퓨터에만 중앙 로그인을 빌려준 상황을 만든다. 실제 계정 파일과 중앙 확인 서비스는 쓰지 않는다.
+    const lent=createGuestLogins({
+      file:async(_,provider)=>provider==="openai" ? {text:"{}",token:"시험",until:null} : null,
+      send:async(_,ai)=>ai==="codex" ? "lent" : "none",online:()=>true,remember:async()=>{},
+      workspace:()=>P,later:()=>{},now:Date.now,
+    });
+    let checked=0;
+    logins.beforeSession=(node,member,check)=>node!==c.id ? before(node,member,check)
+      : lent.beforeSession(node,member,check && (async()=>{ checked++; return "dead"; }));
+    try {
+      vanish(s); await left(s,"lost");
+      assert.equal(checked,1,"세션을 만들기 전에 중앙 로그인을 확인한다");
+      assert.ok(!c.heard.some(h=>h.op==="create" || h.op==="createAppSession"),"생성 요청을 보내지 않는다");
+    } finally { logins.beforeSession=before; }
+  });
   test("N11 기록은 남아도 이어 열 줄 모르는 AI는 까닭만 적는다",async()=>{ const s=await live(g,{cols:{harness:"antigravity"},recorded:false}); vanish(s); await lost(s); });
   test("N12 여럿이 한꺼번에 사라져도 저마다 한 번씩 연다",async()=>{ const c=await computer(), all=await Promise.all([live(c),live(c),live(c)]); c.rows.clear(); c.push(); await Promise.all(all.map(reopened)); for (const s of all) assert.equal(heard(s,"create").length,1); });
   const crash=s=>set(s.id,"end_note",{v:1,why:"harness_crash",at:1,code:137});
@@ -373,7 +426,7 @@ try {
       await until("넣다가 사라짐",async()=>!first && (await box(s)).some(r=>r.text.startsWith(REOPENED) && r.status==="sent")); if (i) await sql("UPDATE org_session_outbox SET status='queued' WHERE session_id=$1",[s.id]); g.push();
     }
     for (const s of all) { await until("또 엶",()=>heard(s,"create").length===2); await reopened(s); await until("다 닿음",async()=>(await box(s)).every(r=>["sent","delivered"].includes(r.status))); assert.deepEqual((await box(s)).filter(r=>r.status==="delivered").map(r=>r.text.startsWith(REOPENED) ? "안내" : r.text),["안내","읽지 않은 말"]); }
-    assert.equal(await watch.pendingWork(await boxes.resolve(all[1].id),{state:{phase:"idle",settled:true,phaseAt:Date.now()}}),false,"줄에서 치운 안내를 하던 일로 센다");
+    assert.equal(await watch.pendingWork(await boxes.resolve(all[1].id),{state:{phase:"idle",settled:true,phaseAt:Date.now()+5_000}}),false,"줄에서 치운 안내를 하던 일로 센다");   // 데이터베이스의 시계가 조금 앞설 수 있다
   });
   test("N38 그 컴퓨터가 적어 둔 까닭이 있으면 안내에서 말한다. 앞서 꺼진 까닭이거나, 까닭이 없거나, 답하지 못하거나 늦으면 모른다고 하고 그대로 연다(#6975)",async()=>{
     const at=1_000_000, said=(why,ago)=>({status:"observed",at,lastEnd:{why,at:at-ago,line:null}}), unknown=/왜 꺼졌는지는 알 수 없습니다/; // 그 컴퓨터의 시계는 어긋나 있다
@@ -382,8 +435,841 @@ try {
     const all=await Promise.all(rows.map(([resources])=>live(g,{said:{resources}}))); all.forEach(vanish); await Promise.all(all.map(reopened));
     for (const [i,s] of all.entries()) { const told=(await box(s)).filter(r=>r.text.startsWith(REOPENED)); assert.equal(told.length,1); assert.match(told[0].text,rows[i][1],"경우 "+i); assert.equal(heard(s,"create").length,1); }
   });
+  test("N39 노드 보관·삭제·자동 회수와 이미 끝난 세션은 그 실행의 마지막 녹취만 남긴다",async()=>{
+    const { prepareSessionAssets, resumeSessionAssets, sessionHooks, endSessionAssets }=await import(D+"/agent-runtime/session-assets.js");
+    const { workspace }=await import(D+"/agent-runtime/session-asset-access.js");
+    const { mintSessionHookToken, mintSessionMcpToken }=await import(D+"/terminal/profiles.js");
+    const { verifyDbToken }=await import(D+"/org/store/tokens.js");
+    const { reapNodeSession }=await import(D+"/sessions/node-stop-rule.js");
+    const { prepareSessionTermination }=await import(D+"/agent-runtime/session-termination.js");
+    const { killSession, reapCentralSession }=await import(D+"/terminal/sessions.js");
+    registerGatewayCapabilities({sessionAssets:{controlRoot:()=>"",prepareEnd:prepareSessionTermination,resume:resumeSessionAssets,end:endSessionAssets}});
+    const pc=await computer(P+"-scoped");
+    assert.ok(nodeSupports(pc.id,"sessionAssetsV2"));
+    const restore=s=>press("POST","sessions/"+s.id+"/restore",{fresh:true});
+    const end="session-log-capture-end", other="close-"+P, harness="claude";
+    const added=[];
+    for (const id of [end,other]) if ((await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled)
+      VALUES ($1,$1,'SessionEnd','all','x','x',true) ON CONFLICT DO NOTHING RETURNING id`,[id])).rowCount) added.push(id);
+    const issue=async id=>({id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)});
+    const configured=async (here=pc, guards=undefined)=>{
+      const s=here ? await live(here,{phase:null,cols:{dir:"/w"}}) : {id:"box-"+P+"-"+randomBytes(4).toString("hex")};
+      const id=s.id, preissued=await issue(id);
+      if (!here) await sql("INSERT INTO org_session_state(id,owner,dir,harness) VALUES($1,$2,'/w','claude')",[id,P]);
+      const plan={sessionId:id,workspaceId:workspace(),revision:"r1",settings:{values:{hooks:[other,end],tools:[],guards}}};
+      const scope=await prepareSessionAssets({plan,runId:"session:"+id,preissued,memberId:P,harness});
+      return {...s,scope,preissued,claim:{...scope,harness,event:"SessionEnd"}};
+    };
+    const delivered=async s=>sessionHooks(await verifyDbToken(s.preissued.hookToken),s.claim);
+    const verifyEnded=async(s,kept)=>{
+      assert.equal(!!await state(s),kept,"보관 여부");
+      assert.equal(await verifyDbToken(s.preissued.mcpToken),null,"MCP는 그 즉시 닫힌다");
+      const last=await delivered(s);
+      assert.deepEqual(last.hooks.map(h=>h.id),[end],"제품 녹취만 허용한다");
+      assert.equal(last.scope.finalCapture,true);
+      await assert.rejects(sessionHooks(await verifyDbToken(s.preissued.hookToken),{...s.claim,event:"Stop"}),e=>e.status===403);
+    };
+    const verifyOpen=async s=>{
+      assert.ok(await state(s));
+      assert.ok(await verifyDbToken(s.preissued.mcpToken));
+      assert.deepEqual((await delivered(s)).hooks.map(h=>h.id).sort(),[other,end].sort());
+    };
+    const erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`);
+    try {
+      for (const action of [shelve,erase,s=>reapNodeSession(pc.id,s.id,P)]) {
+        const s=await configured();
+        await verifyOpen(s);
+        await action(s);
+        assert.equal(heard(s,"kill").length,1);
+        await verifyEnded(s,action!==erase);
+        if (action!==erase) {
+          const after={...s,preissued:await issue(s.id)};
+          await resumeSessionAssets(s.id,P,harness);
+          await verifyOpen(after);
+          assert.equal(await verifyDbToken(s.preissued.hookToken),null,"복원 전 자격은 효력이 없다");
+        }
+      }
+      if (terminal) for (const mode of ["reap","kill","absent","absent-keep"]) {
+        const s=await configured(null);
+        if (mode==="kill") await killSession({userId:P},s.id,{admin:true,preserveState:false});
+        else if (mode==="reap") await reapCentralSession(s.id,{why:"reclaim",seen:true});
+        else await press("DELETE","sessions/"+s.id+(mode==="absent-keep"?"?reclaim=1":""));
+        await verifyEnded(s,mode==="reap" || mode==="absent-keep");
+      }
+      // AI 전환은 먼저 기록을 읽고, 원래 판을 닫고, 마지막 기록을 한 번 더 확인한 뒤 장부를 바꾼다.
+      const sw=await configured();
+      const body=Buffer.from([line("user","질문"),line("assistant","응답")].map(r=>JSON.stringify(r)+"\n").join(""));
+      pc.said.set(sw.id,{chatTranscriptStored:({offset,len})=>({found:true,size:body.length,offset,
+        data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length})});
+      const required=await configured(pc,[other]);
+      pc.said.set(required.id,pc.said.get(sw.id));
+      for (const missing of [false,true]) {
+        await sql("UPDATE org_hook SET enabled=$2,harness=$3 WHERE id=$1",[other,!missing,missing?"all":"claude"]);
+        await assert.rejects(press("POST","sessions/"+required.id+"/switch-ai",{harness:"codex"}),/필수/);
+        assert.equal(heard(required,"kill").length,0,"지원하지 않거나 빠진 필수 훅은 끄기 전에 거절한다");
+      }
+      await sql("UPDATE org_hook SET enabled=true,harness='all' WHERE id=$1",[other]);
+      await verifyOpen(required);
+      await assert.rejects(resumeSessionAssets(sw.id,P,"codex"),e=>e.status===403);
+      await press("POST","sessions/"+sw.id+"/switch-ai",{harness:"codex"});
+      assert.equal((await state(sw)).harness,"codex");
+      await verifyEnded(sw,true);
+      const switched=await restore(sw);
+      const next=switched.session;
+      const input=pc.heard.find(r=>r.at===next.id && r.op==="create").args.input;
+      assert.equal(input.assetScope?.sessionId,next.id,"전환 후 다시 열 때 새 번호로 기존 선택을 전달한다");
+      assert.equal(input.harness,"codex");
+      assert.equal(input.assetScope.runId,"session:"+next.id);
+      const user=await verifyDbToken(input.preissued.hookToken);
+      const nextClaim={...input.assetScope,harness:"codex",event:"SessionEnd"};
+      assert.deepEqual((await sessionHooks(user,nextClaim)).hooks.map(h=>h.id).sort(),[other,end].sort());
+      await assert.rejects(sessionHooks(user,{...nextClaim,harness}),e=>e.status===403);
+      await assert.rejects(sessionHooks(user,sw.claim),e=>e.status===403);
+      await verifyEnded(sw,true);
+      // 새 AI로 기록을 옮긴 직후 컴퓨터에서 열지 못해도 원래 AI로 돌아올 수 있다.
+      const back=await configured();
+      pc.said.set(back.id,pc.said.get(sw.id));
+      const change=harness=>press("POST","sessions/"+back.id+"/switch-ai",{harness});
+      await change("codex");
+      pc.rejectCreate=true;
+      try { await assert.rejects(restore(back)); } finally { pc.rejectCreate=false; }
+      await verifyEnded(back,true);
+      assert.equal((await state(back)).harness,"codex");
+      const {checkSessionHarnessSwitch}=await import(D+"/agent-runtime/session-assets.js");
+      await assert.rejects(checkSessionHarnessSwitch(back.id,P,"other",harness,true),e=>e.status===403);
+      const converted=Buffer.from(["user","assistant"].map(role=>JSON.stringify({type:"response_item",payload:{
+        type:"message",role,content:[{type:role==="user"?"input_text":"output_text",text:role==="user"?"질문":"응답"}]}})+"\n").join(""));
+      pc.said.set(back.id,{chatTranscriptStored:({offset,len})=>({found:true,size:converted.length,offset,
+        data:converted.subarray(offset,offset+len).toString("base64"),eof:offset+len>=converted.length})});
+      await change(harness);
+      const returned=(await restore(back)).session;
+      const reopenedInput=pc.heard.find(r=>r.at===returned.id && r.op==="create").args.input;
+      assert.equal(reopenedInput.harness,harness);
+      assert.equal(reopenedInput.assetScope.sessionId,returned.id);
+      const restoredUser=await verifyDbToken(reopenedInput.preissued.hookToken);
+      assert.deepEqual((await sessionHooks(restoredUser,{...reopenedInput.assetScope,harness,event:"SessionEnd"})).hooks.map(h=>h.id).sort(),[other,end].sort());
+      const previous=await configured();
+      await shelve(previous);
+      await assert.rejects(resumeSessionAssets(previous.id,P,"codex"),e=>e.status===403);
+      await assert.rejects(resumeSessionAssets(previous.id,P,harness,next.id,true,previous.preissued),e=>e.status===403);
+      pc.rejectCreate=true;
+      try { await assert.rejects(restore(previous)); } finally { pc.rejectCreate=false; }
+      await verifyEnded(previous,true);
+      const bad=pc.heard.filter(r=>r.op==="create").at(-1).args.input;
+      assert.notEqual(bad.preissued.id,next.id);
+      assert.equal(await verifyDbToken(bad.preissued.hookToken),null);
+      assert.equal(await verifyDbToken(bad.preissued.mcpToken),null);
+      assert.equal((await sql("SELECT 1 FROM org_session_assets WHERE session_id=$1 AND ended_at IS NULL",[bad.preissued.id])).rowCount,0);
+      const retry=(await restore(previous)).session;
+      assert.equal(pc.heard.find(r=>r.at===retry.id && r.op==="create").args.input.assetScope?.sessionId,retry.id);
+      const old=await computer(P+"-legacy",o=>!/^sessionAssetsV/.test(o));
+      const prior=await configured(old);
+      await shelve(prior);
+      await assert.rejects(restore(prior));
+      assert.equal(old.heard.filter(r=>r.op==="create").length,0);
+      await verifyEnded(prior,true);
+      const plain=await live(old,{phase:null});
+      await shelve(plain);
+      assert.ok((await restore(plain)).session.id,"자산을 고르지 않은 일반 복원은 구판도 지원한다");
+      const moved=await configured();
+      await assert.rejects(killSession({userId:P},moved.id,{admin:true,preserveState:false}),e=>e.status===409);
+      await verifyOpen(moved);
+      const gone=await configured();
+      pc.rows.delete(gone.id);
+      await erase(gone);
+      assert.equal(heard(gone,"kill").length,0);
+      await verifyEnded(gone,false);
+      const failed=await configured();
+      pc.said.set(failed.id,{kill:()=>{throw Error("실패");},gone:()=>null});
+      await assert.rejects(erase(failed));
+      await verifyOpen(failed);
+      // 같은 번호·같은 판으로 다시 열리거나 다른 자리로 이관되면 늦게 도착한 kill의 답이 새 자격을 거두면 안 된다.
+      for (const move of [false,true]) {
+        const s=await configured(); let after;
+        pc.said.set(s.id,{kill:async()=>{
+          await endSessionAssets(s.id,s.scope.runId);
+          after={...s,preissued:await issue(s.id)};
+          await resumeSessionAssets(s.id,P,harness);
+          if (move) await set(s.id,"node_id",g.id);
+          return {};
+        }});
+        await assert.rejects(erase(s));
+        await verifyOpen(after);
+      }
+    } finally {
+      await sql("DELETE FROM org_hook WHERE id=ANY($1::text[])",[added]);
+    }
+  });
+  test("N42 담당이 바뀌면 예전 대화에 새 지시를 보내지 않고 문답만 새 번호로 이어간다",async()=>{
+    const {prepareSessionAssets,resumeSessionAssets,sessionToolFilter,sessionHooks}=await import(D+"/agent-runtime/session-assets.js");
+    const {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {agentHistory}=await import(D+"/agent-runtime/session-agent-handoff.js");
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
+    const {boxRow,launch}=await import(D+"/agent-runtime/box-live.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const {verifyDbToken}=await import(D+"/org/store/tokens.js");
+    const {getSessionState,nodeSessionMapFor}=await import(D+"/sessions/session-state.js");
+    const pc=await computer(P+"-change"), key="agent-"+P, prior="prior-"+P, harness="claude";
+    for (const agent of [key,prior]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[agent,P]);
+    try {
+      for (const [switchAi,undo] of [[false,false],[true,false],[false,true],[true,true]]) {
+        const body=Buffer.from([line("user","사용자의 기존 질문"),{...line("user","개인기억"),isMeta:true},
+          using,{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t",content:"도구비공개"}]}},
+          line("assistant","보이던 답변")].map(row=>JSON.stringify(row)+"\n").join(""));
+        const s=await live(pc,{phase:null,cols:{dir:"/w",transcript_path:"/private/old.jsonl"},said:{
+          chatTranscriptStored:({offset,len})=>({found:true,size:body.length,offset,
+            data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length}),
+        }});
+        const {id}=s, before=await boxRow(id);
+        const {effectiveSessionAgentOf,sessionAgentOf,attachSessionAgent}=await import(D+"/v6/record/session-agent.js");
+        if (undo) await attachSessionAgent(id,P,prior);
+        const started=[];
+        pc.beforeCreate=async input=>started.push([input.preissued.id,await effectiveSessionAgentOf(input.preissued.id,P)]);
+        const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+        const plan={sessionId:id,agentKey:undo ? prior : null,workspaceId:workspace(),revision:"r1",settings:{values:{tools:["session_agent"]}}};
+        const scope=await prepareSessionAssets({plan,runId:"session:"+id,preissued,memberId:P,harness});
+        const old=await verifyDbToken(preissued.mcpToken), oldHook=await verifyDbToken(preissued.hookToken);
+        assert.ok((await sessionToolFilter(old))("session_agent"));
+        const chosen=await changeSessionAgent({userId:P},id,key);
+        assert.ok(chosen.handoff_pending && chosen.restart_required);
+        assert.equal((await sessionToolFilter(old))("session_agent"),false);
+        await assert.rejects(sessionHooks(oldHook,{...scope,harness}),e=>e.status===403);
+        await assert.rejects(press("POST","sessions/"+id+"/prompt",{text:"새 요청"}),/담당이 바뀌었습니다/);
+        assert.equal(heard(s,"sendKeys").length,0);
+        assert.equal(await boxRow(id),null);
+        await assert.rejects(launch(before,{place:{kind:"central"}},s.conv),e=>e.status===409);
+        await assert.rejects(resumeSessionAssets(id,P,harness),e=>e.status===409);
+        await assert.rejects(agentHistory(await getSessionState(id),"other"),e=>e.status===403);
+        await set(id,"invites",'["other"]');
+        await assert.rejects(agentHistory(await getSessionState(id),P),e=>e.status===409);
+        await set(id,"invites","[]");
+        if (switchAi) await press("POST","sessions/"+id+"/switch-ai",{harness:"codex"});
+        else await shelve(s);
+        const restore=()=>press("POST","sessions/"+id+"/restore",{fresh:true});
+        pc.rejectCreate=true;
+        try { await assert.rejects(restore()); } finally { pc.rejectCreate=false; }
+        const prepared=(await getStored(id)).applied.agentHandoff.prepared;
+        assert.ok(prepared && prepared!==s.conv);
+        if (undo) {
+          await sql("UPDATE agent SET stage='paused' WHERE key=$1",[key]);
+          await assert.rejects(changeSessionAgent({userId:P,sessionCredential:{sessionId:id}},id,prior),e=>e.status===403);
+          const undone=await changeSessionAgent({userId:P},id,prior);
+          assert.ok(undone.changed && !undone.handoff_pending && undone.archived);
+          assert.ok((await getStored(id)).applied.agentBoundary);
+          await sql("UPDATE agent SET stage='working' WHERE key=$1",[key]);
+        }
+        const restored=(await restore()).session;
+        const input=pc.heard.find(r=>r.at===restored.id && r.op==="create").args.input;
+        assert.equal(input.resume,prepared);
+        assert.deepEqual(started.map(([,agent])=>agent),[key,undo ? prior : key],"처음 여는 순간부터 선택한 담당이다");
+        assert.equal(await sessionAgentOf(started[0][0],P),null,"열기 거절 뒤 임시 담당 연결을 되돌린다");
+        assert.equal(input.resumePick,undefined);
+        assert.ok(!JSON.stringify(input).includes("/private/old.jsonl"));
+        const chunks=pc.heard.filter(r=>r.op==="forkStage" && r.args.convId===prepared && r.args.data);
+        assert.equal(chunks.length,1,"실패 후 재시도도 같은 새 파일로 연다");
+        const stored=Buffer.concat(chunks.map(r=>Buffer.from(r.args.data,"base64"))).toString();
+        assert.match(stored,/사용자의 기존 질문/);
+        assert.match(stored,/보이던 답변/);
+        assert.doesNotMatch(stored,/개인기억|도구비공개|old\.jsonl|tool_use|function_call/);
+        assert.equal((await nodeSessionMapFor([restored.id])).get(restored.id)?.conv_uuid,prepared);
+        assert.equal((await getStored(restored.id)).agentKey,undo ? prior : key);
+        assert.ok((await agentHistory(await getSessionState(restored.id),P)).hideOriginals);
+        const moved=await boxRow(restored.id);
+        assert.equal(moved.conversation,prepared);
+        const central={place:{kind:"central"}};
+        assert.equal((await launch(moved,central,prepared)).input.resume,prepared);
+        await assert.rejects(launch(moved,central,s.conv),e=>e.status===409);
+        const kept=await sql("SELECT 1 FROM org_session_conv WHERE box_id=$1 AND owner=$2 AND conv_uuid=$3 AND transcript_path=$4",
+          [id,P,s.conv,"/private/old.jsonl"]);
+        assert.equal(kept.rowCount,1);
+      }
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1::text[])",[[key,prior]]);
+      await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[key,prior]]);
+    }
+  });
+  test("N43 중앙에서 같은 세션 번호로 다시 열 때 이전 자격을 닫고 새 담당만 허용한다",async()=>{
+    const {prepareSessionAssets,resumeSessionAssets,sessionToolFilter}=await import(D+"/agent-runtime/session-assets.js");
+    const {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {confirmAgentCopy}=await import(D+"/agent-runtime/session-agent-handoff.js");
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const {verifyDbToken}=await import(D+"/org/store/tokens.js");
+    const {getSessionState,switchSessionAi}=await import(D+"/sessions/session-state.js");
+    const id="box-"+P+"-"+(++n), key="agent-center-"+P, harness="claude";
+    const oldId=randomUUID(), next=randomUUID(), path="/private/"+oldId+".jsonl";
+    await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    try {
+      await sql("INSERT INTO org_session_state(id,owner,harness,kind,dir,claude_session_id,transcript_path) VALUES($1,$2,$3,'human','/w',$4,$5)",
+        [id,P,harness,oldId,path]);
+      const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+      const plan={sessionId:id,agentKey:null,workspaceId:workspace(),revision:"r1",settings:{values:{tools:["session_agent"]}}};
+      await prepareSessionAssets({plan,runId:"session:"+id,preissued,memberId:P,harness});
+      await changeSessionAgent({userId:P},id,key);
+      const stored=await getStored(id), original=await getSessionState(id);
+      const commit=()=>switchSessionAi(id,P,{harness,flags:{},convId:next,transcriptPath:"/public/"+next+".jsonl",
+        nodeId:null,whole:true,prev:{convId:oldId,transcriptPath:path},
+        confirmCopy:confirmAgentCopy(original,stored.applied.agentHandoff,oldId,next)});
+      await set(id,"invites",'["other"]');
+      await assert.rejects(commit(),e=>e.status===409);
+      assert.equal((await getSessionState(id)).claude_session_id,oldId);
+      assert.equal((await getStored(id)).applied.agentHandoff.prepared,undefined);
+      await set(id,"invites","[]");
+      assert.ok(await commit());
+      await sql("UPDATE agent SET stage='paused' WHERE key=$1",[key]);
+      await assert.rejects(resumeSessionAssets(id,P,harness),e=>e.status===403);
+      await sql("UPDATE agent SET stage='working' WHERE key=$1",[key]);
+      await resumeSessionAssets(id,P,harness);
+      assert.equal(await verifyDbToken(preissued.mcpToken),null);
+      assert.equal(await verifyDbToken(preissued.hookToken),null);
+      const active=await verifyDbToken(await mintSessionMcpToken(P,id));
+      assert.ok((await sessionToolFilter(active))("session_agent"));
+      assert.equal((await getStored(id)).agentKey,key);
+      assert.equal((await getSessionState(id)).claude_session_id,next);
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]);
+      await sql("DELETE FROM agent WHERE key=$1",[key]);
+    }
+  });
+  test("N50 첫 입력 전의 대화 번호는 원본이나 후보를 넘기지 않고 새 담당으로 연다. 번호가 사라진 대화는 말을 했는지 알 수 없어 막는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
+    const {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const pc=await computer(P+"-empty"), key="empty-"+P;
+    await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    try {
+      for (const kind of ["no-id","empty","missing","history","offline","bad-stat","unreadable"]) {
+        const missing=kind==="missing" || kind==="history", unreadable=kind==="unreadable";
+        const body=Buffer.from(unreadable ? "{broken-json\n" : "");
+        const s=await live(pc,{phase:null,recorded:kind==="history",cols:{dir:"/w"},said:{
+          chatTranscriptStored:({offset,len})=>{
+            if(kind==="offline") throw Error("연결 끊김");
+            if(kind==="bad-stat") return {};
+            return {found:!missing,size:body.length,offset,data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length};
+          }
+        }});
+        const {id}=s, chosen=await changeSessionAgent({userId:P},id,key);
+        assert.ok(chosen.handoff_pending);
+        if(kind==="no-id") await set(id,"claude_session_id",null);
+        const original=(await state(s)).claude_session_id;
+        await shelve(s);
+        const open=()=>press("POST","sessions/"+id+"/restore",{fresh:true});
+        const already=pc.heard.filter(r=>r.op==="create").length;
+        if(["no-id","history","offline","bad-stat","unreadable"].includes(kind)) {
+          await assert.rejects(open(),undefined,kind);
+          assert.equal(pc.heard.filter(r=>r.op==="create").length,already,kind);
+          assert.ok((await getStored(id)).applied.agentHandoff);
+        } else {
+          const opened=(await open()).session, input=pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input;
+          assert.notEqual(opened.id,id);
+          assert.equal(await effectiveSessionAgentOf(opened.id,P),key,kind);
+          assert.equal(input.resume,undefined);
+          assert.equal(input.resumePick,undefined);
+          assert.ok(!JSON.stringify(input).includes(s.conv));
+          assert.ok((await getStored(opened.id)).applied.agentBoundary);
+        }
+        assert.equal((await state(s)).claude_session_id,original,kind);
+      }
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]);
+      await sql("DELETE FROM agent WHERE key=$1",[key]);
+    }
+  });
+  test("N60 담당은 대화를 연 사람이 정한다. 초대받은 사람은 예전에 붙여 둔 본인 배정만 떼고 주인의 설정과 인계 상태는 그대로다",async()=>{
+    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {readPreferences}=await import(D+"/agent-runtime/conversation-settings.js"), {attachSessionAgent,sessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const {sessionAgentCapabilities}=await import(D+"/capabilities/session-agent.js"), {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const id="box-"+P+"-"+randomBytes(4).toString("hex"), guest="guest-"+P, stranger="other-"+P, [host,mine,next]=["host-"+P,"mine-"+P,"next-"+P], people=[guest,stranger];
+    const call=(name,who,o={})=>sessionAgentCapabilities.find(c=>c.name===name).handler({session:id,...o},{userId:who,scopes:[],projects:[],tokenSource:"session"},{source:"web"})
+      .then(out=>({status:200,...out}),e=>({status:e.status,code:e.body?.code,message:e.message}));
+    // 주인의 것 전부. 초대받은 사람이 무엇을 하든 이 값은 바뀌지 않는다.
+    const owners=async()=>JSON.stringify([await getStored(id),await readPreferences(id,P),await sessionAgentOf(id,P),(await sql("SELECT claude_session_id,flags,invites FROM org_session_state WHERE id=$1",[id])).rows]);
+    try {
+      for (const m of people) await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$1)",[m]);
+      for (const [key,name] of [[host,"진행 담당"],[mine,"손님이 고른 담당"],[next,"다음 담당"]]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage,charter_md) VALUES($1,$2,$3,$3,'working','비공개 역할 글')",[key,name,P]);
+      await sql("INSERT INTO org_session_state(id,owner,harness,kind,dir,claude_session_id,invites) VALUES($1,$2,'claude','human','/w',$3,$4::jsonb)",[id,P,randomUUID(),JSON.stringify([guest])]);
+      const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+      await prepareSessionAssets({plan:{sessionId:id,agentKey:host,workspaceId:workspace(),revision:"r1",settings:{values:{tools:["session_agent"]}}},runId:"session:"+id,preissued,memberId:P,harness:"claude"});
+      await attachSessionAgent(id,P,host); await attachSessionAgent(id,guest,mine);
+      for (const pending of [false,true]) {
+        if (pending) { assert.equal((await call("session_agent_attach",P,{agent:next})).handoff_pending,true); await attachSessionAgent(id,guest,mine); }
+        const before=await owners();
+        const refused=await call("session_agent_attach",guest,{agent:next});
+        assert.deepEqual([refused.status,refused.code],[403,"not_session_owner"]); assert.match(refused.message,/대화를 연 사람/);
+        assert.equal(await sessionAgentOf(id,guest),mine,"거절한 요청은 아무것도 바꾸지 않는다"); assert.equal(await owners(),before);
+        const seen=await call("session_agent",guest,{skill:"아무 스킬"});
+        assert.deepEqual([seen.status,seen.agent,seen.usable,seen.can_change,seen.own_agent?.key,!!seen.handoff_pending],[200,pending ? {key:next,name:"다음 담당"} : {key:host,name:"진행 담당"},true,false,mine,pending],"지금 담당이 누구인지만 보인다");
+        assert.doesNotMatch(JSON.stringify(seen),/비공개 역할 글|context_md|previous_agent|"skill"/);
+        const left=await call("session_agent_detach",guest);
+        assert.deepEqual([left.status,left.detached,left.handoff_pending,left.restart_required],[200,true,false,false]); assert.match(left.note,/대화를 연 사람이 정한 그대로/);
+        assert.equal(await sessionAgentOf(id,guest),null); assert.equal(await owners(),before,"주인의 실행 설정과 인계 상태를 건드리지 않는다");
+        const none=await call("session_agent_detach",guest); assert.equal(none.detached,false); assert.match(none.note,/붙여 둔 담당이 없습니다\. 이 대화의 담당은 대화를 연 사람이 정한 그대로/,"뗄 것이 없어도 대화의 담당이 바뀐다고 하지 않는다");
+        assert.equal((await call("session_agent",guest)).own_agent,undefined);
+        for (const name of ["session_agent","session_agent_attach","session_agent_detach"]) assert.equal((await call(name,stranger,{agent:next})).status,403,"초대받지 않은 사람은 보지도 못한다");
+      }
+      assert.equal((await call("session_agent",P)).can_restore_agent,true,"대화를 연 사람은 종전대로 되돌릴 수 있다");
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE session_id=$1",[id]); await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[host,mine,next]]); await sql("DELETE FROM org_member WHERE id=ANY($1::text[])",[people]);
+    }
+  });
+  /** 그 컴퓨터가 들고 있는 대화 파일. body가 null이면 없다고 답한다. */
+  const kept=body=>({chatTranscriptStored:({offset,len})=>({found:!!body,size:body?.length ?? 0,offset,data:body ? body.subarray(offset,offset+len).toString("base64") : "",eof:!body || offset+len>=body.length})});
+  const rows=(...r)=>Buffer.from(r.map(x=>JSON.stringify(x)+"\n").join(""));
+  /** 그 대화에서 요청 한 건을 처리했다. 접수표가 있으면 이력은 처음 연 대화의 번호로 쌓인다. */
+  const ran=(id,later="0 seconds")=>sql(`INSERT INTO session_run(session_id,owner,source,revision,event_key,current_event,audience,state,request_ref,started_at)
+    VALUES(COALESCE((SELECT origin_id FROM session_entry WHERE session_id=$1),$1),$2,'web','r1',$3,'session.user','private','done',$3,now()+$4::interval)`,[id,P,randomUUID(),later]);
+  test("N61 담당을 고른 뒤 초대나 프로젝트가 바뀌어도 대화를 연 사람은 원래 담당으로 돌아간다. 원본을 새로 보게 되는 사람이 있을 때만 무엇을 되돌릴지 적어 막는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {agentHistory}=await import(D+"/agent-runtime/session-agent-handoff.js"), {getSessionState}=await import(D+"/sessions/session-state.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const pc=await computer(P+"-scope"), key="scope-"+P, [early,late]=["early-"+P,"late-"+P], place={};
+    const talked=rows(line("user","기존 질문"),line("assistant","기존 답변"));
+    const start=async(invites,project=null)=>{
+      const s=await live(pc,{phase:null,cols:{dir:"/w",invites:JSON.stringify(invites),project_id:project},said:kept(talked)});
+      assert.ok((await changeSessionAgent({userId:P},s.id,key)).handoff_pending); return s;
+    };
+    const back=s=>changeSessionAgent({userId:P},s.id,null), open=s=>press("POST","sessions/"+s.id+"/restore",{});
+    const blocked=async(s,what)=>{
+      const before=JSON.stringify(await getStored(s.id));
+      await assert.rejects(back(s),e=>{ assert.deepEqual([e.status,e.body?.code],[409,"handoff_scope"],e.message); assert.match(e.message,what); return true; });
+      assert.equal(JSON.stringify(await getStored(s.id)),before,"막은 되돌리기는 아무것도 바꾸지 않는다"); assert.equal(await effectiveSessionAgentOf(s.id,P),key);
+    };
+    const returned=async(s,hidden)=>{
+      const r=await back(s); assert.ok(r.changed && !r.handoff_pending); assert.equal(await effectiveSessionAgentOf(s.id,P),null);
+      assert.equal((await agentHistory(await getSessionState(s.id),P)).hideOriginals,hidden,"원본을 다시 보일지");
+    };
+    try {
+      for (const [m,name] of [[early,"먼저 온 사람"],[late,"나중에 온 사람"]]) await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$2)",[m,name]);
+      await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+      for (const [name,closed] of [["열린 곳",false],["다른 곳",false],["닫힌 곳",true]]) place[name]=(await sql("INSERT INTO project(name,folder,invite_only,created_by) VALUES ($1,$2,$3,$4) RETURNING id",[name,folder,closed,P])).rows[0].id;
+
+      // 사본을 만든 뒤 여는 데 실패하고, 그 사이 초대와 프로젝트가 바뀌었다. 새 담당으로는 열지 않지만 되돌리기는 열려 있고 원본은 계속 숨긴다.
+      let s=await start([]); await shelve(s); pc.rejectCreate=true;
+      try { await assert.rejects(open(s)); } finally { pc.rejectCreate=false; }
+      const {prepared}=(await getStored(s.id)).applied.agentHandoff; assert.ok(prepared);
+      await set(s.id,"invites",JSON.stringify([late]));
+      const made=pc.heard.filter(r=>r.op==="create").length;
+      const why=await open(s).then(()=>"열렸다",e=>e.message); assert.equal(pc.heard.filter(r=>r.op==="create").length,made,"새 담당에게는 넘기지 않는다");
+      await returned(s,true); assert.match(why,/초대, 프로젝트, 공개 설정 가운데 하나가 바뀌었습니다/);
+      const opened=(await open(s)).session; assert.equal(pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input.resume,prepared,"되돌린 뒤에는 옮겨 둔 사본을 잇는다");
+
+      // 아직 사본이 없으면 원본을 다시 보인다. 그때 새로 보게 되는 사람이 있으면 막고, 누구의 초대를 취소할지 적는다.
+      s=await start([]); await set(s.id,"invites",JSON.stringify([late])); await blocked(s,/초대받은 나중에 온 사람 님이 .*새로 보게 됩니다\. 초대를 취소한 뒤 되돌리세요\./);
+      await set(s.id,"invites","[]"); await returned(s,false);
+      s=await start([early]); await set(s.id,"invites",JSON.stringify([early,late])); await blocked(s,/초대받은 나중에 온 사람 님이/); await set(s.id,"invites",JSON.stringify([early])); await returned(s,false);
+      s=await start([early]); await set(s.id,"invites","[]"); await returned(s,false);                                       // 보는 사람이 줄었다
+      s=await start([],place["닫힌 곳"]); await set(s.id,"project_id",place["열린 곳"]); await returned(s,false);               // 초대받은 사람이 없다
+      s=await start([early],place["열린 곳"]); await set(s.id,"project_id",place["다른 곳"]); await returned(s,false);          // 전에도 볼 수 있던 사람이다
+      s=await start([early],place["열린 곳"]); await set(s.id,"project_id",place["닫힌 곳"]); await returned(s,false);          // 오히려 볼 수 없게 됐다
+      s=await start([early],place["닫힌 곳"]); await set(s.id,"project_id",place["열린 곳"]); await blocked(s,/볼 수 없던 먼저 온 사람 님이 .*이전 프로젝트로 옮기거나 초대를 취소한 뒤 되돌리세요\./);
+      await set(s.id,"project_id",place["닫힌 곳"]); await returned(s,false);
+      s=await start([early]); await set(s.id,"write_vis","private"); await returned(s,false);                              // 결과물의 공개 범위는 대화를 보는 사람을 바꾸지 않는다
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM org_member WHERE id=ANY($1::text[])",[[early,late]]);
+      // 함께 도는 시험의 대화는 건드리지 않는다.
+      for (const q of ["UPDATE org_session_state SET project_id=NULL WHERE project_id=ANY($1::bigint[])","DELETE FROM project WHERE id=ANY($1::bigint[])"]) await sql(q,[Object.values(place)]);
+    }
+  });
+  test("N62 담당을 바꿔 새로 연 빈 대화는 말을 하기 전에 꺼졌어도 다시 연다. 쓴 흔적이 있으면 빈 대화로 바꿔 열지 않는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js"), {setClaudeSessionId}=await import(D+"/sessions/session-state.js");
+    // 대화 파일이 있는지 서버가 확인할 수 있는 컴퓨터다. 사람의 컴퓨터는 확인할 수 없어 종전대로 번호로 잇는다.
+    const pc=await computer(P+"-unused"), key="unused-"+P; await sql("UPDATE org_node SET kind='worker' WHERE id=$1",[pc.id]);
+    await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
+    /** 새 담당으로 연 빈 대화. 하네스가 번호만 알린 채 꺼졌다. */
+    const empty=async()=>{
+      const s=await live(pc,{phase:null,recorded:false,cols:{dir:"/w"},said:kept(Buffer.alloc(0))});
+      await changeSessionAgent({userId:P},s.id,key); await shelve(s); return open(s.id);
+    };
+    const numbered=async id=>{ const conv=randomUUID(); assert.ok(await setClaudeSessionId(id,conv,P,"/w/"+conv+".jsonl")); await shelve({id,c:pc}); return conv; };
+    try {
+      let id=await empty();
+      for (let i=0;i<2;i++) {   // 빈 채로 껐다 켜면 번호가 바뀐다
+        const conv=await numbered(id); await set(id,"last_run_state",'{"at":1,"run":"done"}'); await set(id,"stop_note",'{"why":"done","at":1,"min":10}');
+        id=await open(id); assert.deepEqual([input(id).resume,input(id).resumePick],[undefined,undefined],"새 대화로 연다"); assert.ok(!JSON.stringify(input(id)).includes(conv)); assert.ok((await getStored(id)).applied.agentBoundary);
+      }
+      const used=[
+        ["이력에 요청이 있다",id=>ran(id)],
+        ["기록이 서버에 있다",(id,conv)=>appendSessionLog({nodeId:pc.id,sessionId:conv,atOffset:0,data:Buffer.from('{"type":"user"}\n'),harness:"claude",owner:P})],
+        ["시킨 말이 있다",id=>set(id,"last_prompt","물음")], ["보낸 지시가 있다",id=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,1,'지시','sent')",[id])],
+        ["비공개 대화라 확인할 수 없다",id=>set(id,"incognito",true)], ["읽기 전용이라 확인할 수 없다",id=>set(id,"read_only",true)],
+      ];
+      for (const [why,use] of used) {
+        id=await empty(); const conv=await numbered(id), made=pc.heard.filter(r=>r.op==="create").length; await use(id,conv);
+        await assert.rejects(open(id),/넘길 대화 기록을 찾지 못했습니다/,why); assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
+      }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); }
+  });
+  test("E3 노드에서 도는 대화를 종료하거나 지우면 하던 요청도 바로 닫는다. 컴퓨터가 꺼져 있어도 지운 대화의 요청은 닫는다. 대기열에 있는 글의 요청은 지울 때만 닫고, 곧바로 다시 열려고 닫을 때는 하던 요청도 둔다",async()=>{
+    const {observeInput,recordNotice}=await import(D+"/agent-runtime/session-ledger.js"), {dispatchOwn}=await import(D+"/agent-runtime/dispatched-turn.js"), {getSessionState}=await import(D+"/sessions/session-state.js");
+    const pc=await computer(P+"-closing"), erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`), rows=id=>sql("SELECT state,ended_at IS NOT NULL AS over FROM session_run WHERE session_id=$1 ORDER BY id",[id]).then(r=>r.rows);
+    const asked=async()=>{ const s=await live(pc); await observeInput(await getSessionState(s.id),"m1",false,undefined,{request:"m1"}); assert.deepEqual(await rows(s.id),[{state:"running",over:false}]); return s; };
+    for (const [name,close] of [["종료",shelve],["삭제",erase]]) {
+      const s=await asked(); await close(s); await until(name+" 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
+      assert.deepEqual(await rows(s.id),[{state:"cancelled",over:true}],name);
+    }
+    const gone={state:"cancelled",over:true}, open={state:"running",over:false};
+    for (const [name,close,want] of [["대기열에 글이 있는 대화의 종료",shelve,[gone,open]],["대기열에 글이 있는 대화의 삭제",erase,[gone,gone]],["곧바로 다시 열려고 닫기",s=>press("DELETE",`sessions/${s.id}?node=${pc.id}&reclaim=1&reopen=1`),[open,open]]]) {
+      const s=await asked(); await dispatchOwn(s.id,"앱이 보낸 글","event",async()=>({queued:true,outbox_id:Number((await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES($1,1,'앱이 보낸 글','queued') RETURNING id",[s.id])).rows[0].id)}));
+      await close(s); await recordNotice(s.id,async()=>{}); assert.deepEqual(await rows(s.id),want,name);
+    }
+    const s=await asked(); pc.ws.terminate(); await until("끊김",()=>!nodeSupports(pc.id,"exec"));
+    await erase(s); await until("꺼진 컴퓨터의 대화를 지운 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
+  });
+  test("N70 말을 하지 않고 켜 두기만 한 클로드 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 말을 했는지 확인할 수 없거나 다른 대화를 이어받은 대화는 막고 할 일을 알린다. 번호가 없으면 대화를 닫기 전에 막는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const pc=await computer(P+"-idle"), key="idle-"+P, next="idle2-"+P; for (const k of [key,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[k,P]);
+    const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
+    /** 이력을 남기는 판에서 연 대화의 접수표. 표보다 먼저 만든 대화는 그 전부터 있던 대화다. */
+    const entry=(id,at="s.created_at-interval '1 second'")=>sql(`INSERT INTO session_entry(session_id,owner,source,purpose,created_at) SELECT id,owner,'web','conversation',${at} FROM org_session_state s WHERE id=$1`,[id]);
+    const idle=async(id,why="done")=>{ await set(id,"last_run_state",JSON.stringify({at:1,run:why})); await set(id,"stop_note",JSON.stringify({why,at:1,min:10})); };
+    /** 클로드는 말을 하기 전에 번호를 알리고, 코덱스는 첫 말을 할 때 알린다. 둘 다 대화 파일은 없다. */
+    const start=async({harness="claude",why="done",note=entry,heard=harness==="claude"}={})=>{
+      const s=await live(pc,{phase:null,recorded:false,cols:{dir:"/w",harness,...(heard ? {} : {claude_session_id:null})},said:kept(null)});
+      if (note) await note(s.id); await idle(s.id,why); return s;
+    };
+    const hand=async(s,to=key)=>{ assert.ok((await changeSessionAgent({userId:P},s.id,to)).handoff_pending); await shelve(s); };
+    try {
+      for (const why of ["done","asking"]) {
+        const s=await start({why}); await hand(s); const id=await open(s.id);
+        assert.deepEqual([input(id).resume,input(id).resumePick],[undefined,undefined],why+" · 새 대화로 연다"); assert.equal(await effectiveSessionAgentOf(id,P),key);
+        // 새로 연 대화에서도 하네스가 번호를 알렸으면 말하지 않고 담당을 한 번 더 바꿀 수 있다.
+        await set(id,"claude_session_id",randomUUID()); pc.said.set(id,kept(null)); await idle(id,why); await hand({id,c:pc},next); assert.equal(await effectiveSessionAgentOf(await open(id),P),next,why+" · 한 번 더");
+      }
+      const older=async id=>{ const from="box-"+P+"-from"+(++n); await sql("INSERT INTO org_session_state(id,owner,harness,kind,superseded_by) VALUES($1,$2,'claude','human',$3)",[from,P,id]); };
+      const spoken=/이전 기록을 확인할 수 없습니다/, unsure=/말을 주고받았는지 확인할 수 없습니다.*새 세션에서 담당을 골라 주세요/, carried=/이어받은 내용을 아직 확인할 수 없습니다.*말을 한 번 주고받은 뒤/;
+      const child=s=>sql("UPDATE session_entry SET parent_id='원래 대화' WHERE session_id=$1",[s.id]), as=()=>{};
+      const blocked=[
+        ["이력을 남기기 전에 연 대화",as,spoken,{note:null}], ["그 대화를 이력을 남기는 판에서 같은 번호로 다시 열었다",as,spoken,{note:id=>entry(id,"s.created_at+interval '1 day'")}],
+        ["그 대화를 새 번호로 이었다",s=>older(s.id),spoken], ["이은 대화의 접수표",s=>sql("UPDATE session_entry SET origin_id='처음' WHERE session_id=$1",[s.id]),spoken],
+        ["시킨 말이 있다",s=>set(s.id,"last_prompt","물음"),spoken], ["요청이 있다",s=>ran(s.id),spoken],
+        ["번호를 알렸는데 기록이 없는 코덱스",as,unsure,{harness:"codex",heard:true}], ["복제하고 말을 하지 않은 클로드",child,carried],
+      ];
+      for (const [why,use,says,more] of blocked) {
+        const s=await start(more); await use(s); await hand(s); const made=pc.heard.filter(r=>r.op==="create").length;
+        await assert.rejects(open(s.id),e=>{ assert.equal(e.actual,409,why+" · "+e.message); assert.match(e.message,/"code":"handoff_history"/,why); assert.match(e.message,says,why); return true; });
+        assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
+      }
+      // 문답을 찾아갈 번호가 없으면 다시 열 때 반드시 막힌다. 저장하기 전에 알리고 대화와 담당을 그대로 둔다.
+      const attach=id=>sql("INSERT INTO org_session_agent(session_id,member_id,agent_key) VALUES($1,$2,$3)",[id,P,next]);
+      for (const [why,more,to=key] of [["훅이 번호를 알리지 않은 클로드",{heard:false}], ["첫 말 전에 번호를 알리지 않는 코덱스",{harness:"codex"}], ["그 코덱스가 답을 기다린다",{harness:"codex",why:"asking"}], ["붙인 담당을 뗀다",{harness:"codex"},null]]) {
+        const s=await start(more); if (!to) await attach(s.id); const was=await effectiveSessionAgentOf(s.id,P); assert.equal(was===next,!to,why);
+        await assert.rejects(changeSessionAgent({userId:P},s.id,to),e=>{ assert.deepEqual([e.status,e.body?.code],[409,"handoff_history"],why); assert.match(e.message,/말을 한 번 주고받은 뒤 바꾸거나 새 세션에서/,why); return true; });
+        assert.deepEqual([await effectiveSessionAgentOf(s.id,P),!!await getStored(s.id),pc.rows.has(s.id),(await state(s)).exited_at ?? null],[was,false,true,null],why);
+      }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1)",[[key,next]]); await sql("DELETE FROM agent WHERE key=ANY($1)",[[key,next]]); }
+  });
+  test("N63 담당을 바꿔 다시 열어도 Codex 대화에서 마지막에 쓰던 모델과 추론 강도를 잇는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const pc=await computer(P+"-model"), key="model-"+P; await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    const say=(role,text)=>({type:"response_item",payload:{type:"message",role,content:[{type:role==="user" ? "input_text" : "output_text",text}]}}), turn=(model,effort)=>({type:"turn_context",payload:{turn_id:"t",cwd:"/w",model,...(effort ? {effort} : {})}});
+    const asked=[{type:"session_meta",payload:{id:"x",cwd:"/w"}},turn("gpt-6-sol","low"),say("user","첫 질문"),say("assistant","첫 답변")], first={"--model":"gpt-6-sol","--effort":"low"}, last={"--model":"gpt-6.2-sol","--effort":"high"};
+    const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
+    try {
+      for (const [body,flags,why] of [[rows(...asked,turn("gpt-6.2-sol","high"),say("user","다음 질문"),say("assistant","다음 답변")),last,"중간에 바꾼 값"],[rows(asked[0],turn("gpt-6.2-sol"),...asked.slice(2)),{"--model":"gpt-6.2-sol"},"강도를 정하지 않고 쓴 대화"],
+        [rows(...asked.filter(r=>r.type!=="turn_context")),first,"기록에 모델이 없으면 세션의 설정"]]) for (const undo of [false,true]) {
+        const s=await live(pc,{phase:null,cols:{harness:"codex",dir:"/w",flags:JSON.stringify(first)},said:kept(body)});
+        await changeSessionAgent({userId:P},s.id,key); await shelve(s); pc.rejectCreate=true;
+        try { await assert.rejects(open(s.id)); } finally { pc.rejectCreate=false; }
+        const {prepared}=(await getStored(s.id)).applied.agentHandoff; assert.ok(prepared);
+        if (undo) await changeSessionAgent({userId:P},s.id,null);   // 사본을 만든 뒤 원래 담당으로 돌아가도 같은 값으로 잇는다
+        const next=await open(s.id); assert.equal(input(next).resume,prepared); assert.deepEqual(input(next).flags,flags,why+(undo ? " · 되돌린 뒤" : ""));
+        // 사본으로 일한 다음부터는 그 기록에 모델이 적힌다. 종전대로 Codex가 기록에서 복원하게 둔다.
+        await ran(next,"1 second");
+        await shelve({id:next,c:pc}); const again=await open(next); assert.equal(input(again).resume,prepared); assert.equal(input(again).flags["--model"],undefined,"일한 다음에는 기록을 따른다");
+      }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); }
+  });
+  test("N64 이번 요청에만 적용할 답변 방식은 그 요청과 함께 한 번만 보내고, 다음 요청이나 대화의 설정에 남기지 않는다",async()=>{
+    const {readPreferences}=await import(D+"/agent-runtime/conversation-settings.js");
+    const pc=await computer(P+"-once"), s=await live(pc,{phase:null,cols:{dir:"/w"},id:"box-"+P+"-"+randomBytes(4).toString("hex")}), say=(text,o={})=>press("POST","sessions/"+s.id+"/prompt",{text,...o});
+    const before=JSON.stringify(await readPreferences(s.id,P)), sent=()=>heard(s,"sendKeys").map(h=>h.args.text);
+    await say("매출을 정리해 주세요",{request_settings:{response:"표로 답해 주세요"}}); await say("한 달 더 보태 주세요"); await say("다시 표로",{request_settings:{response:"  "}});
+    assert.deepEqual(sent(),["매출을 정리해 주세요\n\n[이번 요청에만 적용할 답변 방식]\n표로 답해 주세요","한 달 더 보태 주세요","다시 표로"]);
+    assert.equal(JSON.stringify(await readPreferences(s.id,P)),before,"대화에 저장한 답변 방식은 그대로다");
+    for (const [text,settings,why] of [["  ",{response:"짧게"},/요청문을 함께 입력/],["물음",{response:"가".repeat(501)},/./],["물음",{tools:["write"]},/./]]) await assert.rejects(say(text,{request_settings:settings}),why);
+    assert.equal(sent().length,3,"잘못 적은 설정으로는 요청을 보내지 않는다");
+  });
+  /** 기본 담당으로 쓸 두 담당과 기본 담당을 바꾸는 길. change는 관리자가 화면에서 고르는 것과 같다. 끝나면 원래 기본 담당으로 돌린다. */
+  const withDefaults=async(tag,work)=>{
+    const {setDefaultAgent}=await import(D+"/v6/record/default-agent-choice.js"), first="first-"+tag+"-"+P, next="next-"+tag+"-"+P;
+    const before=(await sql("SELECT * FROM agent_default WHERE id=1")).rows[0], leader=(await sql("SELECT 1 FROM agent_memory_leadership")).rowCount;
+    const reset=async()=>{
+      await sql("DELETE FROM agent_default WHERE id=1");
+      await sql("INSERT INTO agent_default(id,agent_id,source,set_by) SELECT 1,id,'chosen',$2 FROM agent WHERE key=$1",[first,P]);
+    };
+    for (const agent of [first,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[agent,P]);
+    try { await reset(); await work({first,next,reset,change:(agent=next,was=first)=>setDefaultAgent(P,{agent,was})}); }
+    finally {
+      await sql("DELETE FROM agent_default WHERE id=1");
+      if (before) await sql("INSERT INTO agent_default(id,agent_id,source,set_by) VALUES(1,$1,$2,$3)",[before.agent_id,before.source,before.set_by]);
+      if (!leader) await sql("DELETE FROM agent_memory_leadership");
+      await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[first,next]]);
+    }
+  };
+  /** 그 대화를 맡고 있는 담당과 저장한 실행 설정. */
+  const holding=async id=>{
+    const {getStored}=await import(D+"/agent-runtime/session-asset-access.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const row=await getStored(id);
+    return {agent:await effectiveSessionAgentOf(id,P),stored:row?.agentKey ?? null,waiting:!!row?.applied.agentHandoff,copied:!!row?.applied.agentBoundary};
+  };
+  /** 담당을 실행 설정과 함께 저장한 대화. 스킬이나 도구를 고른 대화가 이렇다. values가 비어 있으면 고른 것이 없는 대화다. */
+  const settle=async(id,agentKey,harness="claude",values={skills:[]})=>{
+    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace}=await import(D+"/agent-runtime/session-asset-access.js"), {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+    await prepareSessionAssets({plan:{sessionId:id,agentKey,workspaceId:workspace(),revision:"r1",settings:{values}},runId:"session:"+id,preissued,memberId:P,harness,canGuard:true});
+  };
+  test("N69 고른 것 없이 꼭 실행할 훅만 있는 대화를 다시 열 때는, 설정 폴더를 바꾸지 않는 범위를 아는 컴퓨터에만 그 범위를 보낸다",async()=>{
+    const {setHarnessRule}=await import(D+"/org/store/harness-rules.js"), guard="guard-"+P, must=rule=>setHarnessRule({kind:"hook",id:guard,subject:{kind:"member",id:P}},rule,null,{actor:P,source:"web"});
+    await sql("INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled) VALUES ($1,$1,'SessionEnd','all','x','x',true)",[guard]);
+    await must("require");
+    try {
+      for (const [name,knows,sent] of [["-guards",()=>true,[true,[guard]]],["-folders",o=>o!=="sessionAssetsV3",[undefined,undefined]]]) {
+        const c=await computer(P+name,knows), s=await live(c,{phase:null,cols:{dir:"/w"}});
+        await settle(s.id,null,"claude",{}); await shelve(s);
+        const again=(await press("POST","sessions/"+s.id+"/restore",{fresh:true})).session.id, scope=c.heard.find(r=>r.op==="create" && r.at===again).args.input.assetScope;
+        assert.deepEqual([scope?.sharedHome,scope?.requiredHooks],sent,name);
+      }
+    } finally { await must(null); await sql("DELETE FROM org_hook WHERE id=$1",[guard]); }
+  },alone);
+  test("N65 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 지금까지의 담당으로 그대로 연다",async()=>{
+    const pc=await computer(P+"-default"), boss="boss-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
+    const {recordNotice}=await import(D+"/agent-runtime/session-ledger.js"), talked=rows(line("user","사용자의 기존 질문"),using,line("assistant","보이던 답변"));
+    /** 끝났다는 보고를 잃은 요청. 하네스는 꺼졌는데 이력에는 실행 중으로 남아 있다. */
+    const unended=id=>sql(`WITH r AS (INSERT INTO session_run(session_id,owner,source,revision,event_key,current_event,audience,state,settings,request_ref,started_at,updated_at)
+      VALUES($1,$2,'web','r1',$3,'session.user','private','running','{}',$3,now()-interval '1 minute',now()-interval '1 minute') RETURNING id)
+      INSERT INTO session_run_segment(run_id,session_id,n,harness,reason,events,started_at) SELECT id,$1,1,'claude','start','{}',now()-interval '1 minute' FROM r`,[id,P,randomUUID()]);
+    const waiting=id=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES($1,1,'꺼진 뒤에 적은 말','queued')",[id]);
+    const cases=[
+      ["옮김",{},"next"],["실행 설정을 저장하지 않은 대화",{bare:true},"next"],["아직 보내지 않은 말이 있음",{before:waiting},"next"],["끝났다는 보고를 잃은 요청이 있음",{before:unended},"next"],
+      ["기록 없음",{lost:true},"first"],["설정도 기록도 없음",{lost:true,bare:true},"first"],["관리자가 대신 엶",{by:boss},"first"],["그대로",{same:true},"first"],
+    ];
+    try {
+      await withDefaults("move",async({first,next,reset,change})=>{
+        for (const [kind,o,after] of cases) {
+          await reset();
+          const s=await live(pc,{phase:null,cols:{dir:"/w",transcript_path:"/private/old.jsonl"},said:kept(o.lost ? null : talked)}), {id}=s, to=after==="next" ? next : first;
+          if (!o.bare) await settle(id,first);
+          if (!o.same) await change();
+          assert.deepEqual(await holding(id),{agent:first,stored:o.bare ? null : first,waiting:false,copied:false},kind+" · 열려 있는 동안은 지금까지의 담당");
+          await shelve(s); await recordNotice(id,async()=>undefined); // 끝낸 세션의 요청을 닫는 일이 먼저 끝난다
+          await o.before?.(id);
+          const opened=(await press("POST","sessions/"+id+"/restore",{},o.by ?? P)).session, input=pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input, now=await holding(opened.id);
+          assert.deepEqual([now.agent,now.waiting,now.copied],[to,false,after==="next"],kind);
+          if (!o.bare || after==="next") assert.equal(now.stored,to,kind);
+          if (after==="next") {
+            assert.ok(input.resume && input.resume!==s.conv,kind);
+            const moved=Buffer.concat(pc.heard.filter(r=>r.op==="forkStage" && r.args.convId===input.resume && r.args.data).map(r=>Buffer.from(r.args.data,"base64"))).toString();
+            assert.match(moved,/사용자의 기존 질문/); assert.match(moved,/보이던 답변/); assert.doesNotMatch(moved,/tool_use|old\.jsonl/);
+          } else assert.equal(input.resume,s.conv,kind+" · 원래 대화를 그대로 잇는다");
+          if (o.before===waiting) await until("쌓인 말이 닿음",()=>pc.heard.some(h=>h.op==="sendKeys" && h.at===opened.id && h.args.text.includes("꺼진 뒤에 적은 말")));
+          if (o.before===unended) assert.deepEqual((await sql("SELECT state,settings->>'closed' AS why FROM session_run WHERE session_id=$1 ORDER BY id LIMIT 1",[id])).rows,[{state:"interrupted",why:"quiet"}],"잃은 요청은 중단으로 닫는다");
+        }
+      });
+    } finally { reportAuth.delete(sha(boss)); }
+  },alone);
+  test("N66 바뀐 기본 담당의 문답을 이어받은 대화는 그 담당이 멈춘 동안 관리자가 다시 열어도 열리고, 다른 기본 담당에게 넘어가지 않는다",async()=>{
+    const pc=await computer(P+"-rest"), boss="keeper-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
+    const stage=(key,value)=>sql("UPDATE agent SET stage=$2 WHERE key=$1",[key,value]), open=async(id,by)=>(await press("POST","sessions/"+id+"/restore",{},by)).session.id;
+    try {
+      await withDefaults("rest",async({first,next,change})=>{
+        const s=await live(pc,{phase:null,cols:{dir:"/w"},said:kept(rows(line("user","기존 질문"),line("assistant","기존 답변")))});
+        await settle(s.id,first); await change(); await shelve(s);
+        const moved=await open(s.id,P); assert.deepEqual(await holding(moved),{agent:next,stored:next,waiting:false,copied:true});
+        await change(first,next); await stage(next,"paused"); await shelve({id:moved,c:pc});
+        const again=await open(moved,boss);
+        assert.deepEqual(await holding(again),{agent:null,stored:null,waiting:false,copied:true},"담당 없이 본인 권한으로 연다");
+        await stage(next,"working"); assert.equal((await holding(again)).agent,next,"돌아온 담당이 이어서 맡는다");
+      });
+    } finally { reportAuth.delete(sha(boss)); }
+  },alone);
+  test("N67 방금 고른 모델로 Codex 대화를 다시 열면 바뀐 기본 담당에게 문답을 넘겨도 고른 모델로 연다",async()=>{
+    const pc=await computer(P+"-pick"), say=(role,text)=>({type:"response_item",payload:{type:"message",role,content:[{type:role==="user" ? "input_text" : "output_text",text}]}});
+    const body=rows({type:"session_meta",payload:{id:"x",cwd:"/w"}},{type:"turn_context",payload:{turn_id:"t",cwd:"/w",model:"gpt-6-sol",effort:"low"}},say("user","첫 질문"),say("assistant","첫 답변"));
+    const picked={"--model":"gpt-6.2-sol","--effort":"high"}, used={"--model":"gpt-6-sol","--effort":"low"};
+    await withDefaults("pick",async({first,next,reset,change})=>{
+      for (const [ask,flags] of [[{fresh:true},picked],[{},used]]) {
+        await reset();
+        const s=await live(pc,{phase:null,cols:{harness:"codex",dir:"/w",flags:JSON.stringify(picked)},said:kept(body)});
+        await settle(s.id,first,"codex"); await change(); await shelve(s);
+        const again=(await press("POST","sessions/"+s.id+"/restore",ask)).session.id, input=pc.heard.find(r=>r.op==="create" && r.at===again).args.input;
+        assert.equal((await holding(again)).agent,next); assert.deepEqual(input.flags,flags,ask.fresh ? "방금 고른 모델" : "대화에서 마지막에 쓰던 모델");
+      }
+    });
+  },alone);
+  if (terminal) test("N68 중앙에서 같은 대화를 이미 이어 도는 세션이 있으면 기본 담당이 바뀌었어도 새로 만들거나 옮기지 않고 그 세션으로 간다",async()=>{
+    await withDefaults("join",async({first,change})=>{
+      const conv=randomUUID(), id=`box-${P}-0ff00001`, running=`box-${P}-a11fe001`, home=join(terminal,".claude","projects","-w"), file=join(home,conv+".jsonl");
+      mkdirSync(home,{recursive:true}); writeFileSync(file,rows(line("user","사용자의 기존 질문"),line("assistant","보이던 답변")));
+      for (const [at,busyAt] of [[id,1],[running,2]]) await sql(`INSERT INTO org_session_state(id,owner,harness,claude_session_id,transcript_path,root_key,subpath,dir,kind,created,last_busy)
+        VALUES($1,$2,'claude',$3,$4,'shared',$5,'/w','human',1,$6)`,[at,P,conv,file,folder,busyAt]);
+      await settle(id,first); await change();
+      const before=readdirSync(home), opened=await press("POST","sessions/"+id+"/restore",{});
+      assert.deepEqual([opened.movedTo,opened.already],[running,true],JSON.stringify(opened));
+      assert.deepEqual(await holding(id),{agent:first,stored:first,waiting:false,copied:false},"담당을 넘기지 않는다"); assert.deepEqual(readdirSync(home),before,"사본을 만들지 않는다");
+    });
+  },alone);
+  test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
+    const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");
+    const {verifyDbToken}=await import(D+"/org/store/tokens.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    for (const replace of [false,true]) {
+      let issued, release;
+      await withPreissuedIdentity({userId:P},{kind:"human",harness:"claude"},async (created,revoke)=>{
+        issued=created.preissued;
+        release=revoke;
+        return {id:issued.id};
+      });
+      const {id,hookToken,mcpToken}=issued;
+      const same=async tok=>(await verifyDbToken(tok))?.sessionCredential?.sessionId===id;
+      assert.equal(await same(hookToken),true);
+      assert.equal(await same(mcpToken),true);
+      const later=replace && [await mintSessionHookToken(P,id),await mintSessionMcpToken(P,id)];
+      assert.equal(typeof release,"function");
+      await release();
+      assert.equal(!!await verifyDbToken(hookToken),false);
+      assert.equal(!!await verifyDbToken(mcpToken),false);
+      if (later) for (const token of later) assert.equal(await same(token),true,"늦게 온 종료 확인이 새 자격을 회수했다");
+    }
+  });
+  test("N40 같은 번호로 다시 연 직후, 이전 실행에서 인증을 마친 종료 보고는 두 경로 모두 버린다",async()=>{
+    const {mintSessionHookToken,mintSessionMcpToken,retireSessionTokens}=await import(D+"/terminal/profiles.js");
+    const {verifyDbToken,mintToken}=await import(D+"/org/store/tokens.js");
+    const t0=Math.floor(Date.now()/1000), id="box-"+P+"-"+randomBytes(4).toString("hex");
+    await sql("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES ($1,$2,'claude','/w',$3)",[id,P,t0]);
+    async function send(token,path,claimed=id,target=id,reportId) {
+      const response=await fetch("http://127.0.0.1:"+server.address().port+"/api/ui/terminal/sessions/"+target+"/"+path,{
+        method:"POST",headers:{"Content-Type":"application/json",authorization:"Bearer "+token,"x-lively-session":claimed,
+          ...(reportId===undefined?{}:{"x-lively-session-report":reportId})},
+        body:JSON.stringify(path==="exited"?{reason:"prompt_input_exit"}:{code:0,quick:0,t0})});
+      assert.equal(response.status,200);
+      return (await response.json()).ok;
+    }
+    const both=token=>Promise.all(["exited","ended"].map(path=>send(token,path)));
+    const verified=async token=>{
+      const u=await verifyDbToken(token); assert.ok(u);
+      return {...u,tokenSource:"db",tokenHashPrefix:sha(token).slice(0,12)};
+    };
+    let release, reached=0;
+    const waitForRestore=new Promise(resolve=>{release=resolve;});
+    const old=await mintSessionHookToken(P,id);
+    reportAuth.set(sha(old),async token=>{const u=await verified(token); reached++; await waitForRestore; return u;});
+    const pending=both(old);
+    let current;
+    try {
+      await until("두 종료 보고가 모두 첫 인증을 통과",()=>reached===2);
+      current=await mintSessionHookToken(P,id);
+      await sql("UPDATE org_session_state SET created=$2 WHERE id=$1",[id,t0+1]);
+    } finally {release();}
+    assert.deepEqual(await pending,[false,false]);
+    const sibling=await mintSessionHookToken(P,id+"-other"), mcp=await mintSessionMcpToken(P,id);
+    for(const token of [current,sibling,mcp]) reportAuth.set(sha(token),verified);
+    for(const token of [sibling,mcp,P]) assert.deepEqual(await both(token),[false,false]);
+    for(const path of ["exited","ended"]) assert.equal(await send(current,path,id+"-other"),false);
+    const reportId=token=>sha(JSON.stringify(["session-end",token])).slice(0,32);
+    // 세션 파일을 종료 순간에 읽은 옛 프로세스도 새 실행을 닫을 수 없다.
+    for(const path of ["exited","ended"]) {
+      assert.equal(await send(current,path,id,id,reportId(old)),false);
+      assert.equal(await send(current,path,id,id,"bad"),false);
+      assert.equal(await send(sibling,path,id,id,reportId(current)),false);
+    }
+    const untouched=await state({id});
+    assert.equal(untouched.exited_at,null); assert.equal(untouched.end_note,null);
+    for(const path of ["exited","ended"]) assert.equal(await send(current,path,id,id,reportId(current)),true);
+    const ended=await state({id});
+    assert.equal(ended.exit_reason,"prompt_input_exit"); assert.equal(ended.why,"harness_exit");
+    await retireSessionTokens(id);
+    const reset=()=>sql("UPDATE org_session_state SET end_note=NULL,exited_at=NULL,exit_reason=NULL WHERE id=$1",[id]);
+    await reset();
+    assert.deepEqual(await both(current),[false,false]);
+    const grace=await state({id});
+    assert.equal(grace.exited_at,null); assert.equal(grace.end_note,null);
+    // 범위 칸을 쓰기 전에 발급한 세션의 훅도 자기 자격으로만 종료를 보고한다.
+    const legacy=await mintSessionHookToken(P,id);
+    await sql("UPDATE auth_token SET session_scope=NULL WHERE token_hash=$1",[sha(legacy)]);
+    reportAuth.set(sha(legacy),verified);
+    assert.deepEqual(await both(P),[false,false]);
+    assert.deepEqual(await both(legacy),[true,true]);
+    // 전용 자격을 쓴 적이 없는 옛 세션의 정상 종료도 유지한다.
+    const unissued=id+"-legacy";
+    await sql("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES ($1,$2,'claude','/w',$3)",[unissued,P,t0]);
+    for(const path of ["exited","ended"]){
+      assert.equal(await send(legacy,path,unissued,unissued),false);
+      assert.equal(await send(P,path,unissued,unissued),true);
+    }
+    // 공용 로그인으로 열린 격리 대화도 같은 초 같은 번호로 복원될 때마다 판이 바뀐다.
+    const {upsertSessionState,reviveSessionState,markSessionEnded,revertSessionEnded,getSessionState,
+      sessionEndForRestore,restoreSessionEndNote}=await import(D+"/sessions/session-state.js");
+    const start=async (report,shared=true,marked=true)=>{
+      await upsertSessionState({id:unissued,owner:P,harness:"claude",dir:"/w",created:t0,
+        end_mark:marked,end_report_id:report,end_report_shared:shared});
+      await reviveSessionState(unissued,P);
+    };
+    const first=randomBytes(16).toString("hex"), second=randomBytes(16).toString("hex");
+    const {noteSeat}=await import(D+"/agent-runtime/box-live.js");
+    const moved={id:unissued,owner:P,conversation:null};
+    // 별도 자격과 선택표가 없는 공용 대화도 같은 초에 다시 열면 이전 삭제는 거부한다.
+    const {prepareSessionTermination}=await import(D+"/agent-runtime/session-termination.js");
+    await start(first);
+    const stale=await prepareSessionTermination(unissued,{owner:P,created:t0});
+    await start(second);
+    await assert.rejects(stale({forget:true}),{status:409});
+    assert.equal((await state(moved)).end_note?.reportId,second);
+    await start(first);
+    assert.equal(await noteSeat(itemsPool,moved,g.id,"/node"),true);
+    assert.equal((await state(moved)).end_note,null,"원격으로 가면 옛 중앙 보고 번호를 걷는다");
+    const away=await mintSessionHookToken(P,unissued);
+    reportAuth.set(sha(away),verified);
+    await retireSessionTokens(unissued);
+    await start(second);
+    assert.equal(await noteSeat(itemsPool,moved,null,"/w"),true);
+    assert.equal((await state(moved)).end_note?.reportId,second,"중앙으로 돌아오면 방금 생성한 판의 보고 번호를 보존한다");
+    assert.deepEqual((await getSessionState(unissued)).end_note,{v:1},"외부에서 읽는 기존 종료 표식은 같다");
+    const shared=async()=>{
+      const {token}=await mintToken({userId:P,memberId:P,scopes:[],followMemberScopes:true,label:"test-shared-login"});
+      const u=await verified(token);
+      reportAuth.set(sha(token),async()=>u);
+      return token;
+    };
+    const commonToken=await shared(), removed=await shared();
+    await sql("UPDATE auth_token SET revoked_at=now() WHERE token_hash=$1",[sha(removed)]);
+    const common=(path,report)=>send(commonToken,path,unissued,unissued,report);
+    for(const path of ["exited","ended"]) {
+      assert.equal(await common(path,first),false);
+      assert.equal(await common(path),false);
+      assert.equal(await send(removed,path,unissued,unissued,second),false);
+      assert.equal(await send(away,path,unissued,unissued,second),false);
+    }
+    assert.equal(await markSessionEnded(unissued,{why:"stop"},{owner:P},t0),true);
+    assert.equal(await revertSessionEnded(unissued,"stop",t0),true);
+    assert.equal(await common("ended",second),true);
+    assert.equal(await common("exited",first),false);
+    assert.equal(await common("exited",second),true);
+    // 다시 전용 자격으로 열면 공용 로그인으로는 이번 번호를 알아도 닫을 수 없다.
+    const third=randomBytes(16).toString("hex"), fresh=await mintSessionHookToken(P,unissued);
+    reportAuth.set(sha(fresh),verified);
+    await start(third,false);
+    for (const path of ["exited","ended"]) {
+      assert.equal(await common(path,third),false);
+      assert.equal(await send(fresh,path,unissued,unissued,second),false);
+      assert.equal(await send(fresh,path,unissued,unissued,third),true);
+    }
+    // 자체 호스팅은 종료 훅만 있고 종료 규칙 런처가 없다. 내부 번호 때문에 고장 판정 대상이 되면 안 된다.
+    await retireSessionTokens(unissued);
+    const self=randomBytes(16).toString("hex");
+    await start(self,true,false);
+    assert.equal((await getSessionState(unissued)).end_note,null);
+    const snapshot=await sessionEndForRestore(unissued);
+    await start(randomBytes(16).toString("hex"));
+    assert.equal(await restoreSessionEndNote(unissued,snapshot),true,"재시작 실패 시 원래 실행의 내부 번호도 돌아온다");
+    assert.equal(await common("exited",third),false);
+    assert.equal(await common("exited"),false);
+    assert.equal(await common("exited",self),true);
+    assert.equal((await getSessionState(unissued)).end_note,null);
+  });
   // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
+  // 모두 같은 구성원(P)의 대화를 쓴다. 먼저 끝난 시험이 구성원으로 지우면 옆 시험의 행도 사라지므로, 그렇게 지우는 것은 clean에서만 한다.
   await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));
+  for (const t of alone) await run(t); // 웍스의 기본 담당이나 이 구성원의 훅 규칙을 바꾼다. 다른 시험의 대화도 그것을 따르므로 따로 돌린다.
 } catch (e) { failed++; console.error("not ok",e); }
 finally { for (const s of sockets) s.terminate(); await wait(200); await clean().catch(e=>console.error(e.message)); if (hook) await sql("DELETE FROM org_hook WHERE id='session-log-capture'"); server.close(); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);

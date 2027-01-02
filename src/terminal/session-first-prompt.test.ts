@@ -411,7 +411,7 @@ function heldWorld(id: string, screen: (ms: number) => string | null) {
     trustKeys: { down: async () => {}, enter: async () => {} },
   };
   const settle = async (done: () => boolean) => { for (let i = 0; i < 40_000 && !done(); i++) await new Promise((r) => setImmediate(r)); };
-  return { runtime, got, lost, at, settle, send: (text: string, paste = true) => sfp.sendWhenInputReady(id, text, paste, runtime) as Promise<string> };
+  return { runtime, got, lost, at, settle, send: (text: string, paste = true) => sfp.sendWhenInputReady(id, text, paste ? "claude" : "keys", runtime) as Promise<string> };
 }
 await ta("[H1·#6591] 입력창이 보이면 곧바로 친다(종전 그대로 · 기다림 0)", async () => {
   const w = heldWorld("h1", () => EMPTY_BOX);

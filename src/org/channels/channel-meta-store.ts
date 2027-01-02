@@ -13,6 +13,7 @@
 //   ② 정책 저장 — 사람이 켜고 끈 그 대화.
 //   ③ 집행 중 캐시 미스 — conversations.info 단건 조회(channel-resolver).
 //  어느 경로로도 못 알아낸 대화는 unknown 으로 남고, 기본값 규칙에 따라 **비공개처럼 막힌다**(fail-closed).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import type { ChannelMetaLike, ChannelType } from "./channel-guard.js";
 
@@ -67,7 +68,7 @@ export async function upsertChannelMeta(
     const id = sanitizeId(r.channel_id);
     const type = normalizeType(r.channel_type);
     if (!id || type === "unknown") continue;
-    await itemsPool.query(
+    await dataStores.connect(itemsPool).query(
       `INSERT INTO member_channel_meta(member_id, system, channel_id, channel_name, channel_type, peer_id, synced_at)
          VALUES ($1,$2,$3,$4,$5,$6, now())
        ON CONFLICT (tenant_id, member_id, system, channel_id) DO UPDATE

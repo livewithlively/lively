@@ -8,7 +8,7 @@
 //   ⑤ 처음 설 탭은 기억한 탭 → 무언가 든 첫 탭 → 'sess'. 열 때마다 자리가 바뀌지 않는다.
 //  배선(W*)은 «그 잣대를 화면이 실제로 쓴다» 와 «서버의 문이 열려 있다» 를 소스로 확인한다.
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_PROJECT_NAME } from "../public/app/lib/proj-none.js";
@@ -21,13 +21,13 @@ const ok = (cond, what) => { assert.ok(cond, what); pass++; };
 const eq = (got, want, what) => { assert.deepEqual(got, want, what); pass++; };
 
 const {
-  TRASH_TABS, isTrashTab, bucketOf, kindLabel, extLabel, srcItems, knowItems, auditProjItems, levelLabel,
+  TRASH_TABS, isTrashTab, bucketOf, kindLabel, extLabel, srcItems, knowItems, categoryItems, auditProjItems, levelLabel,
   groupByProject, matchesQuery, pickInitialTab, bundleOpen,
 } = await loadAppModule("apps/builtin/trash/ui/tabs.ts", { "@lively/shell": `export const NO_PROJECT_NAME = ${JSON.stringify(NO_PROJECT_NAME)}` });
 
 // ── 탭 (E1~E2) ─────────────────────────────────────────────────────────────
-eq(TRASH_TABS.map((t) => t.key), ["sess", "proj", "src", "know"], "E1 탭은 넷, 순서 = AI 세션 · 프로젝트 · 자료 · 지식");
-eq(TRASH_TABS.map((t) => t.label), ["AI 세션", "프로젝트", "자료", "지식"], "E1b 사람이 부른 이름 그대로");
+eq(TRASH_TABS.map((t) => t.key), ["sess", "proj", "src", "know", "category"], "E1 기존 네 탭 다음에 분류");
+eq(TRASH_TABS.map((t) => t.label), ["AI 세션", "프로젝트", "자료", "지식", "분류"], "E1b 사람이 부른 이름 그대로");
 ok(isTrashTab("src") && !isTrashTab("all") && !isTrashTab(null) && !isTrashTab("session"), "E2 「전체」 같은 섞인 탭은 없다");
 
 // ── 자료 (E3~E13) ──────────────────────────────────────────────────────────
@@ -41,6 +41,7 @@ const deleted = [
   D("project", "42", "2026-09-19T05:00:00Z", { level: "project" }),
   D("project", "43", "2026-09-17T05:00:00Z", { locked: true }),
   D("category", "9", "2026-09-19T05:00:00Z"),
+  D("category", "10", "2026-09-19T06:00:00Z", { locked: true }),
   D("source", "500", "2026-09-19T12:00:00Z", { kind: "transcript" }),
   D("source", "501", "2026-09-01T12:00:00Z", { kind: "weird_kind", locked: true }),
 ];
@@ -63,7 +64,8 @@ eq([kindLabel("slack"), kindLabel("minutes"), kindLabel("weird_kind"), kindLabel
 // ── 지식 · 옛 길 프로젝트 (E14~E17) ────────────────────────────────────────
 eq(knowItems(deleted).map((d) => d.key), ["k-new", "k-old"], "E14 ★지식 탭 = knowledge 만, 최근 순, 잠긴 줄 제외");
 eq(auditProjItems(deleted).map((d) => d.key), ["42", "41"], "E15 ★옛 길 프로젝트 = project 만(태스크 포함), 최근 순, 잠긴 줄 제외");
-ok(!knowItems(deleted).some((d) => d.entity !== "knowledge") && !auditProjItems(deleted).some((d) => d.entity !== "project"), "E16 카테고리는 어느 탭에도 안 선다(WIKI 휴지통의 몫)");
+ok(!knowItems(deleted).some((d) => d.entity !== "knowledge") && !auditProjItems(deleted).some((d) => d.entity !== "project"), "E16 분류는 지식과 프로젝트에 섞이지 않는다");
+eq(categoryItems(deleted).map(d => d.key), ["9"], "E16b 잠긴 분류는 분류 탭에서도 숨긴다");
 eq([levelLabel("task"), levelLabel("subtask"), levelLabel("project"), levelLabel(null)], ["태스크", "하위 태스크", "프로젝트", "프로젝트"], "E17 level 이 없는 옛 스냅샷은 프로젝트로 본다");
 
 // ── 세션 묶음 (E18~E20) ────────────────────────────────────────────────────
@@ -99,16 +101,32 @@ eq([bucketOf(at(20, 0), NOW), bucketOf(at(19, 23), NOW), bucketOf(at(14), NOW), 
 const trash = read("apps/builtin/trash/ui/app.ts");
 ok(/from '\.\/tabs\.js'/.test(trash) && /pickInitialTab\(savedTab\(\), counts\)/.test(trash), "W1 화면이 잣대를 쓴다 — 처음 설 탭");
 ok(/srcItems\(extras\.deleted, extras\.files\)/.test(trash) && /knowItems\(extras\.deleted\)/.test(trash) && /auditProjItems\(extras\.deleted\)/.test(trash), "W2 네 탭의 재료를 잣대로 가른다");
-ok(/role: 'tablist'/.test(trash) && /TRASH_TABS\.map/.test(trash) && !/chip\('all'/.test(trash), "W3 ★탭은 TRASH_TABS 에서 — 「전체」 칩이 없다");
-ok(/\/api\/ui\/deleted\?limit=500&entity=/.test(trash), "W4 ★종류마다 제 목록을 제 상한으로 — 한 목록 200건을 넷이 나눠 쓰지 않는다");
+ok(/role: 'tablist'/.test(trash) && /TRASH_TABS\.filter\(t => !tabs \|\| tabs\.includes\(t\.key\)\)\.map/.test(trash) && !/chip\('all'/.test(trash), "W3 앱별 허용 탭만 TRASH_TABS에서 선택한다");
+const sources = read("apps/builtin/trash/ui/sources.ts");
+ok(/from '\.\/sources\.js'/.test(trash) && /sources\.ensure\(/.test(trash), "W3b ★휴지통을 열고 갱신할 때 원본별 목록 조회를 요청한다");
+ok(/\/api\/ui\/deleted\?limit=500&entity=/.test(sources), "W4 ★종류마다 제 목록을 제 상한으로 — 한 목록 200건을 넷이 나눠 쓰지 않는다");
 //  파일 보관의 주소는 잣대가 고른다(3차 — 프로젝트 · 내 폴더 · 공유 폴더로 길이 갈렸다: tabs.ts fileTrashUrl, 값은 trash-routes.test.mjs R3~R5).
 ok(/fileTrashUrl\(it, op\)/.test(trash) && /fileOp\(it, 'restore'\)/.test(trash) && /fileOp\(it, 'purge'\)/.test(trash) && /\/api\/ui\/deleted\/restore/.test(trash) && /\/api\/ui\/deleted\/purge/.test(trash), "W5 자료의 두 출처가 각자 제 문으로 되살고 지워진다");
-ok(/\/api\/ui\/deleted\/snapshot\?entity=knowledge/.test(trash) && /renderMarkdown\(/.test(trash), "W6 지식 읽기 칸이 본문을 받아 그린다");
+const preview = read("web/deletion-preview.ts");
+ok(/\/api\/ui\/deleted\/snapshot\?/.test(preview) && /URLSearchParams\(\{ entity, key \}\)/.test(preview)
+  && /inspectDeletion\(cur\)/.test(trash) && /renderMarkdown\(/.test(trash), "W6 지식·분류 읽기 칸이 각 종류와 키로 본문을 받아 그린다");
 ok(/extrasFailed \? '목록을 불러오지 못했어요/.test(trash), "W7 못 받았으면 «불러오지 못했어요» — 빈 목록을 «없다» 로 단언하지 않는다");
-ok(/if \(p === 'trash'\) return \{ title: '휴지통', noAside: true \}/.test(read("web/v2/main.ts")), "W8 안 D 는 곁칸이 없다");
+ok(/if \(p === 'trash'\) return \{ title: '전체 휴지통', noAside: true \}/.test(read("web/v2/main.ts")), "W8 안 D 는 곁칸이 없다");
+//  앱마다 제 휴지통을 연다(#6933). 통합 주소를 직접 적거나 없는 자리(사이드바의 [휴지통])를 알려 주는 글이 다시 생기지 않게 화면 코드를 모두 본다.
+const uiFiles = ["web", "apps/builtin"].flatMap((dir) => readdirSync(new URL("../" + dir, import.meta.url), { recursive: true })
+  .map((f) => dir + "/" + String(f).replaceAll("\\", "/"))).filter((f) => f.endsWith(".ts") && !f.startsWith("apps/builtin/trash/"));
+const codeOf = (f) => read(f).split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join("\n");
+ok(uiFiles.length > 300, "W8b 화면 코드를 찾았다 " + uiFiles.length);
+eq(uiFiles.filter((f) => /(?:href:|hash =) '#\/trash'/.test(codeOf(f))), [], "W8c 앱 안의 링크는 통합 주소를 직접 적지 않는다(trashHref)");
+eq(uiFiles.filter((f) => /사이드바의 \[휴지통\]|(?<!브레인[\]’」] )휴지통\]?의 [\[‘「](?:자료|지식)[\]’」] 탭|휴지통 ▸/.test(codeOf(f))), [], "W8d 지운 파일의 안내는 컴퍼니 브레인 휴지통의 [자료] 탭을 말한다");
+ok(/\^#\\\/trash/.test(read("web/main.ts")) && /window\.parent\.location\.hash = to/.test(read("web/main.ts")), "W8e 액자 안의 휴지통 링크는 셸의 지금 탭에서 연다");
 
 const trashCap = read("src/capabilities/trash.ts");
-ok(/TRASH_ENTITIES = \["knowledge", "project", "category", "source"\]/.test(read("src/v6/trash-store.ts")) && /restoreSource\(before, writeCtx\)/.test(trashCap), "W9 ★자료가 휴지통 목록·복원 대상이다");
+ok(/TRASH_ENTITIES = \["knowledge", "project", "category", "source"\]/.test(read("src/v6/trash-store.ts"))
+  && /recoveries\[input.entity as TrashEntity\]\.restore\(before,\s*writeCtx\)/.test(trashCap)
+  && /source:\s*sourceTrash/.test(read("src/apps/recovery.ts"))
+  && /sourceTrash[\s\S]*?restoreSource\(before,\s*ctx\)/.test(read("src/apps/providers/company-brain/trash.ts")),
+  "W9 자료의 복원 요청은 컴퍼니 브레인이 등록한 원본 복원 절차를 따른다");
 ok(/name: "content_purge"[\s\S]*?mcp: false/.test(trashCap) && /name: "content_snapshot"[\s\S]*?mcp: false/.test(trashCap) && /완전 삭제는 사람\(웹\)만/.test(trashCap), "W10 파기·미리보기는 화면 전용 — 에이전트 표면에 세우지 않는다");
 const routes = read("src/project/project-routes.ts");
 ok(/countActiveLocalUnder\(root, rel\)/.test(routes) && /store\.move\(abs, heldAbs\)/.test(routes) && /stampTrashedLocalPath\(root, rel, stamp\)/.test(routes), "W11 ★파일 삭제 — 자료가 달린 경로는 지우지 않고 옮긴 뒤 도장을 찍는다");
@@ -121,7 +139,7 @@ ok(!/kept: \['작업 폴더의 파일·커밋은 그대로 남아요\.'\]/.test(
 const trashFn = trash.slice(trash.indexOf("export function renderTrash("));
 ok(trashFn.length > 1000 && !/\.replaceChildren\(/.test(trashFn) && /replaceKids\(read,/.test(trashFn), "W14 ★휴지통 화면은 replaceKids 로만 갈아 끼운다 — replaceChildren(null) 은 화면에 글자 «null» 을 찍는다(읽기 칸에서 실제로 찍혔다)");
 ok(/class: 'v2-trash-gh'/.test(trash) && !/\.v2-trash-grp \.gh\b/.test(read("apps/builtin/trash/ui/trash.css")), "W14b ★묶음 머리는 제 이름을 쓴다 — 「gh」 는 가이드 앱의 첫 화면(guide.css .gh, 세로 쌓기 · 여백 24px)과 겹쳐 아이콘 · 이름 · 개수가 세로로 섰다(#6920)");
-ok(/\.filter\(\(e\) => e\.entity === entity\)/.test(trash), "W15 ★받은 목록을 그 종류로 다시 거른다 — entity 필터를 모르는 옛 서버는 전부를 돌려줘 같은 줄이 세 벌씩 선다(실측: 지식 43 → 129)");
+ok(/\.filter\(row => row\?\.entity === name\)/.test(sources), "W15 ★받은 목록을 그 종류로 다시 거른다 — entity 필터를 모르는 옛 서버는 전부를 돌려줘 같은 줄이 세 벌씩 선다(실측: 지식 43 → 129)");
 
 //  ── 2차(라이브 실측 2026-09-20): 「자료 500」 — 8/31 일괄 정리된 수집 자료 1,989건이 사람이 지운 파일 11건을 덮었다 ──
 const store = read("src/v6/trash-store.ts");

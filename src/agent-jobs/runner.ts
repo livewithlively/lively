@@ -18,6 +18,7 @@
 //  판은 작업 AI 와 같은 uid 로 돈다 — 작업 AI 가 판의 보고를 흉내 낼 수 있다(제 작업의 결과를 제가 적는 것이라 새 권한은 아니다).
 //  그래서 게이트웨이는 보고를 칸마다 거르고 자른다(plan.parseRunnerReport) · 콜백은 그 작업 하나만 연다(비밀) · 끝난 작업엔 410.
 
+import { MODEL_LINE_JS, MODEL_LIST } from "../node/model-line.js";
 import { CARRY_ON, RENEW_BEFORE_MS, REVIVE_MS } from "./pane-terms.js";
 
 /** 컨테이너 안에서 게이트웨이에 닿는 주소(세션 루프백 — tenant-image/session-loopback.cjs 가 127.0.0.1·::1 둘 다 듣는다). */
@@ -92,7 +93,7 @@ export const BOOT_SOURCE = [
  *    로그인 파일을 읽을 수 있다 — 그래서 갱신 자격은 싣지 않고 곧 끝나는 접근 토큰만 둔다(job-bridge.ts codexScheduleEnv).
  */
 export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
-  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-6.2-sol",
+  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-sol",
     ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
 }
 
@@ -247,12 +248,14 @@ if (process.env.${JOB_HARNESS_ENV} && argv[0] === "claude") argv.splice(0, 1, ..
 if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과 같은 node 로 부른다(run-hook-call) — PATH 에 node 가 없는 컴퓨터에서 막는 훅이 소리 없이 꺼지지 않게
 // 모델 계정의 토큰은 env 로 물려주지 않는다 — 하네스가 띄우는 셸은 같은 사용자라 프로세스 목록 · /proc 로 하네스의 env 를 읽을 수 있다. 하네스에게만 닿는 파일 번호로 한 번 넘긴다.
 //  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
+//  윈도우의 하네스는 파일 번호로 받지 못한다 — «Not logged in» 으로 끝나, 멀쩡한 계정이 로그인 거절로 적힌다. 거기서만 환경으로 준다.
+//   실측 2026-12-29: 하네스가 띄우는 것에는 그 토큰을 물려주지 않는다 — 셸(윈도우 2.1.356 · 리눅스 2.1.358), MCP 서버와 훅(리눅스 2.1.358). 윈도우의 MCP 서버와 훅은 재지 않았다.
 const TOKEN_FD = 4;
-const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null;
+const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null, byFd = !!seatToken && process.platform !== "win32";
 // 그 토큰이 끝나는 때(ms · 모르거나 오래가는 토큰이면 0) — 입력을 열어 둔 작업은 끝나기 조금 전에 새 토큰을 받아 바꿔 넣는다(renewal).
 let tokenUntil = Number(env.${TOKEN_UNTIL_ENV}) || 0;
 delete env.${TOKEN_UNTIL_ENV}; if (J.env) delete J.env.${TOKEN_UNTIL_ENV};
-if (seatToken) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
+if (byFd) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
 delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV}; delete env.${JOB_HARNESS_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
 let cfgDir = null;
@@ -307,10 +310,12 @@ if (J.codex) {
     if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
     lay(cfgDir, {path:"config.toml", text:config.join("\n") + "\n"}, 0o600);
     lay(cfgDir, {path:"auth.json", text:auth}, 0o600);
-    model = argv[argv.indexOf("--model") + 1] || null;
   } catch (_) { setupError = "코덱스의 실행 계정과 도구를 준비하지 못했습니다"; }
   delete env.LVLY_JOB_CODEX_AUTH;
   if (J.env) delete J.env.LVLY_JOB_CODEX_AUTH;
+  // 모델은 띄우기 직전에 이 자리의 코덱스에게 물어 정한다(node/model-line.ts).
+  const at = argv.indexOf("--model"), m = ${MODEL_LINE_JS};
+  if (at > 0 && !setupError) { model = m.newestModel(argv[at + 1], m.listModels(cp, [argv[0]], ${JSON.stringify(MODEL_LIST.codex)}, { cwd: J.cwd, env })) || null; argv.splice(at, 2, ...(model ? ["--model", model] : [])); }
 }
 if (J.computer && !process.env.${JOB_DIR_ENV} && Array.isArray(J.home)) for (const f of J.home) if (f && safeRel(f.path)) lay(os.homedir(), { path: f.path, text: String(f.text).replaceAll("{{HOME}}", os.homedir()) }, f.mode === 0o644 ? 0o644 : 0o600);
 // 하네스가 대화를 두는 폴더 이름 — 작업 폴더의 글자 · 숫자 밖을 - 로 바꾼 것. 앞 구간과 작업 폴더가 다르면(빈 홈으로 바뀌었다) 되돌린 대화를 지금 폴더의 이름으로 옮겨 놓는다.
@@ -659,9 +664,9 @@ const start = () => {
     if (over) throw Error("그 사이 끝난 작업입니다");
     if (J.prompt !== asked0) fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
     const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
-    if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
+    if (byFd) { stdio.push("ignore"); stdio.push("pipe"); }
     child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio, detached: GROUP, windowsHide: true });
-    if (seatToken) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
+    if (byFd) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
   } catch (e) {
     errTail = "spawn: " + (e && e.message);
   }
@@ -804,7 +809,9 @@ export const TOOL_SEARCH_MIN = 100;
 export const COMPUTER_DENIED: readonly string[] = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification", "SendMessage", "ListAgents",
   "EnterWorktree", "ExitWorktree", "ReportFindings", "SendToProject", "SendToProjectContext"];
 export function claudeJobArgv(o: {
-  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
+  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean;
+  /** 웍스 안내만 추가할 때는 기존 작업 폴더의 설정 출처를 바꾸지 않는다. */
+  guideOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
   /**
    * #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 열고, 배정된 훅(hooks — settings 의 hooks 칸)을 돌린다.
    *  하네스가 설정 파일을 하나도 읽지 않는다(`--setting-sources ""`). 셸이 있는 실행은 설정 파일을 고칠 수 있고, 하네스는 고친 것을 도는 중에도 따른다.
@@ -826,7 +833,7 @@ export function claudeJobArgv(o: {
     ...(o.computer ? ["--disallowedTools", COMPUTER_DENIED.join(",")] : o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
-    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
+    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : (o.system && !o.guideOnly) || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),

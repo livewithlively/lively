@@ -23,6 +23,7 @@
 //   다른 포트에 띄운 페이지가 그 이름의 쿠키를 심을 수 있다(서버가 준 값을 curl 로 받아 심을 수도 있다). 그래서 쿠키로 돌아온 길도 [계속] 을 거친다 —
 //   코드가 나가는 곳은 사람 브라우저의 세션 쿠키를 실은 같은 출처 POST 하나뿐이다.
 //  ⚠ 매니지드(LIVELY_LOGIN_REDIRECT_URL — 계정이 컨트롤플레인에 있다)에서는 열지 않는다(404) — 앱은 계정 서버로 넘겨받는다.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import express from "express";
 import type pg from "pg";
@@ -154,7 +155,7 @@ export const DESKTOP_LOGIN_CONFIRM_CSP =
 export async function issueDesktopCode(memberId: string, challenge: string, db: Db = itemsPool): Promise<string> {
   const code = crypto.randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + DESKTOP_CODE_TTL_MS);
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO pending_desktop_login(code_hash, member_id, challenge, expires_at) VALUES($1,$2,$3,$4)`,
     [sha256(code), memberId, challenge, expiresAt.toISOString()],
   );
@@ -169,8 +170,8 @@ export async function issueDesktopCode(memberId: string, challenge: string, db: 
  */
 export async function exchangeDesktopCode(code: string, verifier: string, meta?: { ip?: string | null }, db: Db = itemsPool): Promise<{ memberId: string } | null> {
   if (!CODE_RE.test(String(code ?? "")) || !VERIFIER_RE.test(String(verifier ?? ""))) return null;
-  try { await db.query(`DELETE FROM pending_desktop_login WHERE expires_at < now() - interval '1 hour'`); } catch { /* 정리 실패는 교환과 무관 */ }
-  const r = await db.query(
+  try { await dataStores.auth(db).query(`DELETE FROM pending_desktop_login WHERE expires_at < now() - interval '1 hour'`); } catch { /* 정리 실패는 교환과 무관 */ }
+  const r = await dataStores.auth(db).query(
     `UPDATE pending_desktop_login SET used_at=now()
       WHERE code_hash=$1 AND challenge=$2 AND used_at IS NULL AND expires_at > now()
       RETURNING member_id`,

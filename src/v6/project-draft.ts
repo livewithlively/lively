@@ -21,6 +21,7 @@
 //  ② sweepDraftReleases 가 같은 조건을 SQL 한 벌로 훑어 놓친 것을 줍는다(부팅 때 · 이 기능 이전에 쌓인 초안).
 //   둘의 조건이 갈리지 않게 «남긴 것» 의 목록은 이 파일 머리말이 정본이다 — 한쪽을 고치면 다른 쪽도 고친다.
 //  한 번 풀린 초안은 다시 초안이 되지 않는다(되돌리는 길이 없다 — project-store.updateProject).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
 import { invalidateVisibilityCache } from "./visibility.js";
@@ -39,7 +40,7 @@ export async function releaseProjectDraft(rowId: number, reason: DraftReleaseRea
   const id = Number(rowId);
   if (!Number.isInteger(id) || id <= 0) return null;
   try {
-    const rows = await q(itemsPool, `
+    const rows = await q(dataStores.projects(itemsPool), `
       UPDATE project r SET draft = false, updated_at = now()
        WHERE r.level = 'project' AND r.draft
          AND r.id = (SELECT CASE WHEN p.level = 'project' THEN p.id
@@ -109,7 +110,7 @@ export async function substantiveDraftIds(): Promise<number[]> {
  *   여기서 세지 않는다 — 이름 고치기는 «남긴 것» 이 아니다.
  */
 export async function sweepDraftReleases(db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> } = itemsPool): Promise<number> {
-  const r = await db.query(`
+  const r = await dataStores.projects(db).query(`
     UPDATE project p SET draft = false
       FROM (${SUBSTANTIVE_DRAFTS_SQL}) hit
      WHERE p.id = hit.root AND p.level = 'project' AND p.draft

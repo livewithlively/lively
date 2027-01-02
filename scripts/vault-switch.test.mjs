@@ -1,7 +1,7 @@
-// 암호 관리의 워크스페이스 스위치(#5918, #6283). 기본은 켜짐이고, 관리자가 끄면 앱 · 주소 · AI 도구가 모두 닫힌다.
+// 암호 관리의 웍스 설정(#5918, #6283)은 유지한다. 등록부에서 선택 앱 사용을 꺼 둔 웍스에도 암호 관리 기능을 열지 않는다.
 //
 //  사양 엣지 표 — 행마다 시험이 있다
-//   S1  새 워크스페이스(값을 정한 적 없음) → 켜짐 · S2a 저장 값이 있으면 그 값을 사용 · S2b 칸/표가 없는 옛 DB → 꺼짐(오류 아님)
+//   S1  기존 스위치의 기본값은 켜짐이다. 실제 사용은 앱도 켜져 있어야 한다. S2a 저장 값을 사용한다. S2b 칸·표가 없는 옛 DB에서는 꺼짐이다.
 //   S2c 그 밖의 읽기 실패 → 주소 · 도구는 실패로 답하고, 보여 주기만 하는 자리는 꺼짐으로 접는다
 //   S3 · S4 · S5 주소 · AI 도구 · 스위치 바꾸기는 apps/builtin/passwords/server/switch.test.ts 가 실제로 불러 본다. 여기는 S5 의 권한표만
 //   S6  내 정보: 로그인 전 false · 읽기 실패 false · true 면 true
@@ -28,6 +28,7 @@ const EN = code(read("src/vault/enabled.ts"));
 const PERM = code(read("src/capabilities/permission-map.ts"));
 const WHO = code(read("src/capabilities/whoami.ts"));
 const SEED = code(read("src/apps/seed.ts"));
+const SWITCHES = code(read("src/apps/builtin-switches.ts"));
 const APPS = code(read("web/v2/apps.ts"));
 const MAIN = code(read("web/v2/main.ts"));
 const PW = code(read("apps/builtin/passwords/ui/app.ts"));
@@ -36,23 +37,29 @@ const PKG = (() => { try { return JSON.parse(read("apps/builtin/passwords/lively
 
 // ── 서버 ─────────────────────────────────────────────────────────────────
 // S1
-ok(/ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT true;/.test(SCHEMA), "S1 새 워크스페이스는 켜짐이다(org_runtime_config.vault 기본 true)");
+ok(/ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT true;/.test(SCHEMA), "S1 기존 웍스 스위치의 기본값을 보존한다(org_runtime_config.vault 기본 true)");
 
 // S2
 const enabledFn = (EN.match(/export async function vaultEnabled\(\)[\s\S]*?\n\}/) || [""])[0];
 ok(/SELECT vault FROM org_runtime_config WHERE id = 1/.test(enabledFn) && /r\.rows\.length === 0 \|\| r\.rows\[0\]\.vault === true;/.test(enabledFn), "S2a 설정 행이 없으면 켜짐이고, 행이 있으면 저장 값을 쓴다", enabledFn.slice(0, 200));
 ok(/new Set\(\["42703", "42P01"\]\)/.test(EN) && /if \(NOT_INSTALLED\.has\([^\n]*\)\) return false;\s*throw e;/.test(enabledFn), "S2b 칸 · 표가 없는 옛 DB 는 꺼짐 · S2c 그 밖의 읽기 실패는 던진다", enabledFn.slice(-160));
-ok(/export const vaultEnabledSafe = \(\): Promise<boolean> => vaultEnabled\(\)\.catch\(\(\) => false\);/.test(EN), "S2c 보여 주기만 하는 자리의 읽기는 실패를 꺼짐으로 접는다");
+const available = (EN.match(/export async function vaultAvailable\(\)[\s\S]*?\n\}/) || [""])[0];
+ok(/if \(!await vaultEnabled\(\)\) return false;/.test(available) && /return appIsOn\(VAULT_APP_ID\);/.test(available),
+  "S2c 웍스 스위치와 앱 등록부가 모두 허용해야 암호 관리가 열린다");
+ok(/export const vaultEnabledSafe = \(\): Promise<boolean> => vaultAvailable\(\)\.catch\(\(\) => false\);/.test(EN),
+  "S2c 보여 주기만 하는 자리에서는 두 설정 중 하나라도 읽지 못하면 꺼진 것으로 표시한다");
 
 // S5
 ok(/"org_vault_set"/.test((PERM.match(/admin: \[[\s\S]*?\],/) || [""])[0]), "S5 권한표의 admin 에 있다");
 
 // S6
-ok(/vaultEnabledSafe\(\),/.test(WHO) && /vault: vaultOn === true,/.test(WHO), "S6 내 정보의 vault 는 Safe 읽기의 === true 다(읽기 실패 = false)");
-ok(/: \[\[\], null, null, null, \{ firstRun: false, pending: false, lockSession: null \}, false, false(?:, false)*\];/.test(WHO), "S6 로그인 전(구성원 없음)에는 false 다");   // #6107 — 뒤에 스위치(관리자 세션의 바로 확정)가 더 붙어도 모두 false
+ok(/vaultEnabledSafe\(\),/.test(WHO) && WHO.includes('vault: products?.find(entry => entry.id === "browser")?.modules.passwords ?? (vaultOn === true),'), "S6 브라우저와 암호 설정을 함께 확인하고, 목록이 없으면 안전한 읽기 결과만 쓴다");
+ok(/: \[\[\], null, null, null, \{ firstRun: false, pending: false, lockSession: null \}, false, false, false, false, null, true\];/.test(WHO), "S6 로그인 전에는 암호가 꺼져 있고 앱 목록을 보내지 않는다");
 
 // S7
-ok(/\[VAULT_APP_ID\]: vaultEnabled/.test((SEED.match(/const GATED_BUILTIN_APPS[^\n]*/) || [""])[0]), "S7 「암호 관리」 빌트인 앱은 스위치가 켜진 워크스페이스에만 새로 깔린다");
+ok(/\[VAULT_APP_ID, vaultEnabled\]/.test(SWITCHES) && /return switches\.get\(id\)\?\.\(\) \?\? true;/.test(SWITCHES)
+  && /if \(!await \(deps\.builtinAppOn \?\? builtinAppOn\)\(id\)\)/.test(SEED),
+  "S7 암호 관리 앱을 처음 설치할 때는 웍스 설정을 확인한다");
 ok(/export const VAULT_APP_ID = "passwords";/.test(EN) && PKG.id === "passwords", "S7 스위치의 앱 id 가 패키지의 id 와 같다", PKG.id);
 
 // ── 화면 ─────────────────────────────────────────────────────────────────
@@ -77,19 +84,20 @@ if (G && ST) {
 
 // W2
 const branch = (MAIN.match(/else if \(page === 'passwords'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
-const gatedBlk = (branch.match(/if \(featureOn\('vault'\)\) \{[\s\S]*?\n {6}\}/) || [""])[0];
+const gatedBlk = (branch.match(/if \(featureOn\('vault'\)\) void noteInstalledAppOpened\('browser'\);/) || [""])[0];
 const outside = branch.replace(gatedBlk, "");
-ok(!!branch && /noteAppUse\('passwords'\)/.test(gatedBlk) && /ensureSingletonAppInstance\('passwords'/.test(gatedBlk) && !/noteAppUse\(/.test(outside) && !/ensureSingletonAppInstance/.test(outside),
+ok(!!branch && !!gatedBlk && /browserSurface\(\{ url: '', passwordRoute: tab\.route \}\)/.test(branch) &&
+  !/noteAppUse\(|noteInstalledAppOpened\(/.test(outside) && !/ensureSingletonAppInstance/.test(branch),
   "W2 꺼진 채 주소로 들어오면 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다(라우터)", branch.slice(0, 160));
 
 // W3
 const render = (PW.match(/export async function renderPasswords[\s\S]*?\n\}/) || [""])[0];
-const pwOff = render.indexOf("if (!featureOn('vault'))"), firstLoad = render.indexOf("vapi(");
+const pwOff = render.indexOf("if (!featureOn('vault') || !productOn(state.me, 'passwords'))"), firstLoad = render.indexOf("vapi(");
 const pwOffBlk = pwOff >= 0 && firstLoad > pwOff ? render.slice(pwOff, firstLoad) : "";
 ok(pwOff > 0 && firstLoad > pwOff && /return;/.test(pwOffBlk) && /켜져 있지 않습니다/.test(pwOffBlk) && !/api\(|vapi\(/.test(pwOffBlk), "W3 꺼진 채 들어오면 칸을 부르기 전에 «켜져 있지 않다» 를 보이고 끝낸다", [pwOff, firstLoad]);
 
 // W4
-ok(/if \(featureOn\('vault'\)\) kids\.push\([^\n]*name: '사이트 로그인'[^\n]*goTo\('#\/passwords'\)/.test(ME) && (ME.match(/#\/passwords/g) || []).length === 1, "W4 [나] 창의 사이트 로그인 줄은 켜졌을 때만 선다");
+ok(/if \(featureOn\('vault'\) && productOn\(state\.me, 'passwords'\)\) kids\.push\([^\n]*name: '암호 관리'[^\n]*goTo\('#\/passwords'\)/.test(ME) && (ME.match(/#\/passwords/g) || []).length === 1, "W4 [나] 창의 암호 관리 줄은 브라우저와 암호 관리가 허용된 때만 선다");
 
 // W5
 const AS = code(read("apps/builtin/passwords/ui/autosave.ts"));

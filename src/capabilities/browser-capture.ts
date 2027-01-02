@@ -146,7 +146,7 @@ export const REAL_DEPS: CaptureDeps = {
   },
   saveOrgBridgeToken: async (actor, i, ctx) => {
     const [{ setMemberSecret, GATEWAY_OWNER }, { secretsEnabled }] = await Promise.all([import("../org/credentials/member-secret-store.js"), import("../org/credentials/secret-box.js")]);
-    if (!secretsEnabled()) throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
+    if (!secretsEnabled()) throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
     const out = await setMemberSecret(GATEWAY_OWNER, i.kind, i.scope_key, { secret: i.secret, meta: { via: "team_onboarding" }, label: "팀 랜딩 온보딩 — 슬랙 다리" }, actor);
     //  누가 · 언제 · 어느 칸에 넣었나를 남긴다 — 값은 싣지 않는다(칸 이름만).
     const { audit } = await import("../org/store/audit.js");

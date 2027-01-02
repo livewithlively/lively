@@ -267,6 +267,11 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 
 .v2-rail.closed .v2-rail-it { flex-direction: column; gap: 3px; width: calc(100% - 12px); margin: 2px 6px; padding: 6px 2px 5px; }
 .v2-rail.closed .v2-rail-t { width: 100%; flex: none; font-size: 11.5px; font-weight: 700; color: var(--rail-fg); text-align: center; }
+.v2-rail.closed .v2-rail-it:is([data-app="knowledge"], [data-app="i:browser"]) .v2-rail-t {
+  white-space: normal;
+  word-break: keep-all;
+  line-height: 1.2;
+}
 .v2-rail.closed .v2-rail-it.on .v2-rail-t { color: var(--rail-fg-on); }
 .v2-rail.closed .v2-rail-it:hover .v2-rail-t { color: var(--rail-fg-on); }
 .v2-rail.closed .v2-rail-ic { width: 24px; height: 24px; }
@@ -954,13 +959,25 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
   .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more { display: block; }
   .v2-home-cards .v2-pg--pins .v2-app-inst--has-menu .v2-app-inst-st { visibility: hidden; }
   /* #6692 프로젝트별 축 — 더보기는 늘 선다. 고정한 줄만 압정이 상태점 칸으로 오고(점은 물러난다), 고정 안 한 줄은 점이 그대로다
-     (고정 안 된 압정은 터치에서 띄우지 않는다 — 50-mobile 과 같은 규율, 고정은 길게 눌러 뜨는 메뉴). */
+     (고정 안 된 압정은 터치에서 띄우지 않는다 — 50-mobile 과 같은 규율, 고정은 ⋯ 와 길게 눌러 뜨는 메뉴). */
   .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu .v2-app-inst-pin.on { grid-column: -3; }
   .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu .v2-app-inst-more { display: block; }
   .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu:has(.v2-app-inst-pin.on) .v2-app-inst-st { visibility: hidden; }
   /*  지금 연 줄(.on)은 위 «점을 도로 세운다» 규칙(.on:not(:hover):not(:focus-within))이 더 세다 — 그 줄도 압정이 점 칸이라 점이 압정 위에 겹친다. 한 단 더 세게 누른다. */
   .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu.on:has(.v2-app-inst-pin.on):not(:hover):not(:focus-within) .v2-app-inst-st { visibility: hidden; }
   .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu:not(:focus-within) .v2-app-inst-pin:not(.on) { display: none; }
+}
+/* 손가락 기기의 ⋯ (#7088) — 작은 메뉴(완료 · 휴지통)에는 고정이 없고, 그 메뉴를 열 때만 뜨던 압정은 누르는 순간 사라졌다.
+   세션별 목록의 줄과 같은 단추(.v2-app-inst-dots)가 길게 누를 때와 같은 메뉴를 연다. 자리와 크기는 종전 ⋯ 그대로고 누르는 면만 줄 높이까지 넓다. */
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .v2-home-cards .v2-pg .v2-app-inst.v2-app-inst--has-menu > .v2-app-inst-more { display: none; }
+  .v2-home-cards .v2-pg .v2-app-inst.v2-app-inst--has-menu > .v2-app-inst-pin:not(.on) { display: none; }
+  .v2-home-cards .v2-pg .v2-app-inst.v2-app-inst--has-menu:not(:has(> .v2-app-inst-pin.on)) > .v2-app-inst-st { visibility: visible; }
+  .v2-home-cards .v2-pg .v2-app-inst--has-menu > .v2-app-inst-dots { position: relative; top: auto; right: auto; grid-column: -2; grid-row: 1; justify-self: center; align-self: center; width: 22px; height: 22px; margin: 0; }
+  .v2-home-cards .v2-pg .v2-app-inst--has-menu > .v2-app-inst-dots::after { content: ""; position: absolute; inset: -5px -9px; }
+  /* 「고정」 카드(두 줄) — 압정과 ⋯ 를 아래 카드의 ⋯ 와 같은 세로선 · 같은 높이(줄 가운데)에 세운다. */
+  .v2-home-cards .v2-pg.v2-pg--pins .v2-app-inst.v2-app-inst--has-menu { padding-right: 11px; }
+  .v2-home-cards .v2-pg--pins .v2-app-inst.v2-app-inst--has-menu > :is(.v2-app-inst-pin.on, .v2-app-inst-dots) { grid-row: 1 / span 2; }
 }
 /* 손가락 태블릿 — 머리 압정의 누르는 면은 종전처럼 28px(51-tablet). 가운데는 같은 세로선에 둔다(13+11 = 10+14 · 39+11 = 36+14). */
 @media (pointer: coarse) and (min-width: 641px) {

@@ -13,6 +13,7 @@
 //  · **스탬핑은 INSERT 에만.** 재싱크(UPDATE)로 덮으면 사람이 손으로 조정한 공개범위가 매 동기화마다 되돌아간다.
 //  · 정책 조회 실패는 **유예 후 fail-closed** — 유출은 못 되돌리고 과차단은 되돌릴 수 있다(backfill 로 정정 가능).
 //    단 캐시된 값이 있으면 그걸 쓴다(순간 장애로 수천 건이 잠기는 걸 막는다 — hiddenProjects 와 같은 유예 패턴).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { axisOn } from "./visibility-axes.js";
@@ -130,10 +131,10 @@ export async function applyVisibility(
   client: Pick<pg.PoolClient, "query">, sourceId: number,
   members: Array<{ subject_kind: "member" | "team"; member_id: string }>,
 ): Promise<void> {
-  await client.query(`UPDATE source SET visibility='members' WHERE id=$1`, [sourceId]);
-  await client.query(`DELETE FROM source_member WHERE source_id=$1`, [sourceId]);
+  await dataStores.brain(client).query(`UPDATE source SET visibility='members' WHERE id=$1`, [sourceId]);
+  await dataStores.brain(client).query(`DELETE FROM source_member WHERE source_id=$1`, [sourceId]);
   if (!members.length) return;
-  await client.query(
+  await dataStores.brain(client).query(
     `INSERT INTO source_member(source_id, subject_kind, member_id)
      SELECT $1, k, m FROM unnest($2::text[], $3::text[]) AS t(k, m)
      ON CONFLICT DO NOTHING`,

@@ -54,6 +54,8 @@ const db = { inserted: [] as string[], queue: [] as Array<Record<string, unknown
   if (/UPDATE org_session_outbox/.test(sql)) db.marks.push(params);
   return { rows: [], rowCount: 0 };
 };
+//  큐에 넣기는 담당 변경과 겹치지 않게 트랜잭션 안에서 한다(acceptPrompt). 담당을 바꾸는 중인 대화는 없다.
+(itemsPool as unknown as { connect: unknown }).connect = async () => ({ query: (itemsPool as unknown as { query: unknown }).query, release() {} });
 function set(harness: string, stamp: string): void {
   writeFileSync(HARNESS, harness); writeFileSync(STAMP, stamp); writeFileSync(LOG, "");
   db.inserted = []; db.queue = []; db.marks = [];

@@ -1,5 +1,6 @@
 // #6704. 사람 세션(box-)을 한 자리에서 다른 자리로 옮기는 실제 절차. 이동의 순서와 실행권은 turn-transfer와 장부가 정한다.
 // 중앙과 노드는 같은 연산(exec@1)을 가진 «자리»로만 보인다. 대화와 파일은 언제나 중앙에 먼저 확정하고, 새 자리는 중앙에서 받는다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
@@ -7,7 +8,7 @@ import type { CreateInput } from "../terminal/catalog.js";
 import { carriedClaudeModel } from "../terminal/model-use-observer.js";
 import { readTalk, TALK_MAX, type Talk } from "./talk-log.js";
 import { appendSessionLog, moveSessionLogKey, sessionLogWatermark } from "../v6/session-log-store.js";
-import { captureConfirmed, logPlace, type Before, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { captureConfirmed, logPlace, NO_FILES, type Before, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256, stoppedIn, unansweredIn, unfinishedIn, waitingIn, type StopMark } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
@@ -82,8 +83,7 @@ interface Ahead { from:number; upto:number; data:Buffer; late():void }
 
 // 사람이 열었거나 자동화가 일반 생성 경로로 연 대화만 옮긴다. 상시·앱·위탁·로그인·수집은 각자의 관리자가 자리를 정한다.
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
-/** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
-export const NO_FILES=sha256("lively:no-files");
+export { NO_FILES };
 const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024, UNREAD_TAIL=2*1024*1024;
 /** 도구의 결과가 적히기를 기다리는 때와, 함께 부른 나머지가 끝나기를 기다리는 때. 한 번에 읽어 볼 만큼. */
 const RESULT_MS=3_000, REST_MS=1_000, AHEAD_MAX=32*1024*1024;
@@ -99,7 +99,7 @@ const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 export const portableRoot=(row:Pick<BoxRow,"folder">)=>row.folder ? {rootKey:"shared",subpath:row.folder} : null;
 
 /** 세션에 안내를 넣는다. 밀린 말이 있으면 그보다 먼저 닿는다. */
-export const tell=(c:Pick<typeof itemsPool,"query">,session:string,text:string)=>c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
+export const tell=(c:Pick<typeof itemsPool,"query">,session:string,text:string)=>dataStores.agents(c).query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
   SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
     ELSE MIN(seq) FILTER (WHERE status='queued')-1 END,$2,false,'prompt' FROM org_session_outbox WHERE session_id=$1`,[session,text]);
 
@@ -110,7 +110,7 @@ export function boxDriver(d:BoxDeps) {
   const talkMax=()=>d.talkMax ?? TALK_MAX;
   const sleep=d.sleep ?? ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms)));
   /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 옮겨도 되는지는 이것으로 정하지 않는다. */
-  const note=(move:string,patch:Record<string,unknown>)=>itemsPool.query(
+  const note=(move:string,patch:Record<string,unknown>)=>dataStores.runtime(itemsPool).query(
     "UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||$2::jsonb WHERE move_id=$1",[move,JSON.stringify(patch)]).catch(()=>undefined);
   const ref=(a:Attempt)=>({session:a.run,run:a.run,attempt:a.attempt,owner:a.identity});
   const where=async(row:BoxRow,a:Attempt)=>({...ref(a),harness:row.harness,conversation:row.conversation,dir:row.dir??"",
@@ -166,8 +166,8 @@ export function boxDriver(d:BoxDeps) {
     // 앞부분이 다르다. 원문이 다시 쓰였거나 다른 자리에서 갈라진 기록이다. 지우지 않고 따로 남긴 뒤 원문으로 다시 채운다.
     const aside="replaced:"+a.run+":"+key;
     await withTx(async c=>{
-      for (const t of ["session_log_chunk","session_log"]) await c.query(`DELETE FROM ${t} WHERE node_id=$1 AND session_id=$2`,[aside,id]);
-      for (const t of ["session_log_chunk","session_log"]) await c.query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id=$3`,[aside,key,id]);
+      for (const t of ["session_log_chunk","session_log"]) await dataStores.agents(c).query(`DELETE FROM ${t} WHERE node_id=$1 AND session_id=$2`,[aside,id]);
+      for (const t of ["session_log_chunk","session_log"]) await dataStores.agents(c).query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id=$3`,[aside,key,id]);
     });
     await pull(seat,at,"transcript",0,want.bytes,put);
     if (!await same()) throw new Hold("log-mismatch");
@@ -362,7 +362,8 @@ export function boxDriver(d:BoxDeps) {
       const base={...ref(to),user:made.user,harness:row.harness,conversation:turn.conversation,rootKey:made.input.rootKey,subpath:made.input.subpath,
         hostProfile:made.hostProfile,firstLine:first};
       await stage(seat,base,"transcript",turn.transcript);
-      const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
+      const kept=m.lost && typeof m.lost.confirmed!=="number" ? null :
+        m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
       for (const f of kept?.side??[]) {
         const data=await sideBytes(m,kept!,f);
         await stage(seat,base,"side/"+f.name,{bytes:data.length,sha256:f.sha256,read:async (x,y)=>data.subarray(x,y)});
@@ -377,7 +378,7 @@ export function boxDriver(d:BoxDeps) {
       d.arriving(to.place,to.run);
       // 사람이 고른 대로 옮긴 것이 아니면 AI에게 할 말이 따라간다(transfer-texts). 줄여서 열지 묻는 창이 뜨면 그 말이 사람을 기다리느라 들어가지 못한다.
       const asIs=!!m.lost || !!m.redirected || !m.request.chosen;
-      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(asIs ? {resumeAsIs:true} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
+      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(asIs ? {resumeAsIs:true} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {reportAttempt:to.attempt})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.bytes,sha256:turn.transcript.sha256}},90_000);
       // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
       if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);
@@ -563,13 +564,13 @@ export function boxDriver(d:BoxDeps) {
       await d.letGo(m.to);
       // 이어 갈 말은 한 번만 넣는다. 표시와 넣기를 한 트랜잭션에서 한다.
       await withTx(async c=>{
-        if (!await one(c,`UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{"told":true,"held":null}'::jsonb
+        if (!await one(dataStores.runtime(c),`UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{"told":true,"held":null}'::jsonb
           WHERE move_id=$1 AND NOT COALESCE(note,'{}'::jsonb) ? 'told' RETURNING id`,[m.id])) return;
         // 사람이 멈춘 턴의 말은 다시 전하지 않는다.
         const given="session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[]))";
         const which=[m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[],m.lost?.dropped??[]];
         const dropped=m.lost?.dropped ? Number((await one(c,`SELECT count(*) AS n FROM org_session_outbox WHERE ${given} AND id=ANY($4::bigint[])`,which))?.n) : 0;
-        const replay=m.lost ? await q(c,`UPDATE org_session_outbox SET status='queued',attempts=0,last_error=NULL,delivered_at=NULL,updated_at=now()
+        const replay=m.lost ? await q(dataStores.agents(c),`UPDATE org_session_outbox SET status='queued',attempts=0,last_error=NULL,delivered_at=NULL,updated_at=now()
           WHERE ${given} AND NOT id=ANY($4::bigint[]) RETURNING id`,which) : [];
         const queued=Number((await one(c,"SELECT count(*) AS n FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[m.from.run]))?.n);
         const said=text({replay:replay.length,queued,dropped});

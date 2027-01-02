@@ -12,6 +12,7 @@
 //  «터미널은 Nord 인데 대화는 엉뚱한 색» 이 되므로 scripts/term-prefs-parity.test.mjs 가 터미널 모듈의 실제 값과 맞대어 잠근다.
 //  순수 함수 — DOM·localStorage 를 직접 만지지 않는다(읽은 글자를 받아 해석만 한다).
 
+import { sessionFontSize } from '../standalone/session-font.js';
 import { codexTheme } from '../standalone/codex-theme.js';
 
 /** 터미널이 설정을 두는 자리 — web/standalone/terminal.ts 의 PREFS_KEY 와 같은 글자. */
@@ -82,22 +83,20 @@ const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.m
 
 /**
  * 저장된 글자 → 설정. 터미널의 prefs() 와 **같은 해석**을 한다:
- *  · 기본값 — 글꼴 JetBrains Mono · 크기 14(폰 12) · 테마 auto · 커서 막대 · 휠 3 · 트랙패드 3
+ *  · 기본값 — 글꼴 JetBrains Mono · 크기 14 · 테마 auto · 커서 막대 · 휠 3 · 트랙패드 3
  *  · 옛 저장값 이관 — 이관 표시가 없는 'dark'/'light' 는 사람이 고른 게 아니라 자동 판정이 굳은 값이라 auto 로 읽는다(#1683)
  *  · 글꼴엔 한글 폴백을 끼운다(#279)
  */
-export function parseTermPrefs(stored: string | null | undefined, mobile: boolean): TermPrefs {
+export function parseTermPrefs(stored: string | null | undefined): TermPrefs {
   let raw: Record<string, unknown> = {};
   try { const v = JSON.parse(String(stored || '{}')); if (v && typeof v === 'object' && !Array.isArray(v)) raw = v as Record<string, unknown>; } catch { raw = {}; }
   let theme = typeof raw.theme === 'string' && raw.theme ? raw.theme : 'auto';
   if (!raw.themeAutoMigrated && (theme === 'dark' || theme === 'light')) theme = 'auto';
   if (!TERM_THEMES.some((t) => t.key === theme)) theme = 'auto';   // 터미널도 모르는 이름은 auto 로 해석한다(THEMES[key] || THEMES.auto)
   const cur = String(raw.cursorStyle || 'bar');
-  const size = Number(raw.fontSize);
   return {
     fontFamily: withKR(raw.fontFamily),
-    //  터미널은 저장값을 그대로 xterm 에 싣는다 — 여기서도 범위를 좁히지 않고 말이 안 되는 값만 거른다.
-    fontSize: Number.isFinite(size) && size > 0 ? clamp(size, 6, 72) : (mobile ? 12 : 14),
+    fontSize: sessionFontSize(raw.fontSize),
     theme,
     cursorStyle: cur === 'block' || cur === 'underline' ? cur : 'bar',
     //  터미널 부팅과 같은 식: `Math.max(1, Math.min(12, Number(p.scrollSpeed) || 3))` · padGain 은 0.5..6.

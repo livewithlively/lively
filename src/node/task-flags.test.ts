@@ -22,8 +22,8 @@ t("1. claude — 이름 그대로 편다", () => {
 
 // ── 표 2·3·4행 — codex 번역 ──────────────────────────────────────────────────────
 t("2. codex — effort 는 --config 로 번역되고, 모델 이름은 번역하지 않는다", () => {
-  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-5.6-terra", "--effort": "high" }),
-    ["--model", "gpt-5.6-terra", "--config", "model_reasoning_effort=high"]);
+  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-6.1-terra", "--effort": "high" }),
+    ["--model", "gpt-6.1-terra", "--config", "model_reasoning_effort=high"]);
 });
 
 t("3. codex — 모델 없이 effort 만 줘도 번역된다", () => {
@@ -44,8 +44,8 @@ t("4. ★ codex — 허용 추론강도 전부가 번역되고 argv 에 --effort
 
 // ── 표 5·6행 — 번역이 codex 밖으로 새지 않는다 ────────────────────────────────────
 t("5. antigravity — 자기 표의 --effort 를 그대로 받는다", () => {
-  assert.deepEqual(harnessFlagArgs("antigravity", { "--model": "claude-sonnet-4-6", "--effort": "high" }),
-    ["--model", "claude-sonnet-4-6", "--effort", "high"]);
+  assert.deepEqual(harnessFlagArgs("antigravity", { "--model": "gemini-4-hydrogen-high", "--effort": "high" }),
+    ["--model", "gemini-4-hydrogen-high", "--effort", "high"]);
 });
 
 t("6. grok — 자기 표의 --effort 를 그대로 받는다", () => {
@@ -62,14 +62,22 @@ t("8. codex — 표 밖 추론강도는 번역하지 않고 버린다(검증이 
   assert.deepEqual(harnessFlagArgs("codex", { "--effort": "bogus" }), []);
 });
 
+// ── #6830 — 버전이 든 모델 ─────────────────────────────────────────────────────────
+//  부르는 쪽(spawnTaskSession)이 그 자리의 목록에서 이름을 정해서 준다. 여기서 표에 없다고 버리면 그 컴퓨터의 Codex 설정에 적힌 모델로 돈다.
+t("8-1. ★ codex — 버전이 든 모델을 버리지 않는다. 다른 이름은 버린다", () => {
+  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-6.2-sol", "--effort": "high" }), ["--model", "gpt-6.2-sol", "--config", "model_reasoning_effort=high"]);
+  for (const v of ["", "gpt-5.6", "gpt-5.6-sol ", "constructor", "__proto__"]) assert.deepEqual(harnessFlagArgs("codex", { "--model": v }), [], v);
+  assert.deepEqual(harnessFlagArgs("claude", { "--model": "gpt-6.2-sol" }), [], "다른 AI 의 표에는 없다");
+});
+
 // ── 표 9·10행 — 하네스마다 추론강도 표가 다르다(경계값) ───────────────────────────
 t("9. claude — 'ultra' 는 claude 표에 없어 버려진다", () => {
   assert.deepEqual(harnessFlagArgs("claude", { "--effort": "ultra" }), []);
 });
 
 t("10. antigravity — 표가 3단(low·medium·high)이라 'xhigh' 는 버려진다(모델은 통과)", () => {
-  assert.deepEqual(harnessFlagArgs("antigravity", { "--model": "claude-sonnet-4-6", "--effort": "xhigh" }),
-    ["--model", "claude-sonnet-4-6"]);
+  assert.deepEqual(harnessFlagArgs("antigravity", { "--model": "gemini-4-hydrogen-high", "--effort": "xhigh" }),
+    ["--model", "gemini-4-hydrogen-high"]);
 });
 
 // ── 표 11·12행 — 빈 입력·부재·모르는 하네스 ──────────────────────────────────────

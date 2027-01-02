@@ -64,7 +64,9 @@
   "scope": "context",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/context_overview"
+  ],
   "input_hash": "b8189bda9a570da3"
  },
  {
@@ -72,7 +74,9 @@
   "scope": "context",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/debt_list"
+  ],
   "input_hash": "b8189bda9a570da3"
  },
  {
@@ -323,7 +327,7 @@
   "rest": [
    "GET /api/ui/org/preview"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "9d2796961fc7209e"
  },
  {
   "name": "org_onboarding",
@@ -873,7 +877,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "da6cf30888d18805"
+  "input_hash": "b5676db5d5bcb48d"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1517,46 +1521,6 @@
   "input_hash": "6fe601b08388e61a"
  },
  {
-  "name": "project_chat_turn",
-  "scope": null,
-  "mcp": false,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/v6/projects/:id/chat/turn"
-  ],
-  "input_hash": "504ec1053eab37a8"
- },
- {
-  "name": "project_chat_turn_log",
-  "scope": null,
-  "mcp": false,
-  "mutates": false,
-  "rest": [
-   "GET /api/ui/v6/projects/:id/chat/turn/:tid"
-  ],
-  "input_hash": "8150871c62a0de74"
- },
- {
-  "name": "project_chat_turn_stop",
-  "scope": null,
-  "mcp": false,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/v6/projects/:id/chat/turn/:tid/stop"
-  ],
-  "input_hash": "95e2c803c195cd3a"
- },
- {
-  "name": "project_chat_get",
-  "scope": null,
-  "mcp": false,
-  "mutates": false,
-  "rest": [
-   "GET /api/ui/v6/projects/:id/chat"
-  ],
-  "input_hash": "4953a18c8201cefc"
- },
- {
   "name": "org_connector_members",
   "scope": "memory",
   "mcp": true,
@@ -1575,7 +1539,7 @@
   "rest": [
    "GET /api/ui/org/hooks"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "b2cfd974a2725055"
  },
  {
   "name": "org_hook_upsert",
@@ -1585,7 +1549,7 @@
   "rest": [
    "POST /api/ui/org/hook"
   ],
-  "input_hash": "1cb50dbc16cdbc65"
+  "input_hash": "bdc55f6bee907e04"
  },
  {
   "name": "org_hook_remove",
@@ -1595,7 +1559,7 @@
   "rest": [
    "POST /api/ui/org/hook/remove"
   ],
-  "input_hash": "c255411949aa4860"
+  "input_hash": "e54c6d04979f46ef"
  },
  {
   "name": "org_hooks_preview",
@@ -1615,7 +1579,7 @@
   "rest": [
    "GET /api/ui/org/runner/hooks"
   ],
-  "input_hash": "ed84f4810c28c92e"
+  "input_hash": "24699dea72513d34"
  },
  {
   "name": "org_runner_hook_report",
@@ -1920,7 +1884,7 @@
  {
   "name": "workspace_links_list",
   "scope": null,
-  "mcp": false,
+  "mcp": true,
   "mutates": false,
   "rest": [
    "GET /api/ui/me/linked-workspaces"
@@ -1960,7 +1924,7 @@
  {
   "name": "workspace_promotions_list",
   "scope": null,
-  "mcp": false,
+  "mcp": true,
   "mutates": false,
   "rest": [
    "GET /api/ui/me/promotions"
@@ -2135,7 +2099,7 @@
   "rest": [
    "GET /api/ui/dash/members"
   ],
-  "input_hash": "8211087d41900c08"
+  "input_hash": "e649977c44211eb7"
  },
  {
   "name": "dash_watch_get",
@@ -2348,6 +2312,16 @@
   "input_hash": "ef68179e23272c44"
  },
  {
+  "name": "brain_session_history",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/brain/session-history"
+  ],
+  "input_hash": "6d6b418a8ee3c320"
+ },
+ {
   "name": "knowledge_list",
   "scope": "memory",
   "mcp": true,
@@ -2355,7 +2329,7 @@
   "rest": [
    "GET /api/ui/knowledge"
   ],
-  "input_hash": "bef2820c26df7562"
+  "input_hash": "3dc334b2b2a444d4"
  },
  {
   "name": "knowledge_grep",
@@ -2375,7 +2349,7 @@
   "rest": [
    "GET /api/ui/knowledge/semantic"
   ],
-  "input_hash": "08b82e5be661004b"
+  "input_hash": "2fe4e508913eca64"
  },
  {
   "name": "knowledge_similar",
@@ -2440,12 +2414,12 @@
  {
   "name": "knowledge_comment_reaction",
   "scope": "memory",
-  "mcp": false,
+  "mcp": true,
   "mutates": true,
   "rest": [
    "POST /api/ui/knowledge-comments/:id/reactions"
   ],
-  "input_hash": "bfcd3095e373025c"
+  "input_hash": "527a89284a32e61f"
  },
  {
   "name": "knowledge_revisions",
@@ -2515,7 +2489,7 @@
   "rest": [
    "GET /api/ui/knowledge/:name"
   ],
-  "input_hash": "342ffcb65e87c3b9"
+  "input_hash": "aa800662a3aa05cc"
  },
  {
   "name": "knowledge_save",
@@ -2525,7 +2499,7 @@
   "rest": [
    "POST /api/ui/knowledge"
   ],
-  "input_hash": "a951a00ca9f8071a"
+  "input_hash": "f6baa2d95ade8bfb"
  },
  {
   "name": "knowledge_set_lifecycle",
@@ -2630,7 +2604,7 @@
  {
   "name": "knowledge_comments",
   "scope": "memory",
-  "mcp": false,
+  "mcp": true,
   "mutates": false,
   "rest": [
    "GET /api/ui/knowledge/:name/comments"
@@ -2640,12 +2614,12 @@
  {
   "name": "knowledge_comment_post",
   "scope": "memory",
-  "mcp": false,
+  "mcp": true,
   "mutates": true,
   "rest": [
    "POST /api/ui/knowledge/:name/comments"
   ],
-  "input_hash": "bf879c6a35eec07e"
+  "input_hash": "73692f5006c332b1"
  },
  {
   "name": "knowledge_history",
@@ -2686,6 +2660,26 @@
    "POST /api/ui/knowledge/:name/move"
   ],
   "input_hash": "bf29abfbe3d6ab53"
+ },
+ {
+  "name": "knowledge_review_get",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/knowledge/:name/review"
+  ],
+  "input_hash": "88bc4dfa9fba4090"
+ },
+ {
+  "name": "knowledge_review_request",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/knowledge/:name/review"
+  ],
+  "input_hash": "73a4e32ad9a9bd61"
  },
  {
   "name": "source_list",
@@ -2762,13 +2756,15 @@
   "scope": "memory",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/source_artifact"
+  ],
   "input_hash": "740f3343039250aa"
  },
  {
   "name": "source_trash_list",
   "scope": "memory",
-  "mcp": false,
+  "mcp": true,
   "mutates": false,
   "rest": [
    "GET /api/ui/source-trash"
@@ -3073,7 +3069,7 @@
   "rest": [
    "POST /api/ui/v6/projects/:id/tasks"
   ],
-  "input_hash": "e175e5b8ae19f5d8"
+  "input_hash": "f138fc614cf2fe0f"
  },
  {
   "name": "task_set_status_v6",
@@ -3093,7 +3089,7 @@
   "rest": [
    "POST /api/ui/v6/tasks/:id"
   ],
-  "input_hash": "21f4ffa80774e0d1"
+  "input_hash": "fabb2562f01425e4"
  },
  {
   "name": "task_reorder_v6",
@@ -3486,6 +3482,26 @@
   "input_hash": "4dc36ab67eecb455"
  },
  {
+  "name": "task_work_results_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/v6/tasks/:id/work-results"
+  ],
+  "input_hash": "518de05ee2267132"
+ },
+ {
+  "name": "task_completion_rule_v6",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/v6/tasks/:id/completion-rule"
+  ],
+  "input_hash": "2c2c08762bbe28d6"
+ },
+ {
   "name": "task_tag_list_v6",
   "scope": "memory",
   "mcp": true,
@@ -3596,6 +3612,26 @@
   "input_hash": "cff82a5b7bd78ee1"
  },
  {
+  "name": "task_review_get_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/v6/tasks/:id/review"
+  ],
+  "input_hash": "4dc36ab67eecb455"
+ },
+ {
+  "name": "task_review_request_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/v6/tasks/:id/review"
+  ],
+  "input_hash": "73ed06d60a80a90e"
+ },
+ {
   "name": "notify_feed",
   "scope": "memory",
   "mcp": true,
@@ -3696,6 +3732,16 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
+  "name": "content_delete_impact",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/deleted/impact"
+  ],
+  "input_hash": "79f1a57d7cd3b7be"
+ },
+ {
   "name": "content_restore",
   "scope": "memory",
   "mcp": true,
@@ -3748,7 +3794,7 @@
  {
   "name": "project_access_get",
   "scope": "memory",
-  "mcp": false,
+  "mcp": true,
   "mutates": false,
   "rest": [
    "GET /api/ui/v6/project-access"
@@ -3913,7 +3959,7 @@
   "rest": [
    "POST /api/ui/apps/:app_id/jobs/:job"
   ],
-  "input_hash": "634b9817ae495a72"
+  "input_hash": "a37b5aef7e848fc9"
  },
  {
   "name": "list_unmapped",
@@ -3993,7 +4039,7 @@
   "rest": [
    "GET /api/ui/execution-sessions/:id/project-context"
   ],
-  "input_hash": "bda6988521f63b88"
+  "input_hash": "5f5ea3cd68e1c38c"
  },
  {
   "name": "session_project_context_applied",
@@ -4020,7 +4066,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": true,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/session_move"
+  ],
   "input_hash": "0e90d9f581850e4f"
  },
  {
@@ -4028,7 +4076,9 @@
   "scope": null,
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/session_resources"
+  ],
   "input_hash": "61937c52d8be5aaf"
  },
  {
@@ -4051,6 +4101,57 @@
    "POST /api/ui/terminal/sessions/:id/task"
   ],
   "input_hash": "27ed2a5e56e475a4"
+ },
+ {
+  "name": "project_rules_get_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/v6/projects/:id/rules"
+  ],
+  "input_hash": "4dc36ab67eecb455"
+ },
+ {
+  "name": "project_sessions_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/v6/projects/:id/sessions"
+  ],
+  "input_hash": "4dc36ab67eecb455"
+ },
+ {
+  "name": "project_session_tasks_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/v6/projects/:id/sessions/:sid/tasks"
+  ],
+  "input_hash": "271c5f8b4600bfd7"
+ },
+ {
+  "name": "project_session_tasks_set_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/v6/projects/:id/sessions/:sid/tasks",
+   "PUT /api/ui/v6/projects/:id/sessions/:sid/tasks"
+  ],
+  "input_hash": "8d44076f9a45f5b0"
+ },
+ {
+  "name": "project_session_bind_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/v6/projects/:id/sessions/:sid/task"
+  ],
+  "input_hash": "03546ab5211eeec8"
  },
  {
   "name": "session_ask_secret",
@@ -4974,7 +5075,7 @@
  },
  {
   "name": "org_github_app_register",
-  "scope": "memory",
+  "scope": "admin",
   "mcp": true,
   "mutates": true,
   "rest": [
@@ -5421,7 +5522,7 @@
   "rest": [
    "POST /api/ui/app-notifications"
   ],
-  "input_hash": "c7fecfedf4b5797d"
+  "input_hash": "5c9364c30f6e6e7e"
  },
  {
   "name": "me_notifications",
@@ -5786,6 +5887,259 @@
   "input_hash": "b06a377b72e668d1"
  },
  {
+  "name": "app_properties",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-properties"
+  ],
+  "input_hash": "d7c6c7bdb2580945"
+ },
+ {
+  "name": "agent_app_tools",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/app-tools"
+  ],
+  "input_hash": "0400553252e0bdfc"
+ },
+ {
+  "name": "agent_app_tools_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/app-tools"
+  ],
+  "input_hash": "276becc2181da13f"
+ },
+ {
+  "name": "app_operations",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/operations"
+  ],
+  "input_hash": "bbedf302d30e84bb"
+ },
+ {
+  "name": "app_operation_read",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/operations/apps/read"
+  ],
+  "input_hash": "2ca558f5f72f54cd"
+ },
+ {
+  "name": "app_operation_write",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/operations/apps/write"
+  ],
+  "input_hash": "2ca558f5f72f54cd"
+ },
+ {
+  "name": "run_settings",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/run-settings"
+  ],
+  "input_hash": "14e2f64929f3cf83"
+ },
+ {
+  "name": "run_settings_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/run-settings"
+  ],
+  "input_hash": "16679dc8206316c1"
+ },
+ {
+  "name": "run_settings_preview",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/run-settings/preview"
+  ],
+  "input_hash": "0d034641954003d3"
+ },
+ {
+  "name": "session_assets_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/terminal/session-assets"
+  ],
+  "input_hash": "3ce031e108a5eed0"
+ },
+ {
+  "name": "session_create",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/sessions/create"
+  ],
+  "input_hash": "0a84d1c99306f838"
+ },
+ {
+  "name": "agent_memory_history",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/history"
+  ],
+  "input_hash": "96ce839f41f84eae"
+ },
+ {
+  "name": "agent_memory_pin",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/memory/pin"
+  ],
+  "input_hash": "808409ffe93b2dfb"
+ },
+ {
+  "name": "agent_memory_progress",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/progress"
+  ],
+  "input_hash": "55f6ed77c8042ccd"
+ },
+ {
+  "name": "agent_memory_work",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/work"
+  ],
+  "input_hash": "f824ff55753301cf"
+ },
+ {
+  "name": "agent_memory_opinions",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/opinions"
+  ],
+  "input_hash": "0f4b22a30a9bdb45"
+ },
+ {
+  "name": "agent_memory_check",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/memory/check",
+   "POST /api/ui/record/memory/check"
+  ],
+  "input_hash": "39b94e21a01f862f"
+ },
+ {
+  "name": "agent_default",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/default-agent",
+   "POST /api/ui/record/default-agent"
+  ],
+  "input_hash": "e47132fdb56c976a"
+ },
+ {
+  "name": "agent_memory_leader",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/memory/leader",
+   "POST /api/ui/record/memory/leader"
+  ],
+  "input_hash": "2b17cd0c5bdb8816"
+ },
+ {
+  "name": "agent_memory_review",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/memory/review"
+  ],
+  "input_hash": "90c14f4d6156afef"
+ },
+ {
+  "name": "agent_memory_feedback",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/memory/feedback"
+  ],
+  "input_hash": "e682f3a5b729f497"
+ },
+ {
+  "name": "session_runs",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/session-runs"
+  ],
+  "input_hash": "3ec8ae9248eb2d68"
+ },
+ {
+  "name": "app_signal",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-signal"
+  ],
+  "input_hash": "db2e3b22152c319e"
+ },
+ {
+  "name": "app_signal_get",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-signal"
+  ],
+  "input_hash": "1e390fc31417f514"
+ },
+ {
+  "name": "app_signal_cancel",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-signal/cancel"
+  ],
+  "input_hash": "1e390fc31417f514"
+ },
+ {
   "name": "org_app_tool_call",
   "scope": null,
   "mcp": false,
@@ -5803,7 +6157,7 @@
   "rest": [
    "POST /api/ui/store/:table/insert"
   ],
-  "input_hash": "1f7a29d68f8b2c5d"
+  "input_hash": "7e6644fccf726127"
  },
  {
   "name": "store_query",
@@ -5813,7 +6167,7 @@
   "rest": [
    "POST /api/ui/store/:table/query"
   ],
-  "input_hash": "094b8c19436a2a16"
+  "input_hash": "de235637c093d9cb"
  },
  {
   "name": "store_update",
@@ -5823,7 +6177,7 @@
   "rest": [
    "POST /api/ui/store/:table/update"
   ],
-  "input_hash": "5182fe7252d01790"
+  "input_hash": "877c32ff395e826b"
  },
  {
   "name": "store_delete",
@@ -5833,7 +6187,7 @@
   "rest": [
    "POST /api/ui/store/:table/delete"
   ],
-  "input_hash": "17e2cc4c8f0c071d"
+  "input_hash": "60db4f1f6bd415a1"
  },
  {
   "name": "store_sql",
@@ -5843,7 +6197,7 @@
   "rest": [
    "POST /api/ui/store/sql"
   ],
-  "input_hash": "e7aee028486226d7"
+  "input_hash": "ec8b8039d3d3a538"
  },
  {
   "name": "store_sql_batch",
@@ -5853,7 +6207,7 @@
   "rest": [
    "POST /api/ui/store/sql/batch"
   ],
-  "input_hash": "2a1faf718f68c758"
+  "input_hash": "6843deeb83c483e7"
  },
  {
   "name": "store_tables",
@@ -5863,7 +6217,7 @@
   "rest": [
    "GET /api/ui/store/tables"
   ],
-  "input_hash": "5e3516baa81e01e2"
+  "input_hash": "2531f26df7ea6ff0"
  },
  {
   "name": "app_sql_stats",
@@ -5896,6 +6250,16 @@
   "input_hash": "fdcb2d507c187945"
  },
  {
+  "name": "session_app_instructions_applied",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/terminal/sessions/:id/apps/instructions"
+  ],
+  "input_hash": "4bb99aea4ac2e9e3"
+ },
+ {
   "name": "session_app_attach",
   "scope": null,
   "mcp": true,
@@ -5914,6 +6278,16 @@
    "POST /api/ui/terminal/sessions/:id/apps/detach"
   ],
   "input_hash": "915c12efe88f26fd"
+ },
+ {
+  "name": "session_asset_catalog",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/terminal/session-assets"
+  ],
+  "input_hash": "bc1bd1c4780c3eb7"
  },
  {
   "name": "org_app_project_files",
@@ -6133,7 +6507,7 @@
   "rest": [
    "POST /api/ui/ai-runs"
   ],
-  "input_hash": "5ab1783012bdf6ed"
+  "input_hash": "9d7f34625f625dc2"
  },
  {
   "name": "app_ai_run_get",
@@ -6563,7 +6937,7 @@
   "rest": [
    "POST /api/ui/org/agent-record"
   ],
-  "input_hash": "e9db00b0d970c079"
+  "input_hash": "017d1d3d24bff6c4"
  },
  {
   "name": "org_record_session_apply_set",
@@ -6663,7 +7037,7 @@
   "rest": [
    "POST /api/ui/runs/:ref/say"
   ],
-  "input_hash": "328144ce834a85b7"
+  "input_hash": "8bec189ad9fb312d"
  },
  {
   "name": "run_cancel",
@@ -6754,6 +7128,16 @@
    "GET /api/ui/session-agent"
   ],
   "input_hash": "5b2cdc8a6be71503"
+ },
+ {
+  "name": "session_agents",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/session-agents"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
  },
  {
   "name": "agent_run_now",
@@ -6893,7 +7277,7 @@
   "rest": [
    "POST /api/ui/record/decisions"
   ],
-  "input_hash": "63eccb4a7a270e25"
+  "input_hash": "927f8d085d059d46"
  },
  {
   "name": "decision_update",
@@ -6913,27 +7297,7 @@
   "rest": [
    "POST /api/ui/record/outcomes"
   ],
-  "input_hash": "f81b2b7cbd459668"
- },
- {
-  "name": "belief_evidence_add",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/beliefs/:belief_id/evidence"
-  ],
-  "input_hash": "232f8b1503c4bbf2"
- },
- {
-  "name": "belief_evidence_mark",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/evidence/:id/mark"
-  ],
-  "input_hash": "7f8d63b158585a21"
+  "input_hash": "1404ed4aa56f708b"
  },
  {
   "name": "question_raise",
@@ -6943,7 +7307,7 @@
   "rest": [
    "POST /api/ui/record/questions"
   ],
-  "input_hash": "304acb0a2026ee36"
+  "input_hash": "df6aaee2c404472a"
  },
  {
   "name": "metric_define",
@@ -6983,7 +7347,7 @@
   "rest": [
    "POST /api/ui/record/goals/propose"
   ],
-  "input_hash": "bc4b577ec01ad983"
+  "input_hash": "ec5f45a4f65e1d1e"
  },
  {
   "name": "metric_propose",
@@ -6993,27 +7357,7 @@
   "rest": [
    "POST /api/ui/record/metrics/propose"
   ],
-  "input_hash": "650a468cc6dc41ef"
- },
- {
-  "name": "belief_propose",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/beliefs/propose"
-  ],
-  "input_hash": "6628a982e0439206"
- },
- {
-  "name": "principle_propose",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/principles/propose"
-  ],
-  "input_hash": "5ef962726cebad66"
+  "input_hash": "181b0ad16ec86f5d"
  },
  {
   "name": "right_propose",
@@ -7036,6 +7380,86 @@
   "input_hash": "4876ad3ab6556d2e"
  },
  {
+  "name": "agent_recommendations",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/recommendations/:app"
+  ],
+  "input_hash": "19023df99e7ed98e"
+ },
+ {
+  "name": "agent_from_app",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/recommendations/:app"
+  ],
+  "input_hash": "49626197c3953eff"
+ },
+ {
+  "name": "agent_triggers",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/triggers"
+  ],
+  "input_hash": "a40ce0e3ce300d10"
+ },
+ {
+  "name": "agent_trigger_preview",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/trigger/preview"
+  ],
+  "input_hash": "8697d86855c3ae5b"
+ },
+ {
+  "name": "agent_trigger_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/trigger"
+  ],
+  "input_hash": "4c50ee1f98ada717"
+ },
+ {
+  "name": "agent_duties",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/duties"
+  ],
+  "input_hash": "a40ce0e3ce300d10"
+ },
+ {
+  "name": "agent_duty_preview",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/duty/preview"
+  ],
+  "input_hash": "051f2d207002f08c"
+ },
+ {
+  "name": "agent_duty_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/duty"
+  ],
+  "input_hash": "090626f0cb4cbd53"
+ },
+ {
   "name": "agent_define",
   "scope": "memory",
   "mcp": true,
@@ -7043,7 +7467,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "bd63d8dbeb6b40ed"
+  "input_hash": "d27e2c4e4444baa6"
  },
  {
   "name": "feedback_add",
@@ -7076,6 +7500,16 @@
   "input_hash": "8fc64d0ea780f3ed"
  },
  {
+  "name": "principle_retire",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/principles/:id/retire"
+  ],
+  "input_hash": "1baab2d98384c6ba"
+ },
+ {
   "name": "change_review",
   "scope": "memory",
   "mcp": true,
@@ -7083,7 +7517,7 @@
   "rest": [
    "POST /api/ui/record/changes/:id/judge"
   ],
-  "input_hash": "58bfa34da6ccfa11"
+  "input_hash": "4babd182b17d9537"
  },
  {
   "name": "record_inbox",
@@ -7093,7 +7527,37 @@
   "rest": [
    "GET /api/ui/record/inbox"
   ],
-  "input_hash": "5ff0294a652738bc"
+  "input_hash": "411d5023b5545b7f"
+ },
+ {
+  "name": "agent_retirement",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/retirement"
+  ],
+  "input_hash": "1f497d5ab87b3ce0"
+ },
+ {
+  "name": "agent_connection_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/connection"
+  ],
+  "input_hash": "da2ffc8ed4a708ec"
+ },
+ {
+  "name": "agent_handover",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/handover"
+  ],
+  "input_hash": "1269e7da8303cc8c"
  },
  {
   "name": "agent_exposure",
@@ -7143,7 +7607,7 @@
   "rest": [
    "POST /api/ui/record/questions/:id/answer"
   ],
-  "input_hash": "fa7ef4a883739f88"
+  "input_hash": "cd4030ab16aff4b5"
  },
  {
   "name": "metric_def_audit",
@@ -7703,7 +8167,7 @@
   "rest": [
    "POST /api/ui/org/distillers/agent"
   ],
-  "input_hash": "6c4e5f89e55ad8ab"
+  "input_hash": "72341abad4d144a2"
  },
  {
   "name": "org_distill_by_get",
@@ -7743,7 +8207,7 @@
   "rest": [
    "POST /api/ui/org/distillers"
   ],
-  "input_hash": "de8aa4284004cc8b"
+  "input_hash": "af32a0c19cb736c7"
  },
  {
   "name": "org_distill_duty_remove",
@@ -7763,7 +8227,7 @@
   "rest": [
    "POST /api/ui/org/distillers/requeue"
   ],
-  "input_hash": "2c65e6d9152d8d6e"
+  "input_hash": "5c8683271cff041b"
  },
  {
   "name": "org_distill_duty_preview",
@@ -7865,7 +8329,7 @@
   "rest": [
    "POST /api/ui/org/classifiers"
   ],
-  "input_hash": "5ab4446c8bac7bc6"
+  "input_hash": "de5d733c32eade2f"
  },
  {
   "name": "org_distill_duty_category_preview",
@@ -7892,7 +8356,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/org_classifier_list"
+  ],
   "input_hash": "6c9f16e97bc4049d"
  },
  {
@@ -7913,7 +8379,7 @@
   "rest": [
    "POST /api/ui/org/managers"
   ],
-  "input_hash": "2674f465a982d6d7"
+  "input_hash": "dcebba4bc6829673"
  },
  {
   "name": "org_manager_run",

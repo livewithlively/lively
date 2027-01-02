@@ -1,5 +1,6 @@
 // org_profile — 조직 프로필(이름·게이트웨이 URL·시간대) 단일행 CRUD.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { invalidateOrgTimezone } from "../timezone.js"; // #778 시간대 캐시 무효화(프로필 저장 시)
 import { audit } from "./audit.js";
@@ -38,8 +39,8 @@ export async function updateOrgProfile(
   //  실측(2026-08-25 app.lvly.io): CP 가 5분마다 "gateway_url 재단언: (없음) → https://…" 를 찍는데
   //  값은 영영 비어 있었다 → OAuth 콜백 URL·릴레이 시작(gw=)·CLI 승인 링크가 전부 죽었다(#1771 과 같은 뿌리).
   //  저장 경로 자체를 자가치유로 만든다 — 어느 배포 모드에서도 "첫 저장이 성립"해야 한다.
-  await itemsPool.query(`INSERT INTO org_profile(id) VALUES(1) ON CONFLICT DO NOTHING`);
-  await itemsPool.query(
+  await dataStores.identity(itemsPool).query(`INSERT INTO org_profile(id) VALUES(1) ON CONFLICT DO NOTHING`);
+  await dataStores.identity(itemsPool).query(
     `UPDATE org_profile SET
        name = COALESCE($1, name),
        display_name = COALESCE($2, display_name),

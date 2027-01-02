@@ -3,6 +3,7 @@
 //  매핑(인바운드와 대칭): project=top-level Task(컨테이너 List 안), task=Subtask(parent=project-Task), subtask=중첩 Subtask.
 //   부모 미푸시(external_id 없음)면 그 자식은 defer(이번 틱 skip) — 다음 틱에 부모 푸시 후 수렴.
 //  status: **그 카드가 속한 리스트**의 상태셋에서 뽑는다(판정은 clickup/push-status.ts). 불일치 시 status 빼고 1회 재시도.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { clickupFetch, createTask, updateTask, getTeam, createTaskComment, getTask, getTaskFull, taskBodyOf } from "./clickup.js";
@@ -152,7 +153,7 @@ export function isClickupTaskInaccessible(e: unknown): boolean {
  *    (t==b → ours)로 옛 리스트에 남는다(사람이 옮기면 된다 — 열리는 쪽보다 낫다).
  */
 export async function recordHealedParentList(parentId: number, listExt: string): Promise<void> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `UPDATE project SET
             list_id = CASE
               WHEN (SELECT pl.external_id FROM project_list pl WHERE pl.id = project.list_id) = (external_base->>'list_ext')
@@ -265,8 +266,8 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
   let parkedRows: ParkedRow[] = [];
   const rejectedIds: number[] = [];
   let budgetStopped = false, visited = 0;
-  const markDone = (obid: number) => itemsPool.query(`UPDATE external_outbox SET done_at=now(), updated_at=now() WHERE id=$1`, [obid]);
-  const markErr = (obid: number, msg: string) => itemsPool.query(`UPDATE external_outbox SET attempts=attempts+1, last_error=$2, updated_at=now() WHERE id=$1`, [obid, msg.slice(0, 500)]);
+  const markDone = (obid: number) => dataStores.projects(itemsPool).query(`UPDATE external_outbox SET done_at=now(), updated_at=now() WHERE id=$1`, [obid]);
+  const markErr = (obid: number, msg: string) => dataStores.projects(itemsPool).query(`UPDATE external_outbox SET attempts=attempts+1, last_error=$2, updated_at=now() WHERE id=$1`, [obid, msg.slice(0, 500)]);
 
   // 이 프로젝트가 '전원 공개'가 아닌가 — 리스트(또는 그 조상 폴더·스페이스)가 잠겼으면 반출 대상이 아니다.
   //  ⚠ 판정을 여기서 손으로 짜지 마라. 처음엔 리스트+**직속** 폴더만 보는 SQL 이었는데, 스페이스▸폴더▸리스트가
@@ -398,7 +399,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
         let statusApplied = false;
         const r = await pushLinkedUpsert({
           update: async () => { ({ statusApplied } = await updateSafe(extId, body)); },
-          detach: () => itemsPool.query(
+          detach: () => dataStores.projects(itemsPool).query(
             `UPDATE project SET external_system=NULL, external_instance=NULL, external_id=NULL, external_url=NULL,
                     external_base=NULL, updated_at=now() WHERE id=$1`, [p.id]),
         });
@@ -408,7 +409,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
           logger.warn({ project: p.id, task: extId }, "ClickUp 태스크가 지워져 연결을 끊었다(다음 변경 때 새 카드 — 아직 안 올라간 자식의 반출은 닫힌다, 부모가 다시 올라간 뒤 다시 편집하면 그 아래에 만들어진다)");
           await markDone(ob.id); detached++; continue;
         }
-        await itemsPool.query(
+        await dataStores.projects(itemsPool).query(
           `UPDATE project SET external_base = COALESCE(external_base, '{}'::jsonb) || $2::jsonb WHERE id=$1`,
           [p.id, baseJsonOf(await descriptionEchoOf(p, extId))]);
         await markDone(ob.id); pushed++;
@@ -450,7 +451,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
           //   같은 규율로 부모 연결을 끊는다(pushLinkedUpsert 머리말). 이 행은 이번엔 미루고, 다음에 볼 때 부모가 반출 대상도
           //   반출 대기도 아니므로 위 부모 미반출 분기가 닫는다. 부모가 다시 올라간 뒤 이 자식을 다시 편집하면 그 아래에
           //   만들어진다(저절로 따라 올라가지 않는다).
-          await itemsPool.query(
+          await dataStores.projects(itemsPool).query(
             `UPDATE project SET external_system=NULL, external_instance=NULL, external_id=NULL, external_url=NULL,
                     external_base=NULL, updated_at=now() WHERE id=$1`, [parentId]);
           logger.warn({ project: p.id, parent: parentExt }, "부모 ClickUp 카드가 지워졌거나 이 워크스페이스에서 볼 수 없어 부모 연결을 끊었다(이 자식의 반출은 다음에 볼 때 닫힌다 — 부모가 다시 올라간 뒤 다시 편집하면 그 아래에 만들어진다)");
@@ -459,7 +460,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
         if (made.listId !== createList) logger.warn({ project: p.id, parent: parentExt, from: createList, to: made.listId }, "부모 리스트 좌표가 낡아 저쪽 값으로 고쳐 만들었다(ITEM_137)");
         const { task: ct, statusApplied } = made.result;
         const url = ct.url || `https://app.clickup.com/t/${ct.id}`;
-        await itemsPool.query(
+        await dataStores.projects(itemsPool).query(
           `UPDATE project SET external_system='clickup', external_instance=$2, external_id=$3, external_url=$4,
                   external_base = COALESCE(external_base, '{}'::jsonb) || $5::jsonb, updated_at=now() WHERE id=$1`,
           [p.id, teamId, ct.id, url, baseJsonOf(null)]);
@@ -468,7 +469,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
         //   유일 인덱스에 막힌다. 좌표를 남긴 뒤 인바운드가 base 본문을 바꿨으면 짝이 아니므로 메아리를 남기지 않는다.
         const echo = await descriptionEchoOf(p, ct.id);
         if (echo != null) {
-          await itemsPool.query(
+          await dataStores.projects(itemsPool).query(
             `UPDATE project SET external_base = external_base || jsonb_build_object('description_echo', $2::text)
               WHERE id=$1 AND external_base->>'description' = $3`,
             [p.id, echo, p.description]);
@@ -507,7 +508,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
   //   설정을 고치면 전부 복구됐다). 그래서 이 경우는 시스템성 실패로 올리고, last_error 앞에 표식을 붙여 파킹 술어
   //   (`^ClickUp 4xx` 앵커)에서 빠지게 한다 — 다음 성공 실행이나 재enqueue 가 덮어써 표식은 저절로 사라진다.
   if (isMassRejection({ rejected, pushed })) {
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `UPDATE external_outbox SET last_error = $2 || COALESCE(last_error, '') WHERE id = ANY($1::bigint[])`,
       [rejectedIds, MASS_REJECT_MARK]);
     logger.warn({ rejected, pushed }, "반출이 0건인데 거절이 여럿이다 — 설정 문제로 보고 실행 실패로 올린다(파킹하지 않는다)");

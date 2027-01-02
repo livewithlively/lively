@@ -124,7 +124,10 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
     "가".repeat(28),
     "가".repeat(29),
     "여러   공백은    한 칸으로",
+    "https://example.slack.com/archives/C1/p1?thread_ts=2&cid=C1 내 의견 반영되었나?",
+    "https://example.slack.com/archives/C1/p1?thread_ts=2&cid=C1",
   ];
+  assert.equal(shellNameFromPrompt(SAMPLES[7]), "내 의견 반영되었나", "링크 뒤의 말이 이름이 된다");
   for (const p of SAMPLES) {
     assert.equal(titleFrom(p), shellNameFromPrompt(p), `훅과 서버의 임시 이름이 다르다: ${JSON.stringify(p).slice(0, 30)}`);
   }

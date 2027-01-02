@@ -30,6 +30,7 @@
 //    불활성'이라 적혀 있던 이 자리가 틀렸다. 비-primary 워크스페이스에서 들어온 INSERT 가
 //    같은 사람의 행을 하나 더 만들었다(#1879, 실측 2026-08-27). 지금은 db/tenant-column.ts 의
 //    pinIdentityGlobalTenant 가 기본값을 상수로 못박아 **비로소 불활성**이다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import pg from "pg";
 import { connectionSuspect, itemsPool } from "../../db/client.js";
@@ -248,11 +249,11 @@ export async function activateWorkspaceRegistry(opts: {
   //  #5524 — 이름은 프로필의 **보이는 이름**(표시명 먼저)이다. 종전엔 name 만 봐서, 표시명만 채운 박스는 활성화 순간
   //   «우리 워크스페이스» 로 굳었다. 활성화 뒤의 변경은 updateOrgProfile · 부팅 스텝 primary-workspace-name 이 따라간다.
   const orgName = profileVisibleName((await itemsPool.query("SELECT name, display_name FROM org_profile WHERE id=1")).rows[0]) || "우리 워크스페이스";
-  const seeded = (await itemsPool.query(
+  const seeded = (await dataStores.identity(itemsPool).query(
     `INSERT INTO gw_workspace(id, slug, name, kind, owner_member)
      VALUES($1, $2, $3, 'team', $4) ON CONFLICT (id) DO NOTHING`,
     [SINGLE_TENANT_ID, PRIMARY_SLUG, orgName, opts.ownerMember])).rowCount === 1;
-  await itemsPool.query(
+  await dataStores.identity(itemsPool).query(
     `INSERT INTO gw_workspace_member(workspace_id, member_id, role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`,
     [SINGLE_TENANT_ID, opts.ownerMember]);
   invalidateRegistryCache();

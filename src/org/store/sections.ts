@@ -1,5 +1,6 @@
 // org 섹션(항상-주입 규칙 markdown) + 구 org_memory 쓰기 래퍼 — 둘 다 v6 knowledge 위 얇은 래퍼.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 // 섹션(injection='always')은 v6 knowledge 사용(knowledge_unit 컷오버 완료 2026-06-24).
 //  (#1256) 구 org_memory 읽기 경로가 사라져 listKnowledge 임포트도 함께 제거 — 남은 건 쓰기(upsertMemory→upsertK6)뿐.
@@ -76,7 +77,7 @@ export async function updateSection(
   source?: string,
 ): Promise<OrgSection> {
   const before = await getSection(section);
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge(name, body_md, injection, provenance, lifecycle, confidence, source, sort, version, updated_at, updated_by)
      VALUES($1,$2,'always','authored','active',$3,$4,
        COALESCE((SELECT MAX(sort) FROM knowledge WHERE injection='always' AND lifecycle='active'),-1)+1,
@@ -118,7 +119,7 @@ export async function sectionNameInUse(name: string): Promise<"section" | "knowl
 // 섹션 주입 순서 일괄 설정 — orderedNames 순서대로 sort=0,1,2…(=조립 순서). 목록에 없는 섹션은 그대로(뒤로 밀림).
 export async function setSectionsOrder(orderedNames: string[], actor?: string, source?: string): Promise<void> {
   for (let i = 0; i < orderedNames.length; i++) {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE knowledge SET sort=$2, updated_at=now() WHERE name=$1 AND injection='always' AND lifecycle='active'`,
       [orderedNames[i], i]);
   }

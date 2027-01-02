@@ -106,7 +106,14 @@ t("G6 표시가 토큰까지 가는 사슬 — 작업 AI 토큰 옵션(plan.jobA
   assert.match(live, /const who = jobIdentityMember\(job, shared\);/);
   assert.match(read("apps/principal.ts"), /\.\.\.\(opts\.appServerPrincipal === true \? \{ appServerPrincipal: true \} : \{\}\),/);
   const tok = read("org/store/tokens.ts");
-  assert.match(tok, /input\.followMemberScopes === true, input\.appServerPrincipal === true, \.\.\.\(ceiling != null \? \[ceiling\] : \[\]\), \.\.\.\(runRef \? \[JSON\.stringify\(runRef\)\] : \[\]\)\]/);   // #6666 실행 토큰의 표시가 맨 끝에 붙는다
+  // #6666의 실행 표시 뒤에는 대화 범위만 추가된다. 상한·실행·대화 값의 순서와 주체 표시를 함께 확인한다.
+  const fields = [
+    "input.followMemberScopes === true, input.appServerPrincipal === true,",
+    "...(ceiling != null ? [ceiling] : []), ...(runRef ? [JSON.stringify(runRef)] : []),",
+    "...(bindSession ? [JSON.stringify({ ...session, workspaceId: boundTenantId() ?? SINGLE_TENANT_ID })] : [])]",
+  ];
+  assert.ok(tok.replace(/\s+/g, " ").includes(fields.join(" ")), "앱 서버 표시와 실행·대화 자격을 저장하는 순서를 확인하세요.");
+  assert.match(tok, /if \(appServer && !row\.app_id\) return null;/);
   assert.match(tok, /\.\.\.\(appServer \? \{ appServer: true as const \} : \{\}\),/);
   assert.match(read("ai-runs/live.ts"), /svc\.enqueueAgentJob\(ai\.agentJobOfRun\(j, \{/);
 });

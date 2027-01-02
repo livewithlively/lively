@@ -15,6 +15,7 @@ async function left(o: { id?: string; forgot?: boolean } = {}) {
   const id = o.id ?? `guest-${String(++nodes).padStart(16, "0")}`; let guest: GuestInfo = { device: "a".repeat(16), os: "win32", state: "ready", reason: null, at: new Date().toISOString() }, stored: unknown[] = [SESSION];
   pool.query = async (sql, args) => {
     if (sql.includes("UPDATE org_node SET guest")) { guest = { ...guest, ...JSON.parse(String(args[2])) }; return { rowCount: 1, rows: [{ enabled: true, guest }] }; }
+    if (sql.includes("org_session_assets")) return { rowCount: 0, rows: [] };   // 담당을 바꾸는 중인 대화가 아니다
     if (sql.includes("FROM org_node WHERE id=$1")) return { rowCount: 1, rows: args[0] === id ? [{ id, guest: o.id ? null : guest }] : [] };
     if (/^\s*SELECT[^]*org_session_state/.test(sql)) return { rowCount: 1, rows: [{ id: SESSION.id, session_id: SESSION.id, owner: "kim", node_id: id, invites: [], root_key: "shared" }] };
     if (sql.startsWith("UPDATE org_node_state SET sessions='[]'")) { assert.equal(args[0], id); stored = []; return { rowCount: 1, rows: [] }; }

@@ -41,7 +41,7 @@ function secretCard(req: Ask, ctx: AskCtx): HTMLElement {
       // 확인은 카드 밖(토스트)에 뜬다 — 카드는 곧 다시 그려져 사라진다(registry.ts submitAndTell).
     } catch (e) {
       save.disabled = false; input.disabled = false; save.textContent = '저장';
-      msg.replaceChildren(el('span', { class: 'liv-ask-err', text: String((e as Error)?.message ?? e) }));
+      msg.replaceChildren(el('span', { class: 'liv-ask-err', say: String((e as Error)?.message ?? e) }));
       input.focus();
     }
   };

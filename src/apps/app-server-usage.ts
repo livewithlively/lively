@@ -9,6 +9,7 @@
 //  ③ 백그라운드 작업(#4486)은 이 수에 넣지 않는다(의도) — 작업은 사람 요청이 아니라 게이트웨이가 함수를 비동기로 맡긴 것이고(app-jobs dispatchAppJobs),
 //     하나가 15분까지 돌아 «5분 실행 시간 합 3,000초» 기준이 작업 넷에 걸린다. 작업의 비용 안전망은 작업 상한이다 — 동시 · 대기 줄 · 하루 수 ·
 //     작업 시간 · 메모리 천장(app_server_policy jobs_* · job_timeout_s · memory_max_mb). 그래서 ②의 «여기서 센 수가 곧 전부» 는 사람 요청의 수다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
@@ -82,7 +83,7 @@ export async function flushAppServerUsage(): Promise<number> {
   let n = 0;
   for (const [key, a] of items) {
     pending.delete(key);
-    const write = (): Promise<unknown> => itemsPool.query(
+    const write = (): Promise<unknown> => dataStores.apps(itemsPool).query(
       `INSERT INTO org_app_server_usage(app_id, bucket, calls, billed_ms, errors, rejected)
        VALUES ($1, to_timestamp($2), $3, $4, $5, $6)
        ON CONFLICT (tenant_id, app_id, bucket) DO UPDATE SET
@@ -136,7 +137,7 @@ export async function appServerUsage5m(nowMs: number = Date.now()): Promise<Map<
 
 /** 옛 칸 지우기(하우스키핑) — 지운 줄 수. */
 export async function pruneAppServerUsage(days = 7): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_app_server_usage WHERE bucket < now() - make_interval(days => $1)`, [days]);
+  const r = await dataStores.apps(itemsPool).query(`DELETE FROM org_app_server_usage WHERE bucket < now() - make_interval(days => $1)`, [days]);
   return r.rowCount ?? 0;
 }
 

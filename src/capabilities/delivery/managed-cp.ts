@@ -43,7 +43,7 @@ export async function hubOrigin(): Promise<string | null> {
   if (!hub) return null;
   try { return new URL(hub).origin; } catch {
     // 노브가 켜져 있는데 주소가 깨졌다 — 셀프호스트로 떨어뜨리면 **없는 기능을 있다고 그린다**. 여기서 끊는다.
-    throw new HttpError(400, "계정 서버 주소가 올바르지 않습니다 — 관리자에게 알려 주세요.");
+    throw new HttpError(400, "계정 서버 주소가 올바르지 않습니다. 관리자에게 알려 주세요.");
   }
 }
 
@@ -90,7 +90,7 @@ export async function callCp<T>(
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
   } catch {
-    throw new HttpError(502, "계정 서버에 연결하지 못했습니다 — 잠시 뒤 다시 시도해 주세요.");
+    throw new HttpError(502, "계정 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
   }
   const text = await res.text();
   let json: unknown = null;

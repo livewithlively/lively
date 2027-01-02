@@ -271,6 +271,24 @@ t("A9 작업 컨테이너 지시(#4490) — agent_job_run 의 prompt 값은 남�
 });
 
 // ── S. 비밀을 받는 툴 — 모양 없는 client secret 도 기록에 남지 않는다(#4970 리뷰) ──
+t("기억 전용 지식과 검토·의견은 요청값과 실패 본문을 호출 기록에서 제외한다", () => {
+  const secret = "판정 대기 중인 피드백";
+  for (const [tool,args] of [
+    ["agent_memory_review", { target: secret, purpose:secret, feedback:secret }],
+    ["agent_memory_feedback", { reply:secret }], ["agent_memory_leader", { target:secret }],
+    ["knowledge_save", { memory:true, body_md:secret, title:secret }],
+    ["knowledge_save", { name:"memory:x", edits:[{ old:secret, new:secret }] }],
+    ["knowledge_get", { name:"memory:x" }],
+    ["knowledge_search", { memory:true, q:secret }],
+    ["knowledge_list", { memory_of:secret }],
+    ["knowledge_save", { memory:"true", body_md:secret }],
+  ] as const) {
+    assert.deepEqual(argsForLog(tool,args),{__omitted:"agent_memory"});
+    assert.equal(errorForLog(tool,secret,args),"개인 기억 요청을 처리하지 못했습니다.");
+    assert.equal(errorForLog(tool,null,args),null);
+  }
+  assert.deepEqual(argsForLog("knowledge_save",{body_md:"공용"}),{body_md:"공용"});
+});
 t("S1 앱 등록 · 금고 저장 · GitHub App · git 토큰 — 값은 안 남고 칸 이름·크기만", () => {
   resetExternalTools();
   //  토큰 «모양» 이 없는 비밀들 — redactDeep 가 못 잡는 것이 핵심이다(32자 hex · GOCSPX- · 평범한 글자).

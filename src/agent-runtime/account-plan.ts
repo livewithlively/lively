@@ -2,7 +2,7 @@
 //  어느 계정을 어떤 차례로 쓰는지는 여기서 정하지 않는다. 계정 주인은 비용을 내는 사람일 뿐이다 — 도구 권한 · 실행 신원 · 개인 자료는 신원 모듈의 몫이다.
 import { accountId, WORKSPACE_KEY, type Account, type AccountBlock, type Asker, type Candidate, type Refusal } from "../ai-accounts/choose.js";
 import type { AccountRef, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
-import { AUTH_FAIL_RE, PLAN_FAIL_RE, PLAN_STOPPED } from "../agent-jobs/plan.js";
+import { AUTH_FAIL_RE, LOGIN_UNAVAILABLE, PLAN_FAIL_RE, PLAN_STOPPED } from "../agent-jobs/plan.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
 
 export const accountKey = (a: AccountRef): string => ("memberId" in a ? `${a.kind}:${a.memberId}:${a.provider}` : `${a.kind}:${a.provider}`);
@@ -34,7 +34,7 @@ const no = (code: Exclude<ExecutionAvailability["code"], "ready">, message: stri
   ({ available: false, code, message, fix, until: until === null ? null : new Date(until).toISOString() });
 export const READY: ExecutionAvailability = Object.freeze({ available: true, code: "ready", message: "지금 돌 수 있어요", fix: null, until: null }) as ExecutionAvailability;
 export const UNSURE = no("unknown", "에이전트를 돌릴 계정이 준비됐는지 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
-export const NO_SURFACE = no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 에이전트 작업(LIVELY_AGENT_JOBS=docker)을 켭니다" });
+export const NO_SURFACE = no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 도커와 에이전트 실행 설정(LIVELY_AGENT_JOBS)을 확인해 주세요." });
 export const refused = (r: Refusal): ExecutionAvailability => no(r.code, r.message, r.fix, r.until);
 
 /** plan = 로그인은 되어 있는데 구독을 쓸 수 없다(agent-jobs/plan.PLAN_FAIL_RE). */
@@ -56,5 +56,5 @@ export function troubleOf(text: string | null | undefined, atMs: number, localTz
   const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs, localTz);
   if (until !== null) return { kind: "limit", until };
   if (PLAN_FAIL_RE.test(text) || text.includes(PLAN_STOPPED)) return { kind: "plan" };
-  return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") ? { kind: "login" } : null;
+  return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") || text.includes(LOGIN_UNAVAILABLE) ? { kind: "login" } : null;
 }

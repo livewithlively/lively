@@ -21,6 +21,8 @@ import { touchOnly } from '../lib/touch-only.js';
 import { PANE_ACT_KEY, paneSyncTouch } from './pane-sync.js';   // #6256 켠 탭 기억의 정본은 서버
 import type { Part, PartCtx } from './panes-parts.js';
 import { openVersionsMenu, revertToOrigin, revertToPrevious } from './app-versions.js';
+import { appPropertiesRow } from './app-properties.js';
+import { installedRecentKey } from '../lib/rail-lit.js';
 import { bandText, draftTextFor, isOwnWriteSource, sessAppMenuRows } from '../lib/app-menu.js';
 import { installedAppFace, type AppIconSpec } from './glass-icon.js';
 import { appGlyphName } from '../lib/icon-paths.js';
@@ -292,7 +294,7 @@ export function sessAppPart(ctx: PartCtx): Part {
       if (mine !== mountSeq) return;
       mounted = null;
       body.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '앱 화면을 열지 못했습니다.' }),
-        el('p', { class: 'pn-fine', text: String(e && e.message ? e.message : e) })));
+        el('p', { class: 'pn-fine', say: String(e && e.message ? e.message : e) })));
     }
   }
 
@@ -320,7 +322,7 @@ export function sessAppPart(ctx: PartCtx): Part {
     });
     //  앱이 연 메뉴면 앱의 항목이 맨 위에 선다 — 고르면 그 id 를 앱에 돌려주고(일은 앱이 한다), 그 밖은 null.
     const extra = (o?.extra ?? []).map((it) => ({ label: it.label, run: () => answer(it.id) }));
-    const all = extra.length ? [...extra, { label: '', sep: true }, ...rows] : rows;
+    const all = [...extra, ...(extra.length ? [{ label: '', sep: true }] : []), appPropertiesRow(installedRecentKey(cur.app_id), s), ...rows];
     ctxMenu(x, y, all, { title: cur.title, sub: cur.version_no ? `${verName(cur.version_no)} · 이 세션에 붙음` : '이 세션에 붙음', minWidth: 220,
       //  메뉴 엔진은 줄을 누르면 «닫고 나서» 그 줄의 일을 한다 — 닫힘에서 곧바로 null 을 돌려주면 고른 것이 묻힌다. 한 박자 늦춰 고른 것이 먼저 가게 한다.
       onClose: () => { window.setTimeout(() => answer(null), 60); } });
@@ -366,7 +368,7 @@ export function sessAppPart(ctx: PartCtx): Part {
       unmount();
       body.replaceChildren(el('div', { class: 'pn-empty' }, pnIcon('apps', 'pn-i big'),
         el('b', { text: '이 세션에 추가한 앱이 없습니다.' }),
-        el('p', { class: 'pn-fine', text: '사이드바 [앱]에서 앱을 누르면 이 세션에 추가됩니다. AI도 그 앱을 함께 씁니다.' })));
+        el('p', { class: 'pn-fine', say: '사이드바 [앱]에서 앱을 누르면 이 세션에 추가됩니다. AI도 그 앱을 함께 씁니다.' })));
       return;
     }
     void mountApp(cur);

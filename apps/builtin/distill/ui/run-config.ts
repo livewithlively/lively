@@ -6,22 +6,23 @@
 //
 //  ⚠ 선택지는 **서버 카탈로그**(/api/ui/terminal/config → HARNESSES)에서 온다. 웹에 모델 목록을 박지 않는다 —
 //   모델 이름은 CLI 가 올려 버리는 값이라, 박아 두면 화면이 조용히 설치본보다 뒤처진다.
+//   카탈로그의 이름에는 버전이 없다(#6830). 어느 컴퓨터에서 실행될지 저장할 때는 모르므로, 버전은 실행 직전에 그 자리의 AI 도구에게 물어 정한다.
 //   카탈로그를 못 받으면 제공자 칸만 «자동» 으로 서고 모델·강도는 자유 입력으로 떨어진다(폼이 죽지 않는다).
 //
 //  ⚠ «자동» 의 뜻을 화면이 **정확히** 말해야 한다. 종전 화면은 빈 값을 «계정 기본값» 이라고 적었는데,
 //   그게 무엇인지는 우리가 정하는 값이 아니었다(claude 가 기본을 fable 로 올리자 무인 증류가 그대로
 //   페이블로 돌아 토큰을 태웠다 — 원준님 2026-09-16). 지금은 라이블리가 자동화 기본을 정하므로,
 //   화면도 «비우면 <그 하네스의 기본>» 이라고 이름을 대고 말한다.
-import { el } from '@lively/ui';
-import { api } from '@lively/shell';
+import { el, sayInto } from '@lively/ui';
+import { api, newestModel } from '@lively/shell';
 
 /** 하네스별 자동화 기본값 — 서버 catalog.ts AUTOMATION_DEFAULTS 와 **같은 값**을 사람 말로 적는다.
  *  ⚠ 여기는 표시 전용이다(전송되는 값이 아니다). 서버가 정본이고, 화면은 «비우면 무엇이 되는지»만 말한다. */
 const AUTO_LABEL: Record<string, { model: string; effort: string }> = {
   claude: { model: 'sonnet', effort: 'high' },
-  codex: { model: 'gpt-5.6-sol', effort: 'medium' },
-  antigravity: { model: 'gemini-3.8-flash-high', effort: 'high' },
-  grok: { model: 'grok-4.6', effort: 'medium' },
+  codex: { model: 'gpt-sol', effort: 'medium' },
+  antigravity: { model: 'gemini-hydrogen-high', effort: 'high' },
+  grok: { model: 'grok', effort: 'medium' },
 };
 
 export interface RunConfigValue { harness: string | null; model: string | null; effort: string | null }
@@ -66,6 +67,8 @@ export function runConfig(cur: Partial<RunConfigValue> | null, style: string): R
     const hKey = harnessSel.value;
     const auto = hKey && AUTO_LABEL[hKey] ? autoOf(AUTO_LABEL[hKey]) : '';
     const choices = hKey ? optionsOf(hKey, flag) : [];
+    //  버전까지 적어 저장한 값도 보인다. 그 버전이 있으면 그대로, 없어졌으면 같은 모델의 새 버전으로 실행된다.
+    if (keep && !choices.includes(keep) && choices.includes(newestModel(keep, choices))) choices.push(keep);
     sel.replaceChildren(el('option', { value: '', text: auto ? `자동: ${auto}` : '자동' }));
     for (const v of choices) sel.append(el('option', { value: v, text: v }));
     // 고른 제공자가 모르는 값이면 되살리지 않는다 — 그 조합은 실행 시점에 어차피 버려진다.
@@ -77,11 +80,11 @@ export function runConfig(cur: Partial<RunConfigValue> | null, style: string): R
   const renderAxes = (): void => {
     fillAxis(modelSel, '--model', want.model, (a) => a.model);
     fillAxis(effortSel, '--effort', want.effort, (a) => a.effort);
-    const h = cat.find((x) => x.key === harnessSel.value);
-    hint.textContent = harnessSel.value
-      ? `비워 두면 ${h?.label || harnessSel.value} 의 자동화 기본값으로 돕니다` +
-        (AUTO_LABEL[harnessSel.value] ? ` — ${AUTO_LABEL[harnessSel.value].model} · ${AUTO_LABEL[harnessSel.value].effort}.` : '.')
-      : '제공자가 [자동]이면 쓸 수 있는 AI 계정에 맞춰 고릅니다. 모델과 추론 강도도 그 AI의 자동화 기본값으로 정해집니다.';
+    const h = cat.find((x) => x.key === harnessSel.value), auto = AUTO_LABEL[harnessSel.value];
+    sayInto(hint, !harnessSel.value
+      ? '제공자가 [자동]이면 쓸 수 있는 AI 계정에 맞춰 고릅니다. 모델과 추론 강도도 그 AI의 자동화 기본값으로 정해집니다.'
+      : `비워 두면 ${h?.label || harnessSel.value}의 자동화 기본값${auto ? `(${auto.model}, ${auto.effort})` : ''}으로 실행합니다.` +
+        (auto ? ' 버전이 없는 모델은 실행할 때 가장 새 버전을 씁니다.' : ''));
   };
 
   // 제공자 칸 — 카탈로그가 오기 전에도 현재 값은 서 있어야 한다(비동기 사이에 사람이 저장할 수 있다).

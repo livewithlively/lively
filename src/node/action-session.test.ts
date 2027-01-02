@@ -35,7 +35,7 @@ test("옛 노드 상태를 불러와도 정리 작업은 숨기고 일반 세션
 
 test("접수 유예는 노드 자동화에만 적용한다", () => {
   assert.equal(rpcTimeoutMs("runAction"), 45_000);
-  assert.equal(rpcTimeoutMs("runTask"), 15_000);
+  assert.equal(rpcTimeoutMs("runWork"), 15_000);
   assert.equal(rpcTimeoutMs("kill"), 15_000);
   //  #6707 격리 실행의 첫 세션은 느리다. 만들기만 더 기다린다.
   assert.deepEqual([rpcTimeoutMs("create", "guest-9c29721a13197206"), rpcTimeoutMs("kill", "guest-9c29721a13197206"), rpcTimeoutMs("create", "guest-맥북"), rpcTimeoutMs("create", "macmini")], [90_000, 15_000, 15_000, 15_000]);

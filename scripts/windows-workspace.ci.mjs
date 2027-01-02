@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 assert.equal(process.platform, "win32");
@@ -47,6 +47,30 @@ mkdirSync(dir, { recursive: true });
 mkdirSync(dirname(original), { recursive: true });
 mkdirSync(dataA);
 writeFileSync(join(secondary, "package.json"), '{"type":"module"}');
+
+// 실제 윈도우 경로에서 TOML의 역슬래시, 따옴표와 기존 훅 승인을 검증한다.
+// 이 작업에는 npm 설치가 없으므로 런처와 마찬가지로 필요한 모듈의 타입만 지운다.
+const hooks = join(secondary, "terminal");
+const copied = new Set();
+// 시험이 불러오는 모듈을 따라가며 함께 둔다. 목록을 손으로 적으면 새로 불러온 모듈이 빠져 시험을 시작하지 못한다.
+const copy = name => {
+  if (copied.has(name)) return;
+  copied.add(name);
+  const js = stripTypeScriptTypes(readFileSync("src/" + name + ".ts", "utf8"));
+  mkdirSync(dirname(join(secondary, name)), { recursive: true });
+  writeFileSync(join(secondary, name + ".js"), js);
+  for (const [, to] of js.matchAll(/^(?:import|export)\s[^;]*?\sfrom\s+"(\.[^"]+)\.js"/gm)) copy(posix.join(posix.dirname(name), to));
+};
+copy("terminal/session-harness-home.test");
+const hookTest = execFileSync(process.execPath, [
+  "--test", "--test-reporter=tap", "--test-name-pattern=코덱스 훅의 윈도우 경로",
+  "session-harness-home.test.js",
+], { cwd: hooks, encoding: "utf8", timeout: 50_000 });
+assert.match(hookTest, /^# pass 1\r?$/m, "코덱스 훅 경로 시험 한 건이 실제로 통과해야 한다");
+// 이름이 일치하지 않아도 Node 22가 파일 자체를 통과 1건으로 세는 경우가 있다.
+assert.match(hookTest, /^ok \d+ - 코덱스 훅의 윈도우 경로와 작은따옴표를 세션 설정 사본으로 옮긴다\r?$/m);
+console.log("윈도우 대화의 기존 코덱스 훅 승인과 비활성 상태를 확인했습니다.");
+
 for (const file of ["exec-topology", "node/workspace-env"]) {
   writeFileSync(join(secondary, file.replace("node/", "node-agent/") + ".js"),
     stripTypeScriptTypes(readFileSync("src/" + file + ".ts", "utf8")));
@@ -97,3 +121,6 @@ try {
     try { mux(data, "kill-session", "-t", name); } catch { /* 이미 닫힌 세션 */ }
   }
 }
+
+// 위탁과 에이전트의 판도 방금 받은 psmux 로 띄워 본다(#6830).
+execFileSync(process.execPath, ["scripts/windows-work-pane.ci.mjs", bin], { stdio: "inherit" });

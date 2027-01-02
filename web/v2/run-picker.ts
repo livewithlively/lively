@@ -1,4 +1,5 @@
 import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
+import { effortKo } from '../lib/effort.js';
 // v2/run-picker.ts — '어디서 · 무엇으로 열까' 줄(**실행 컴퓨터 · 제공자 · 모델 · 추론강도**)과 [⚙] 새 세션 기본값(#1758·#1744·#3778).
 //
 //  ── 왜 제공자인가 ──
@@ -28,12 +29,15 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  홈 입력창(v2/views.ts) · 프로젝트 새 세션 자리(v2/panes-parts.ts) · 프로젝트 '클로드로 실행' 기본값(projects/selection.ts) ·
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, sv, toast } from '../core.js';
+import { sessionAgentOptions, type AgentOptions } from './session-agent.js';
+import type { SessionOptions } from './session-instructions.js';
+import { sessionLaunchEditor, type AssetChoice, type SessionAssets } from './session-assets.js';
 import { rememberNodePlatforms } from '../lib/node-platform.js';
 import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeLabel, nodeOptions, nodePrefOf, nodeUsable, nodeWhere, prefOption, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type NodeFallback, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
 import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
-import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
+import { menuAt, modelEfforts, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
 import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
 import { askImportLogin, openImportLogin } from './central-login.js';
@@ -57,9 +61,7 @@ export interface RunHarness {
   runtime?: { model?: boolean; effort?: boolean; both?: boolean };   // both — 두 축을 한 줄로(#5332 codex)
 }
 
-/** 추론강도 값 → 사람 말. 서버가 주는 값은 low|medium|high|xhigh|max 로 하네스마다 일부만 쓴다. */
-export const EFFORT_KO: Record<string, string> = { none: '없음', low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라' };
-export const effortKo = (v: string): string => EFFORT_KO[v] || v;
+export { EFFORT_KO, effortKo } from '../lib/effort.js';
 
 /** 모델 id 를 읽을 만하게 — 'claude-opus-4-5-20251101' → 'Opus 4 5'. 대화창 칩이 쓰던 규칙 그대로. */
 export function prettyModel(m: string): string {
@@ -168,17 +170,21 @@ export const flagDefault = (h: RunHarness | null, name: string): string => {
   return d && (f?.choices || []).includes(d) ? d : '';
 };
 export const effortChoices = (h: RunHarness | null, model: string): string[] => {
-  const scoped = h?.effortsByModel?.[model];
+  const scoped = modelEfforts(h?.effortsByModel, model);
   return Array.isArray(scoped) ? scoped : flagChoices(h, '--effort');
 };
 
 /** 줄에서 고른 값 + 기본값 창의 셋 — 생성 바디로 간다. flags 는 **빈 값을 뺀다**(빈 값 = 그 축을 안 넘긴다). node='' = 중앙 컴퓨터. */
-export interface RunPick {
+export interface InitialAgent { key: string; options: AgentOptions }
+export interface RunPick extends SessionOptions {
   harness: string; flags: Record<string, string>; node: string;
+  /** 이 지시에서 직접 고른 담당. 생략하면 서버의 기본 담당을 따른다. */
+  agentKey?: string;
+  sessionAssets?: SessionAssets;
   mode: 'normal' | 'readonly' | 'incognito'; autoApprove: boolean; writeVis: string;
 }
 export interface RunPicker {
-  /** 네 칸을 담은 요소 — 줄 왼쪽(.v2-launch-ctl)에 붙인다. */
+  /** 실행 설정을 담은 요소 — 줄 왼쪽(.v2-launch-ctl)에 붙인다. */
   el: HTMLElement;
   /** [⚙] 새 세션 기본값 단추 — 줄 오른쪽 행동 묶음(.v2-launch-act)에서 [＋] 왼쪽에 선다. */
   gear: HTMLElement;
@@ -191,6 +197,8 @@ export interface RunPicker {
    *   부르는 쪽은 쓰던 글을 그대로 두고 입력을 다시 연다.
    */
   resolve(): Promise<RunPick | null>;
+  /** 세션이 열린 뒤에만 이번 담당과 도구 선택을 비운다. */
+  resetAgent(): void;
   /** 입력 잠금(보내는 중). */
   disable(on: boolean): void;
   /** (#6324) 칸을 버릴 때 — 다시 보임을 지켜보던 문서 듣개 · 관찰자를 놓는다. 두 번 불러도 된다. */
@@ -221,13 +229,13 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
     const { source, list, dismiss } = open;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.value : undefined;
     list.replaceChildren(...[...source.options].map((option) => {
-      const checked = option.value === source.value;
+      const checked = option.selected;
       return el('button', {
         class: 'v2-run-phone-option', type: 'button', role: 'menuitemradio', 'aria-checked': String(checked), 'data-value': option.value,
         disabled: option.disabled || source.disabled,
         onclick: () => {
           if (option.disabled || source.disabled) return;
-          source.value = option.value;
+          source.selectedIndex = option.index;
           source.dispatchEvent(new Event('change', { bubbles: true }));
           open?.close();
         },
@@ -299,7 +307,7 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
  * 실행 컴퓨터·제공자·모델·추론강도 칸과 [⚙]를 만든다. 카탈로그는 비동기로 오므로 **먼저 빈 자리를 반환하고** 도착하면 채운다 —
  * 그 사이에 사람이 Enter 를 쳐도 value() 가 저장된 직전 설정을 그대로 돌려주므로 세션은 정상적으로 열린다.
  */
-export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; remember?: boolean }): RunPicker {
+export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; remember?: boolean; chooseAgent?: boolean; prompt?: () => string; initialAgent?: InitialAgent }): RunPicker {
   const remember = opts?.remember !== false;
   const prefs = runPrefs();
   const explicitFlags: Record<string, Record<string, string>> = {};
@@ -331,12 +339,18 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const provSel = sel('v2-run-prov', '어느 회사 모델로 열까요');
   const modelSel = sel('v2-run-model', '모델을 고릅니다');
   const effortSel = sel('v2-run-effort', '추론강도를 고릅니다');
+  const agentSel = sel('v2-run-agent', '담당 에이전트');
+  const selects = [nodeSel, provSel, modelSel, effortSel];
+  if (opts?.chooseAgent) selects.push(agentSel);
   const sep0 = el('span', { class: 'v2-run-sep', 'aria-hidden': 'true' });
   const sep1 = el('span', { class: 'v2-run-sep', 'aria-hidden': 'true' });
   const sep2 = el('span', { class: 'v2-run-sep', 'aria-hidden': 'true' });
+  const sep3 = el('span', { class: 'v2-run-sep', 'aria-hidden': 'true' });
+  sep3.hidden = agentSel.hidden = true;
   const measure = el('span', { class: 'v2-run-measure', 'aria-hidden': 'true' });
   const root = el('div', { class: 'v2-run' }, nodeSel, sep0, provSel, sep1, modelSel, sep2, effortSel, measure);
-  const phoneControls = phoneRunControls(root, [nodeSel, provSel, modelSel, effortSel], (source) => { if (source === nodeSel) freshenNodes(); });
+  if (opts?.chooseAgent) measure.before(sep3, agentSel);
+  const phoneControls = phoneRunControls(root, selects, (source) => { if (source === nodeSel) freshenNodes(); });
   root.append(phoneControls.el);
   let pickerDisabled = false;
   provSel.replaceChildren(el('option', { value: '' }, '불러오는 중…'));
@@ -351,13 +365,22 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
 
   // [⚙] — 기본값 창(모드·승인·기록 범위). 저장하면 툴팁을 다시 쓴다.
   //  아이콘은 톱니(프로젝트 화면 태그 설정과 같은 모양) — 첫 판의 «원 + 빛살 여덟» 은 해로 읽혔다(원준 2026-09-09).
+  let assets: AssetChoice | undefined;
+  let options: SessionOptions = {};
   const gear = el('button', { class: 'v2-launch-gear', type: 'button', 'aria-label': '새 세션 기본값' }) as HTMLButtonElement;
   gear.innerHTML = GEAR_SVG;
   gear.addEventListener('click', () => {
-    void openSessionDefaults({ caps: { hasAutoApprove: !!cur()?.hasAutoApprove, hasAutoMode: !!cur()?.hasAutoMode, hasAskMode: !!cur()?.hasAskMode } })
+    const tools = opts?.chooseAgent && harnessKey ? sessionLaunchEditor(harnessKey, agentSel.value,
+      assets, options, opts.prompt, (value, settings) => { assets = value; options = settings; },
+      { model: visVal('--model'), effort: visVal('--effort') }) : undefined;
+    void openSessionDefaults({ tools, caps: { hasAutoApprove: !!cur()?.hasAutoApprove, hasAutoMode: !!cur()?.hasAutoMode, hasAskMode: !!cur()?.hasAskMode } })
       .then((saved) => { if (saved) { paint(); opts?.onChange?.(pick()); } });
   });
-  const paintGear = (): void => { gear.title = '새 세션 기본값: ' + defaultsSummary(sessionDefaults()); };
+  const paintGear = (): void => {
+    gear.title = '새 세션 기본값: ' + defaultsSummary(sessionDefaults()) + (assets ? ' · 이번 대화의 앱과 도구 직접 선택' : '');
+    if (options.session_settings || options.request_settings) gear.title += ' · 이번 대화의 답변 방식과 메모';
+    gear.classList.toggle('has-assets', !!(assets || options.session_settings || options.request_settings));
+  };
 
   //  #5962 — 고른 컴퓨터의 AI 가 실제로 고를 수 있는 모델을 입힌다(노드 = 그 PC 의 보고 · 중앙 = 내 홈의 codex 캐시 · 없으면 카탈로그).
   //   컴퓨터를 바꾸면 paint() 가 다시 부르므로 모델 칸도 그 컴퓨터의 목록으로 바뀐다.
@@ -382,8 +405,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const refitState = { armed: false };
   /** 칸 폭 = 고른 option 의 글자 폭(머리말 참조). 카드에 붙기 전엔 잴 수 없어 ResizeObserver 가 붙는 순간 다시 잰다. */
   function fit(): void {
-    if (pickerDisabled) { for (const source of [nodeSel, provSel, modelSel, effortSel]) source.disabled = true; }
-    for (const s of [nodeSel, provSel, modelSel, effortSel]) {
+    if (pickerDisabled) { for (const source of selects) source.disabled = true; }
+    for (const s of selects) {
       if (s.hidden) continue;
       const o = s.selectedOptions && s.selectedOptions[0];
       measure.textContent = o ? (o.textContent || '') : '';
@@ -394,6 +417,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     sep0.hidden = nodeSel.hidden;
     sep1.hidden = modelSel.hidden || provSel.disabled;
     sep2.hidden = effortSel.hidden || modelSel.hidden;
+    sep3.hidden = agentSel.hidden;
     phoneControls.sync();
     // 웹폰트(Pretendard)가 그 굵기를 아직 받는 중이면 방금 잰 폭은 **대체 글꼴의 폭**이다 — 다 받은 뒤 한 번 더 잰다.
     //  칸 폭을 style.width 로 박아 두므로 글꼴이 바뀌어도 ResizeObserver 는 안 울린다. 그래서 글꼴이 늦게 온 첫 화면에서
@@ -434,7 +458,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return op;
     }));
     nodeSel.value = choices.some((o) => o.v === pref) ? pref : '';
-    nodeSel.title = '실행할 컴퓨터를 고릅니다. [자동]은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
+    nodeSel.title = '실행할 컴퓨터를 고릅니다. ‘자동’은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
   }
   function paint(): void {
     paintGear();
@@ -501,6 +525,49 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   provSel.addEventListener('change', () => { chosen = provSel.value; harnessKey = chosen; modelSel.value = ''; effortSel.value = ''; paint(); changed(); });
   modelSel.addEventListener('change', () => { currentFlags()['--model'] = modelSel.value; paintFlag(effortSel, '--effort', '추론 · AI 설정 그대로', (v) => '추론 · ' + effortKo(v)); changed(); });
   effortSel.addEventListener('change', () => { currentFlags()['--effort'] = effortSel.value; changed(); });
+  // 담당은 이번 세션에만 적용한다. AI·노드 설정이나 브라우저의 기억값에 넣지 않는다.
+  const agents = new AbortController();
+  let readingAgents = false;
+  const readAgents = async (): Promise<void> => {
+    // 재시도를 연달아 눌러도 늦게 끝난 조회가 새로 선택한 담당을 지우지 않게 한다.
+    if (readingAgents || agents.signal.aborted) return;
+    readingAgents = true;
+    try {
+      const data = opts?.initialAgent?.options ?? await sessionAgentOptions(agents.signal);
+      if (agents.signal.aborted) return;
+      if (!data.agents.length) {
+        agentSel.replaceChildren();
+        agentSel.hidden = true;
+        fit();
+        return;
+      }
+      agentSel.replaceChildren(...data.choices.map(([value, name]) => el('option', { value }, name)));
+      if (opts?.initialAgent) agentSel.value = opts.initialAgent.key === data.base?.key ? '' : opts.initialAgent.key;
+      agentSel.hidden = false;
+      fit();
+    } catch (error: any) {
+      if (agents.signal.aborted) return;
+      if ([401, 403, 404].includes(error?.status)) {
+        agentSel.replaceChildren();
+        agentSel.hidden = true;
+        fit();
+        return;
+      }
+      const retry = el('option', { value: '' }, '담당 목록 다시 불러오기');
+      agentSel.replaceChildren(el('option', { value: '' }, '기본 담당'), retry);
+      agentSel.hidden = false;
+      fit();
+    } finally { readingAgents = false; }
+  };
+  if (opts?.chooseAgent) void readAgents();
+  agentSel.addEventListener('change', () => {
+    if (agentSel.selectedIndex > 0 && !agentSel.value) {
+      agentSel.selectedIndex = 0;
+      void readAgents();
+    }
+    fit();
+    opts?.onChange?.(pick());
+  });
 
   const pick = (): RunPick => {
     const flags: Record<string, string> = {};
@@ -513,6 +580,9 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     else if (d.approve === 'ask' && h?.hasAskMode) flags['@auto_mode'] = '0';
     return {
       harness: harnessKey, flags, node: nodeKey(),
+      ...(agentSel.value ? { agentKey: agentSel.value } : {}),
+      ...(assets ? { sessionAssets: assets.values } : {}),
+      ...options,
       mode: d.mode,
       // 자동 승인 플래그가 없는 AI 엔 안 넘긴다 — 서버가 조용히 버릴 값을 화면이 «켰다»고 믿게 두지 않는다.
       autoApprove: d.approve === 'bypass' && !!h?.hasAutoApprove,
@@ -558,6 +628,14 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     const readsBeforeSend = nodeReads;
     nodes = await refreshNodes(0);
     paint();   // 칸이 말하는 곳을 방금 읽은 사실로 맞춘다
+    if (assets && (assets.harness !== harnessKey || assets.agent !== agentSel.value)) {
+      toast('담당이나 AI가 바뀌었습니다. 새 세션 기본값에서 이번 대화의 앱과 도구를 다시 선택하세요.', true);
+      return null;
+    }
+    if ((assets || agentSel.value || options.session_settings || options.request_settings) && sessionDefaults().mode === 'incognito') {
+      toast('인코그니토에서는 담당이나 도구를 고를 수 없습니다. 새 세션 기본값에서 모드를 확인하세요.', true);
+      return null;
+    }
     let ch = resolveNodeChoice(nodes, nodePref(), want());
     // 로그인 전을 이유로 전송을 멈추기 전에 최신 기기 응답을 받는다. 조회에 실패하면 실행 위치의 사본만 쓴다.
     if (ch.id && nodeReads === readsBeforeSend && needsLoginAt(nodes, ch.id, wantFor(harnessKey))) {
@@ -663,9 +741,18 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   return {
     el: root, gear,
     value: pick, resolve,
-    destroy: () => { document.removeEventListener('input', warm); shownWatch.stop(); fitObserver?.disconnect(); cancelAnimationFrame(fitFrame); },
+    resetAgent() {
+      assets = undefined;
+      options = {};
+      paintGear();
+      if (!agentSel.value) return;
+      agentSel.value = '';
+      agentSel.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    destroy: () => { agents.abort(); document.removeEventListener('input', warm); shownWatch.stop(); fitObserver?.disconnect(); cancelAnimationFrame(fitFrame); },
     disable(on: boolean) {
       pickerDisabled = on;
+      agentSel.disabled = on;
       nodeSel.disabled = on || !nodes.length; provSel.disabled = on || !harnesses.length; modelSel.disabled = on; effortSel.disabled = on; gear.disabled = on;
       phoneControls.sync();
     },

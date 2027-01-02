@@ -1,0 +1,78 @@
+{
+  "projects": {
+    "org/core": [
+      "project_member"
+    ],
+    "org/apps": [
+      "org_app_instance_project"
+    ],
+    "v6/project": [
+      "external_outbox",
+      "project",
+      "task_assignee"
+    ],
+    "v6/project-org": [
+      "activity",
+      "activity_knowledge",
+      "execution_session_task",
+      "project",
+      "project_category",
+      "project_folder",
+      "project_folder_binding",
+      "project_knowledge",
+      "project_list",
+      "project_list_member",
+      "project_member",
+      "project_repo",
+      "project_status_template",
+      "project_view",
+      "session_project"
+    ],
+    "v6/task-detail": [
+      "task_attachment",
+      "task_checklist",
+      "task_checklist_item",
+      "task_comment",
+      "task_comment_reaction",
+      "task_field",
+      "task_field_value",
+      "task_link",
+      "task_tag",
+      "task_tag_link",
+      "task_time_entry"
+    ],
+    "v6/graph-source": [
+      "project_category",
+      "project_edge"
+    ],
+    "v6/ui-vis": [
+      "project",
+      "project_folder",
+      "project_folder_member",
+      "project_list",
+      "project_list_team"
+    ],
+    "v6/project-chat": [
+      "project_chat"
+    ],
+    "v6/recovery": [
+      "project_recovery"
+    ],
+    "activity/schema": [
+      "activity",
+      "activity_touch",
+      "activity_touch_derive"
+    ],
+    "items/store": [
+      "pm_write_audit"
+    ],
+    "server/agile": [
+      "plan_cycle",
+      "plan_item",
+      "plan_item_project",
+      "retro_note",
+      "scrum_entry",
+      "scrum_line"
+    ]
+  }
+}

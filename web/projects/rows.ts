@@ -24,6 +24,7 @@ import {
   pjvRowMore, pjvSetProjStatusCustom,
 } from '../projects.js';
 import { pjvIcon, pjvSubtaskIcon } from './icons.js';
+import { canPick, matchesName, memberDirectory, personName, pickRow, type Person } from './people-pick.js';
 import { pjvPopover } from './popover.js';
 // #1313 R32 — 컬럼 시스템·커스텀 필드·필터는 projects/{columns,fields,filters}.ts 소유. 배럴(../projects.js)을
 //  거치지 않고 직결한다(배럴 경유는 역방향 엣지를 새로 만들 뿐이다).
@@ -33,8 +34,8 @@ import { pjvMeMode, pjvTaskIsMine } from './filters.js';
 import { openListForm } from './list-forms.js';
 import { pjvGroupCheck, pjvGroupReorderTarget, pjvRowActions, pjvRowCheck, pjvRowGrip, pjvRowTagsEl, pjvTagPopover } from './selection.js';
 import { pjvFolderDrag, pjvLocalSortOverride, pjvProjClosedView, pjvReloadKeepScroll } from './state.js';
-import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
-import { pjvAssigneeControl, pjvDueControl, pjvMemberDirectory, pjvPatchTask, pjvPriorityControl, pjvSaveProjMembers, pjvSaveTask, pjvStatusControl } from './task-controls.js';
+import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvResolveStatusDef, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
+import { pjvAssigneeControl, pjvDueControl, pjvPatchTask, pjvPriorityControl, pjvSaveProjMembers, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { touchText } from '../lib/touch-only.js';
 import { setGlyph } from '../lib/glyph-icon.js';
 
@@ -172,11 +173,8 @@ function pjvRenderStatusGroups(main, shownProjects, selList, opts) {
     // 프로젝트를 상태 def 로 분배 — status_raw/status 매칭, 미스매치는 카테고리 첫 def 로 흡수.
     const byKey = new Map<string, any[]>();
     for (const d of defs) byKey.set(d.key, []);
-    const firstOfCat = (cat) => defs.find((d) => d.category === cat);
     for (const p of shownProjects) {
-      let d = defs.find((x) => x.key === (p.status_raw || p.status));
-      // 미스매치는 네이티브 status 로 흡수 — done 은 Done(없으면 Closed), 그 외는 Active 첫 상태.
-      if (!d) d = (p.status === 'done' ? (firstOfCat('done') || firstOfCat('closed')) : firstOfCat('active')) || defs[0];
+      const d = pjvResolveStatusDef(p.status_raw, p.status, defs) || defs[0];
       const arr = d ? byKey.get(d.key) : null; if (arr) arr.push(p);
     }
     // 카테고리 순서로, 각 카테고리 안에서는 정의 순서. dir=-1(내림)이면 전체 역순(ClickUp group by status descending 동형).
@@ -307,12 +305,13 @@ function pjvProjStatusDot(p, reload) {
   return btn;
 }
 
-// 팀원 셀 — 멤버 페이스파일(클릭→전체 구성원 검색·다중토글 팝오버). 프로젝트의 '담당자'를 대체한다.
+// 팀원 셀 — 멤버 페이스파일(클릭→전체 구성원 검색·다중토글 팝오버). 프로젝트의 '담당자'를 대체한다. 사람과 에이전트를 함께 고른다.
 //  currentMembers=[{member_id,display_name}](보드 listProjects 가 채움). applyIds(ids)= 저장(프로젝트 행) 또는 드래프트 갱신(추가행).
+//   false 를 돌려주면 저장하지 못한 것이라 마지막 명단으로 되돌린다.
 //  태스크의 pjvAssigneeControl 과 같은 결(팝오버·아바타·체크) + 검색 인풋으로 전체 구성원에서 고른다.
 //  #5630(원준 2026-11-22 «팀원을 격상») — lead(만든 사람)를 주면 칸이 «사람 한 벌»(people-ui projPeopleStack)로 선다:
 //   리드 얼굴(테두리) + 함께 얼굴 + 이름 글, 닫힌 프로젝트는 자물쇠. 누르면 종전과 같은 팀원 고르기 창. 리드는 늘 있으니 칸이 비지 않는다.
-function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any) {
+function pjvProjTeamControl(currentMembers, applyIds: (ids: string[]) => Promise<boolean> | void, lead?: string, proj?: any) {
   let members = (currentMembers || []).map((m) => ({ id: m.member_id, name: m.display_name || m.member_id }));
   const btn = el('button', { class: 'pjv-cell-btn', type: 'button', title: '팀원' });
   function render() {
@@ -337,28 +336,28 @@ function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any)
     const search = el('input', { type: 'text', class: 'pjv-team-search', placeholder: '이름으로 검색해 추가/해제…', spellcheck: 'false', autocomplete: 'off' });
     const listBox = el('div', { class: 'pjv-team-list' });
     menu.append(el('div', { class: 'pjv-team-searchwrap' }, search), listBox);
-    let all: any = null;
-    const setIds = (ids) => {
-      members = ids.map((id) => { const m = all && all.find((x) => x.id === id); return { id, name: m ? (m.display_name || id) : id }; });
-      render(); applyIds(ids); rebuild();
+    let all: Person[] | null = null;
+    let kept = members;   // 서버가 받은 마지막 명단
+    let saving: Promise<unknown> = Promise.resolve();
+    const setIds = (ids: string[]) => {
+      const next = ids.map((id) => { const m = all && all.find((x) => x.id === id); return m ? { id, name: personName(m) } : members.find((x) => x.id === id) || { id, name: id }; });
+      members = next; render(); rebuild();
+      saving = saving.then(async () => applyIds(ids)).then((ok) => {
+        if (ok !== false) { kept = next; return; }
+        if (members === next) { members = kept; render(); rebuild(); }
+      });
     };
     function rebuild() {
       if (!all) { busy(listBox, el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' })); return; }
       const selIds = new Set(members.map((m) => m.id));
-      const q = search.value.trim().toLowerCase();
-      const cand = all.filter((m) => !q || (m.display_name || m.id).toLowerCase().includes(q));
-      if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: q ? '일치하는 사람이 없습니다.' : '구성원이 없습니다.' })); return; }
-      listBox.replaceChildren(...cand.map((m) => {
-        const on = selIds.has(m.id);
-        const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-          personFace(m.id, 'pjv-ava', m.display_name || m.id),
-          el('span', { class: 'pjv-asg-mname', text: m.display_name || m.id }),
-          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
-        item.onclick = (ev) => { ev.stopPropagation(); const cur = members.map((x) => x.id); setIds(on ? cur.filter((x) => x !== m.id) : [...cur, m.id]); };
-        return item;
-      }));
+      const cand = all.filter((m) => (canPick(m) || selIds.has(m.id)) && matchesName(m, search.value));
+      if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: search.value.trim() ? '찾는 이름이 없습니다' : '구성원이 없습니다' })); return; }
+      listBox.replaceChildren(...cand.map((m) => pickRow(m, selIds.has(m.id), () => {
+        const cur = members.map((x) => x.id);
+        setIds(cur.includes(m.id) ? cur.filter((x) => x !== m.id) : [...cur, m.id]);
+      })));
     }
-    pjvMemberDirectory().then((dir) => { all = dir; rebuild(); }).catch(() => listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '구성원을 불러오지 못했습니다.' })));
+    memberDirectory().then((dir) => { all = dir; rebuild(); }).catch(() => listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '구성원을 불러오지 못했습니다.' })));
     search.addEventListener('input', rebuild);
     setTimeout(() => search.focus(), 0);
   };
@@ -451,7 +450,7 @@ function pjvProjSessionCell(p, reload) {
         }
         menu.append(addItem);
       })
-      .catch((err) => { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '불러오지 못했습니다. ' + err.message })); });
+      .catch((err) => { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', say: '불러오지 못했습니다. ' + err.message })); });
   };
   return btn;
 }
@@ -571,7 +570,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
         if (!tasks.length) subBox.append(el('div', { class: 'pjv-proj-subnote', text: pjvMeMode.tasks && all.length ? '내가 담당인 태스크가 없습니다.' : '태스크가 없습니다.' }));
         else for (const t of tasks) subBox.append(pjvProjTaskRow(p.id, t, d.members, localReload, 1, fields));
         loaded = true;
-      } catch (e) { subBox.replaceChildren(el('div', { class: 'pjv-proj-subnote', text: '태스크를 불러오지 못했습니다. ' + e.message })); }
+      } catch (e) { subBox.replaceChildren(el('div', { class: 'pjv-proj-subnote', say: '태스크를 불러오지 못했습니다. ' + e.message })); }
       loading = false;
     };
     const setOpen = (o) => {
@@ -643,7 +642,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
 
   const rowEl = el('div', { class: 'pjv-trow pjv-proj-taskrow' },
     titleCell,
-    el('div', { class: 'pjv-tcell', 'data-col': 'team' }, pjvAssigneeControl(t, members, (pa) => pjvSaveTask(t.id, pa))), // 태스크는 담당자지만 보드 그리드의 '팀원' 열 자리(#611 순서 정렬 일치)
+    el('div', { class: 'pjv-tcell', 'data-col': 'team' }, pjvAssigneeControl(t, members, (pa) => pjvSaveTask(t.id, pa), { projectId, joined: () => pjvReloadKeepScroll(reload) })), // 태스크는 담당자지만 보드 그리드의 '팀원' 열 자리(#611 순서 정렬 일치)
     el('div', { class: 'pjv-tcell', 'data-col': 'due' }, pjvDueControl(t, (pa) => pjvPatchTask(t.id, pa, reload))),
     el('div', { class: 'pjv-tcell pjv-datecell', 'data-col': 'start' }, el('span', { class: 'pjv-fval', text: t.start_date ? pjvFmtDate(t.start_date) : '' })),
     el('div', { class: 'pjv-tcell pjv-datecell', 'data-col': 'created' }, el('span', { class: 'pjv-fval', text: t.created_at ? pjvFmtDate(t.created_at) : '' })),
@@ -808,7 +807,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
       if (draft.memberIds && draft.memberIds[0]) patch.assignee = draft.memberIds[0];
       if (draft.due_date) patch.due_date = draft.due_date;
       if (draft.priority) patch.priority = draft.priority;
-      if (created && Object.keys(patch).length) await api('/api/ui/v6/tasks/' + created.id, { method: 'POST', body: JSON.stringify(patch) }).catch(() => {});
+      if (created && Object.keys(patch).length) await pjvSaveTask(created.id, patch);
       if (taskCtx && taskCtx.invalidate) taskCtx.invalidate(indentParent.id);
       toast('“' + (indentParent.name || '위 프로젝트') + '” 에 태스크를 추가했습니다');
       pjvReloadKeepScroll(reload);

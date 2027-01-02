@@ -1,6 +1,7 @@
 // 중앙 샌드박스에서 도는 정리 업무의 판(#6830). 위탁의 판(node/work-pane)은 스스로 보고하지만 이 판에는 보고할 길이 없어 게이트웨이가 틱마다 본다.
 //  여기서 하는 것은 띄우기(startSandboxed), 지켜보기(watchSandboxed), 걷기(clearSandboxed)다. 자리 · 끝 · 다음 계정은 위탁과 같은 것을 쓴다(delegated-live.ts).
 //  ⚠ 유닛이 있을 수 있는 동안에는 작업 행을 열어 둔다 — 띄우는 중에 취소돼도 표시만 하고(agent-jobs/service.stopAgentJob), 멈추라고 한 뒤에도 끝난 것을 볼 때까지 도는 것으로 둔다. 먼저 닫으면 아무도 보지 않는 판이 남는다.
+import { dataStores } from "../db/data-stores.js";
 import { liveAgentJobDeps } from "../agent-jobs/live.js";
 import { parseWorkReport } from "../agent-jobs/plan.js";
 import { endWork, reapJob } from "../agent-jobs/service.js";
@@ -46,16 +47,16 @@ export async function startSandboxed(t: DelegateTask, pick: SchedulableNode, own
   if ("assigned" in login) return login;
   const slug = tenantSlug(), id = Number(t.id), attempt = t.attempt + 1;
   if (!slug) return { assigned: false, code: "spawn_error", reason: "워크스페이스를 알 수 없어 중앙 샌드박스에 띄우지 못합니다" };
-  const [{ prompt }, extraFlags, gateway] = await Promise.all([promptOf(t), taskHarnessArgs(t), gatewayUrl().catch(() => null)]);
+  const [{ prompt, opening }, extraFlags, gateway] = await Promise.all([promptOf(t,pick.id), taskHarnessArgs(t), gatewayUrl().catch(() => null)]);
   const sessionId = workSessionId(t.requester), from = t.result?.account_from as Why | undefined, { solo } = login;
   const seat = await takeSeat(t, pick, {
-    sessionId, bootHash: newJobSecret().hash, next: t.ai_account && from ? { account: t.ai_account, from } : null,
+    sessionId, opening, bootHash: newJobSecret().hash, next: t.ai_account && from ? { account: t.ai_account, from } : null,
     box: { dir: sandboxTaskDir(slug, id, attempt), leaseSec: LEASE_SEC, wait: async (c) => solo && ((await soloBusy(t, solo, c)) ?? (await stillOpen(c, solo))) },
   });
   if ("assigned" in seat) return seat;
   try {
     await spawnSandboxTask({
-      user: { userId: t.requester } as Parameters<typeof spawnSandboxTask>[0]["user"], taskId: id, rootKey: "shared", subpath: t.subpath, prompt, harness: t.harness, flags: t.flags ?? {}, extraFlags,
+      user: { userId: t.requester } as Parameters<typeof spawnSandboxTask>[0]["user"], taskId: id, prompt, harness: t.harness, flags: t.flags ?? {}, extraFlags,
       env: login.env, gatewayUrl: gateway, tenantSlug: slug, attempt, timeoutSec: t.timeout_sec, sessionId,
     });
   } catch (e) {
@@ -87,9 +88,15 @@ async function begin(jobId: number, since: string | null = null): Promise<void> 
   const up = !!job.boot_hash && await withTx(async (c) => {
     await store.lockConversation(c, l.conversation);
     if (!(await bootAgentJob(jobId, job.boot_hash!, newJobSecret().hash, c))) return false;
-    await c.query(`UPDATE org_task SET started_at=COALESCE($2::timestamptz, now()), result=COALESCE(result,'{}'::jsonb) - 'relaunch', updated_at=now() WHERE id=$1 AND status='running'`, [l.task, since]);
-    if (since) await c.query(`UPDATE org_agent_job SET started_at=$2 WHERE id=$1`, [jobId, since]);
-    return markUp(c, l);
+    await dataStores.agents(c).query(`UPDATE org_task SET started_at=COALESCE($2::timestamptz, now()), result=COALESCE(result,'{}'::jsonb) - 'relaunch', updated_at=now() WHERE id=$1 AND status='running'`, [l.task, since]);
+    if (since) await dataStores.agents(c).query(`UPDATE org_agent_job SET started_at=$2 WHERE id=$1`, [jobId, since]);
+    if (!(await markUp(c, l))) return false;
+    // 중앙 실행기는 원격의 첫 박동 대신 시작 응답 또는 실제로 뜬 판을 확인한다.
+    if (await one(c,`SELECT 1 FROM org_agent_run_segment s WHERE s.id=$1 AND to_jsonb(s) ? 'applied_settings'`,[l.segment])) {
+      const { confirmPreparedJob } = await import("./job-bridge.js");
+      await confirmPreparedJob(jobId,c);
+    }
+    return true;
   });
   //  다른 게이트웨이가 먼저 확인했으면 그대로 둔다. 뜨지 못한 것으로 닫은 뒤에야 떴으면 그 판을 다시 걷게 한다.
   if (!up && await unreapAgentJob(jobId)) logger.warn({ job: jobId, task: l.task }, "닫은 뒤에야 뜬 판이다 — 다시 걷는다");

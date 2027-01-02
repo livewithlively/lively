@@ -3,6 +3,7 @@
 //  이미 있다. 이 조각들을 store 에 두면 그 둘이 store 를 되import 해 순환이 난다(#1313 게이트 check-imports 가 잡는다).
 //  담는 것은 '어느 표면이든 지식 1건을 다룰 때 필요한' 규칙뿐 — 슬러그·감사·가시성 술어·아이콘 표현식.
 //  (K_COLS/K_SEL 등 조회 컬럼 집합은 store 전용이라 그대로 knowledge-store.ts 에 남긴다.)
+import { dataStores } from "../db/data-stores.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
 import { visibleListIds, effectiveViewer, type Viewer } from "./visibility.js";
 import { axisOn } from "./visibility-axes.js";
@@ -48,6 +49,23 @@ export async function knowledgeVisWhere(viewer: Viewer | undefined, params: unkn
   const base = await knowledgeVisBase(viewer, params, alias);
   if (scoped === null) return base;
   return base === "TRUE" ? scoped : `(${base} AND ${scoped})`;
+}
+
+/** 외부 키로 가리키는 지식의 요약·인용을 함께 보여줄 때 사용한다.
+ *  원본이 남아 있으면 현재 권한만 따른다. 없으면 마지막 감사가 남긴 공개 휴지통 항목만 인정한다.
+ *  삭제와 함께 소속 분류도 사라지므로 분류 범위를 선언한 앱에는 이 방법으로 보여주지 않는다.
+ *  alias는 LEFT JOIN한 지식 표, ref는 원본을 가리키는 쪽의 열이다. */
+export async function knowledgeReferenceVisWhere(viewer: Viewer, params: unknown[], alias:string, ref:string): Promise<string> {
+  if (!/^[a-z][a-z0-9_]*$/.test(alias) || !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(ref)) {
+    throw new Error("지식 참조 열을 확인해 주세요.");
+  }
+  const visible=await knowledgeVisWhere(viewer,params,alias);
+  if (await readScopeFor(viewer)) return `(${alias}.name IS NOT NULL AND ${visible})`;
+  return `(CASE WHEN ${alias}.name IS NOT NULL THEN ${visible}
+    ELSE (SELECT a.op='delete' AND a.before->>'visibility'='open'
+            FROM org_content_audit a
+           WHERE a.entity='knowledge' AND a.entity_key=${ref}
+           ORDER BY a.at DESC,a.id DESC LIMIT 1) END)`;
 }
 
 /**
@@ -118,13 +136,13 @@ export const auditKnowledge = (name: string, op: string, before: unknown, after:
  * 카테고리를 **잃은** 지식의 '봤다' 기록을 지운다(#4194) — 증류기의 카테고리 붙이기 레인이 그 지식을 다시 보게.
  *  org_classifier_seen 은 «이 레인이 이미 판정했다» 는 뜻인데, 그 판정의 결과(카테고리)가 사라졌으면 기록은 거짓이 된다.
  *  남겨 두면 그 레인은 영영 다시 안 보고, 사각지대로 세어져 «영영 못 받는다» 고 경보만 난다(#4194 적대검증).
- *  카테고리를 잃는 길: 제안 반려(unlink) · 카테고리 삭제(FK CASCADE) · 휴지통 복원(링크 미복원).
+ *  카테고리를 잃는 길: 제안 반려(unlink) · 카테고리 삭제(FK CASCADE) · 연결 기록 없이 보관했던 문서의 복원.
  *  ⚠ 아직 카테고리가 남은 지식은 건드리지 않는다(NOT EXISTS) · 실패는 저장을 깨지 않는다(재방문이 늦을 뿐) — 로그만 남긴다.
  */
 export async function forgetClassifierSeen(names: string[]): Promise<void> {
   if (!names.length) return;
   try {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `DELETE FROM org_classifier_seen s
         WHERE s.knowledge_name = ANY($1::text[])
           AND NOT EXISTS (SELECT 1 FROM knowledge_category kc WHERE kc.name = s.knowledge_name)`, [names]);

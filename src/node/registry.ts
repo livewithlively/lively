@@ -22,6 +22,8 @@ import { makeTmuxCallCensus, censusSite } from "../terminal/tmux-call-census.js"
 import { selfNodePossible } from "../exec-topology.js";   // #2599 T2 — 「이 판정이 성립하는 배포인가」의 선결 조건
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
 import { scopeKey, nodeUpgradeTenant } from "./registry-scope.js";
+import { isStopKey } from "../terminal/stop-key.js";
+import type { AttachSessionOptions, ControlMsg } from "../terminal/terminal-pty.js";
 import { cleanModelMenus, type ModelMenus } from "../terminal/harness-models.js";   // #5962 — 노드가 보고한 모델 목록(남의 PC 값이라 거른다)
 
 // 웹터미널 close 코드 확장(#869) — 로컬 4410(session-gone)/4403(no-access) 체계에 노드 사유를 더한다.
@@ -946,7 +948,7 @@ export async function nodeCanAttach(nodeId: string, sessionId: string, viewer: s
 // 브라우저 WS ↔ 노드 attach 채널 릴레이. 정책 판정(nodeCanAttach)은 호출자(terminal-pty 업그레이드)가 끝냈다.
 //  브라우저→노드: 텍스트(JSON 제어 i/r/cap)를 ctl 로 포워딩(노드가 안전한 tmux 명령으로 번역 — 명령 구성은 서버측 불변).
 //  노드→브라우저: 바이너리 채널 프레임의 payload 를 그대로 send(무디코드 — 멀티바이트 경계 보존).
-export function nodeRelayAttach(nodeId: string, sessionId: string, browser: WebSocket): void {
+export function nodeRelayAttach(nodeId: string, sessionId: string, browser: WebSocket, through?: AttachSessionOptions["through"]): void {
   // #2592 — 셀프 노드로는 **릴레이하지 않는다**. 호출부가 좌표를 이미 접으므로(relayNodeId) 여기 오면 배선 사고다.
   //  조용히 릴레이해 주면 그게 바로 이 프로젝트가 닫는 구멍(같은 tmux 를 노드 WS 로 한 바퀴 도는 attach)이라,
   //  통과시키느니 사유를 남기고 닫는다 — 화면은 좌표 없는 URL 로 다시 붙어 중앙 경로로 열린다.
@@ -969,11 +971,15 @@ export function nodeRelayAttach(nodeId: string, sessionId: string, browser: WebS
     c.chans.delete(chan);
     if (notifyNode) { try { c.ws.send(JSON.stringify({ t: "close", chan } satisfies GwToNodeMsg)); } catch { /* noop */ } }
   };
-  browser.on("message", (raw) => {
-    let m: Record<string, unknown>;
-    try { m = JSON.parse(String(raw)) as Record<string, unknown>; } catch { return; }
+  const pass = (m: ControlMsg): void => {
     try { c.ws.send(JSON.stringify({ t: "ctl", chan, m } satisfies GwToNodeMsg)); } catch { /* 노드 끊김 — close 에서 정리 */ }
-    if (m.t === "i" && (m.d === "\x1b" || m.d === "\x03")) inTenant(c, () => stopKeyHandler?.(sessionId));
+  };
+  const take = through?.(pass) ?? pass;
+  browser.on("message", (raw) => {
+    let m: ControlMsg;
+    try { m = JSON.parse(String(raw)) as ControlMsg; } catch { return; }
+    take(m);
+    if (isStopKey(m)) inTenant(c, () => stopKeyHandler?.(sessionId));
   });
   browser.on("close", () => cleanup(true));
   browser.on("error", () => cleanup(true));
@@ -1286,6 +1292,8 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     if (!next) return;
     c.logins = next;
     if (c.node.guest) void import("./guest.js").then((m) => m.rememberGuestLogins(c.node.id, next)).catch(() => { /* 다음 알림이 다시 남긴다 */ });   // #6707
+    if (c.node.guest && c.caps.has("lendLogin")) void import("../ai-accounts/guest-login.js").then(async (m) => (await m.guestLogins()).reported(c.node.id, c.node.owner_member, next))
+      .catch((err) => logger.warn({ err, node: c.node.id }, "격리 실행에서 지워진 중앙의 로그인을 되돌리지 못했다(비치명 — 세션을 만들 때 다시 준다)"));   // #6999
     logger.info({ node: c.node.id, logins: c.logins }, "이 PC 의 AI 로그인이 바뀌었다(연결 중 알림)");
     return;
   }

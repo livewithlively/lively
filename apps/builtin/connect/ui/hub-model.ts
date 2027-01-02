@@ -87,7 +87,7 @@ export interface HubIn {
   ai: readonly HubAiIn[] | null;
   /** 앱마다 연결 상태 — null 이면 못 읽었다. */
   apps: readonly HubAppIn[] | null;
-  /** 등록된 코드 저장소마다 그 주소(clone_url — 없으면 빈 글) — null 이면 못 읽었다. */
+  /** 등록된 저장소마다 그 주소 — null 이면 못 읽었다. */
   repos: readonly string[] | null;
   /** 등록된 데이터베이스마다 그 드라이버와 주소의 호스트 — null 이면 못 읽었다. */
   dbs: readonly HubDbIn[] | null;
@@ -334,6 +334,7 @@ export function hubTiles(i: HubIn): HubGroups {
       .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...(a.use ? { use: a.use } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
+  const repos = i.repos;
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
@@ -342,16 +343,16 @@ export function hubTiles(i: HubIn): HubGroups {
     const linked = linkedOf(a);
     // 수집을 꺼도 이미 연결한 사람의 등록된 저장소는 집계에 남기고, 타일에는 수집 설정을 안내한다.
     const tone = has && linked && a.collectionOff ? 'on' : a.bucket as HubTone;
-    const page = a.page && h.id === 'gitlab' ? gitlabPage(a.page, i.repos ?? []) : a.page;
+    const page = a.page && h.id === 'gitlab' ? gitlabPage(a.page, repos ?? []) : a.page;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
       word: showCount ? `${a.word} · 등록 ${n}개` : a.word, tone, linked,
       ...(a.direct ? { direct: true } : {}), ...(page ? { page } : {}),
       ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}) };
   };
-  const code: HubTile[] = i.repos == null
-    ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
-      { key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소', word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT }]
-    : CODE_HOSTS.map((h) => codeTile(h, i.repos!.filter((u) => codeHostOf(u) === h.id).length)!);
+  const code = CODE_HOSTS.map(h => codeTile(h, repos ? repos.filter(u => codeHostOf(u) === h.id).length : null))
+    .filter((t): t is HubTile => !!t);
+  if (i.repos == null) code.push({ key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소',
+    word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT });
   //  데이터베이스는 등록할 수 있는 사람(관리자)에게만 보인다. 모르는 드라이버로 등록된 것은 어느 줄에도 세지 않는다(dbKindOf).
   const dbAt = i.dbs == null ? [] : i.dbs.map((d) => dbKindOf(d?.driver, d?.host));
   const db: HubTile[] = !i.canDb ? []
@@ -389,7 +390,7 @@ export function hubPane(pane: string | null | undefined, g: HubGroups): string |
   const p = String(pane ?? '').trim();
   if (!p) return null;
   if (p === PANE_AI) return PANE_AI;
-  if (p === PANE_GIT) return PANE_GIT;
+  if (p === PANE_GIT) return g.code.some(t => t.pane === PANE_GIT) ? PANE_GIT : null;
   if (p === PANE_DB) return g.db.length ? PANE_DB : null;
   if (p.startsWith('_')) return null;
   const unread = g.apps.length === 1 && g.apps[0]!.key === 'app:_';

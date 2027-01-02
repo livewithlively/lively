@@ -1,0 +1,18 @@
+{
+  "A1": {
+    "label": "대시보드",
+    "packageKey": "dashboard",
+    "aliases": [],
+    "routes": [
+      "dashboard"
+    ],
+    "features": [
+      "dash_members",
+      "dash_people",
+      "dash_prefs_index",
+      "dash_prefs_set",
+      "dash_watch_get",
+      "dash_watch_set"
+    ]
+  }
+}

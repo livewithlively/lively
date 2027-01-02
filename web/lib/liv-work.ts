@@ -48,13 +48,30 @@ export function taskMarkOf(raw: unknown): TaskMark | null {
  *  «내가 직접 +로 해서 새로 연 세션이 아니고 세션 안에서 서브에이전트가 열거나 한 세션은 좌측 사이드바에 표시하지 않았으면 좋겠고,
  *   특별히 원할 때만 접근할 수 있게. 분류 자체가 일반적인 AI세션이 아니도록. 병렬 에이전트가 세션 잔뜩 열면 그게 왼쪽을 잔뜩 차지해.»
  *  실측(원준 계정 2026-11-15~16): 이틀 동안 원준 이름으로 열린 위탁 40건 중 38건이 예약 작업(자료 증류), 2건이 세션 안의 AI 였다.
- *  ⇒ 홈 사이드바는 이 세션을 **세우지 않는다**(main.ts sideInstances put) — 한 번 열어 본 것도 · 지금 열린 창도 안 선다(#6832).
- *   사람이 직접 고정한 것만 선다.
- *   [AI 세션] 전체 목록은 기본 보기에서 빼고 「AI가 연 세션」 칩으로만 보인다(lib/sess-all machine 축).
+ *  이 값은 출처다. 홈 표시 여부는 참여·답변 대기를 함께 본다(#7082).
  *  위탁 작업의 출처 표식과 일반 API로 연 보조 세션의 저장된 종류를 본다(#6408).
  */
 export function isMachineOpened(s: { task?: TaskMark | null; kind?: string }): boolean {
   return !!s.task || s.kind === 'auxiliary';
+}
+
+interface Conversation {
+  task?: TaskMark | null;
+  kind?: string;
+  stateKey?: string;
+  stopDot?: string;
+  pendingAsk?: boolean;
+  participated?: boolean;
+}
+
+export function needsReply(s: Conversation): boolean {
+  return !!s.pendingAsk || s.stateKey === 'waiting' || s.stopDot === 'waiting';
+}
+
+// #7082 — 직접 참여하거나 응답할 일이 있으면 일반 대화처럼 보인다.
+// 실행 세션과 합쳐지지 않은 기록은 올라온 날짜만으로 홈에 노출하지 않는다.
+export function hiddenFromHome(s: Conversation): boolean {
+  return (isMachineOpened(s) || s.stateKey === 'log') && !s.participated && !needsReply(s);
 }
 
 export function machineOpenedWhy(s: { task?: TaskMark | null; kind?: string }): string {

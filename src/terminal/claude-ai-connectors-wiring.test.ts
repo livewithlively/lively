@@ -32,14 +32,18 @@ test("W1 판 — createSession 이 판정(claude·codex 한 벌)을 내고 그 �
 });
 
 test("W4 수집 실행 — 정책이 첫 판정이다(blocked 403 · unknown 503) · 자리·폴더를 만들기 전이다", () => {
+  //  판정은 실행과 미리보기가 함께 쓰는 한 함수에 있다(#6933) — 그 첫 await 가 정책이고, 실행은 그것부터 부른다.
+  const gate = slice(src("terminal/collect-run.ts"), "async function collectAccess(", "\nfunction availableSlot(");
+  const p = gate.indexOf("const policy = await memberAiConnectorsPolicy();");
+  assert.ok(p > 0 && gate.indexOf("await ") === p + "const policy = ".length, "정책이 첫 판정이 아니다");
+  assert.match(gate, /if \(policy === "blocked"\) \{\s*throw new HttpError\(403,/);
+  assert.match(gate, /if \(policy !== "allowed"\) throw new HttpError\(503,/);
   const fn = slice(src("terminal/collect-run.ts"), "export async function startCollectRun(", "\nasync function pollOnce(");
-  const p = fn.indexOf("const policy = await memberAiConnectorsPolicy();");
-  assert.ok(p > 0, "정책 판정이 없다");
-  assert.match(fn, /if \(policy === "blocked"\) \{\s*throw new HttpError\(403,/);
-  assert.match(fn, /if \(policy !== "allowed"\) throw new HttpError\(503,/);
+  const first = fn.indexOf("await collectAccess(user, input)");
+  assert.ok(first > 0 && fn.indexOf("await ") === first, "실행이 판정보다 먼저 하는 일이 있다");
   for (const later of ["resolveMemberOsUser(", "runAtLoginSeatSh(", "createSession(user"]) {
     const i = fn.indexOf(later);
-    assert.ok(i > p, `정책 판정보다 ${later} 가 먼저다 — 막힌 워크스페이스에서도 자리를 띄운다`);
+    assert.ok(i > first, `정책 판정보다 ${later} 가 먼저다 — 막힌 워크스페이스에서도 자리를 띄운다`);
   }
 });
 

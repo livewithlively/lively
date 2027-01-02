@@ -13,4 +13,4 @@ bootstrap-domains 런북 Step 5 는 세션이 **호스트 셸로 `dm ingest < pa
 호스트 셸 없는(MCP 전용) 세션은 `dm ingest` 대신 **`domainmap_ingest`**(MCP tool / REST `POST /api/ui/domainmap/ingest`)로 동일 payload 를 쓴다. insert-only·trust-first(비-agent 소유 매핑 무클로버)·단일 트랜잭션, actor 는 게이트웨이 스탬프. (셸 있는 세션은 기존 `dm ingest < payload.json` 도 그대로 가능.)
 
 ## 토큰규율 (대량 부트스트랩)
-읽기=사실파일 grep(파일당 MCP 호출 금지) · 도메인=`category_list` 1회 · 쓰기=ingest **한 콜**(payload=전 유닛+매핑+imports; 건별 `map_code_unit` N회 금지). 대량 payload 는 파일로 떨궈 `curl -X POST /api/ui/domainmap/ingest -d @payload.json`(bearer). 분류의 나머지(남은 unmapped)는 기존 `map_unmapped`(LLM)/수동이 영구히 이어받음.
+읽기=사실파일 grep(파일당 MCP 호출 금지) · 도메인=`category_list` 1회 · 쓰기=ingest **한 콜**(payload=전 유닛+매핑+imports; 건별 `map_code_unit` N회 금지). 대량 payload 는 파일로 떨궈 `curl -X POST /api/ui/domainmap/ingest -d @payload.json`(bearer). 분류의 나머지(남은 unmapped)는 예약 `map_unmapped_headless`(맡을 에이전트를 `params.agent_key` 로 정한다)나 수동이 이어받음.

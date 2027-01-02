@@ -7,6 +7,7 @@
 //  공개 지식으로 되뱉는 걸 막기 위해). 그런데 그것만 하면 퇴사자 인수인계·장애 대응·법적 요구에서 운영이 막힌다.
 //  그래서 **열람 자체를 막는 대신 '흔적 없는 열람'을 막는다** — 사유를 적어야 열리고, 감사에 남고, 대상자가 알게 된다.
 //  (Slack 의 컴플라이언스 익스포트가 법적 근거를 요구하는 것과 같은 자리. 우리는 그걸 조직 안에서 처리한다.)
+import { dataStores } from "../../db/data-stores.js";
 import { z } from "zod";
 import { HttpError } from "../../capabilities/rest-util.js";
 import type { Capability } from "../../capabilities/types.js";
@@ -48,7 +49,7 @@ const breakGlassStart: Capability = {
     const scopeKind = input.list_id != null ? "project_list" : null;
     const scopeId = input.list_id != null ? String(input.list_id) : null;
 
-    const row: any = await one(itemsPool, `
+    const row: any = await one(dataStores.auth(itemsPool), `
       INSERT INTO vis_break_glass(member_id, reason, scope_kind, scope_id, expires_at)
       VALUES($1,$2,$3,$4, now() + ($5 || ' minutes')::interval)
       RETURNING id, started_at, expires_at`, [me, reason, scopeKind, scopeId, String(minutes)]);
@@ -81,8 +82,8 @@ const breakGlassEnd: Capability = {
     requireAdmin(user);
     const me = ctx?.actor ?? user?.userId ?? null;
     const res = input.id
-      ? await itemsPool.query(`UPDATE vis_break_glass SET ended_at=now() WHERE id=$1 AND member_id=$2 AND ended_at IS NULL`, [input.id, me])
-      : await itemsPool.query(`UPDATE vis_break_glass SET ended_at=now() WHERE member_id=$1 AND ended_at IS NULL`, [me]);
+      ? await dataStores.auth(itemsPool).query(`UPDATE vis_break_glass SET ended_at=now() WHERE id=$1 AND member_id=$2 AND ended_at IS NULL`, [input.id, me])
+      : await dataStores.auth(itemsPool).query(`UPDATE vis_break_glass SET ended_at=now() WHERE member_id=$1 AND ended_at IS NULL`, [me]);
     invalidateBreakGlass();
     return { ended: res.rowCount ?? 0 };
   },

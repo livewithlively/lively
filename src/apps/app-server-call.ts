@@ -9,7 +9,8 @@
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
-import { getApp, getActiveGrant } from "../org/store/apps.js";
+import { getApp } from "../org/store/apps.js";
+import { appDispatchGrant, type AppAssignment } from "./app-dispatch-grant.js";
 import { getMember } from "../org/store/members.js";
 import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
 import { isScope } from "../auth/scopes.js";
@@ -81,7 +82,7 @@ export interface ServerCallInput {
   level: "L0" | "L1";
   /** 인자 JSON 글. */
   body: string;
-  caller: { userId: string; name: string; scopes: string[]; unattended?: boolean };
+  caller: { userId: string; name: string; scopes: string[]; unattended?: boolean; originRun?: string; assignment?: AppAssignment };
   /** 답 본문을 이만큼(바이트)까지 모은다 — 넘는 것은 읽어 버리고 크기만 센다(흐름은 끝까지 읽는다 · 셈 · 자리를 지키려고). */
   maxBytes: number;
 }
@@ -119,6 +120,8 @@ async function serverTargetOf(app: { id: string; view: "installed" | "published"
 export async function callAppServerRoute(i: ServerCallInput, deps: ServerCallDeps = liveServerCallDeps()): Promise<{ reply: ServerCallReply; timeoutS: number }> {
   if (Buffer.byteLength(i.body, "utf8") > CALL_BODY_MAX) throw fail(413, "bad_args", `도구 인자가 너무 큽니다(${CALL_BODY_MAX / 1024 / 1024}MB 까지) — 큰 자료는 앱 폴더나 파일 주소에 두고 경로만 넘기세요`);
   const { env, row, alias } = await serverTargetOf(i.app, CALL_GUARD_MIN, deps);
+  if (i.caller.assignment && !(await appDispatchGrant(i.app.id,i.caller.userId,{assignment:i.caller.assignment})))
+    throw fail(403,"assignment_changed","에이전트에게 허용된 앱과 설치 판을 다시 확인하세요.");
   const policy = await deps.policy();
   const slot = acquireInflight(i.app.id, { workspace: policy.max_inflight_workspace, app: policy.max_inflight_app });
   if (typeof slot !== "function") {
@@ -142,6 +145,8 @@ export async function callAppServerRoute(i: ServerCallInput, deps: ServerCallDep
     const made = await cs.insertAppCall({
       appId: i.app.id, purpose: i.purpose, tool: i.tool, requester: i.caller.userId, requesterName: i.caller.name, variant: i.app.variant, alias,
       functionName: row.function_name, level: i.level, scopes: i.caller.scopes, timeoutS: policy.timeout_s, ...(i.caller.unattended ? { unattended: true } : {}),
+      ...(i.caller.originRun ? { originRun: i.caller.originRun } : {}),
+      ...(i.caller.assignment ? {assignment:i.caller.assignment} : {}),
     });
     callId = made.row.id;
     const slug = deps.slug() ?? "local";
@@ -223,7 +228,7 @@ export interface ServerJobInput {
   route: string;
   args: Record<string, unknown>;
   /** 부른 사람 — 작업을 시작하는 사람이고, 작업의 돌기 신원은 scopes(부른 연결의 권한 ∩ 동의)를 넘지 않는다. */
-  caller: { userId: string; scopes: string[]; tokenScopes: string[]; tokenHashPrefix?: string; unattended?: boolean };
+  caller: { userId: string; scopes: string[]; tokenScopes: string[]; tokenHashPrefix?: string; unattended?: boolean; originRun?: string; assignment?: AppAssignment };
   signal?: AbortSignal;
   progress?: (p: { progress: number; total?: number; message?: string }) => Promise<void>;
 }
@@ -240,7 +245,9 @@ export async function runServerToolJob(i: ServerJobInput, deps: ServerCallDeps =
   let view: Record<string, unknown>;
   try {
     view = await startAppJob({ app_id: i.app.id, route: i.route, body: i.args, label: `AI 도구 ${i.tool}` }, user,
-      { source: MCP_TOOL_JOB_SOURCE, scopeCeiling: [...i.caller.scopes], ...(i.caller.unattended ? { unattended: true } : {}) }, deps.jobDeps());
+      { source: MCP_TOOL_JOB_SOURCE, scopeCeiling: [...i.caller.scopes], ...(i.caller.unattended ? { unattended: true } : {}),
+        ...(i.caller.assignment ? {assignment:i.caller.assignment} : {}),
+        ...(i.caller.originRun ? { originRun:i.caller.originRun } : {}) }, deps.jobDeps());
   } catch (e) {
     //  작업 상한(대기 줄 · 하루 수) · 그 밖의 거절 — 사람이 읽을 글은 그대로, 코드만 단다(위 판정을 지난 뒤라 서버 상태의 거절은 드물다).
     if (e instanceof HttpError && !e.body?.code) throw fail(e.status, e.status === 429 ? "app_jobs_limit" : "app_job_refused", e.message);
@@ -283,7 +290,7 @@ export async function onCallClaim(id: number, caller: JobCaller, secret: string)
   if (c.status !== "dispatched") throw conflict(c.status === "running" ? "claimed" : "ended", "이미 시작했거나 끝난 부르기입니다(같은 부르기가 두 번 왔습니다)");
   //  부른 사람이 지금도 이 워크스페이스에서 그 앱을 쓸 수 있어야 한다 — 아니면 시작하지 않는다(그 사람 신원으로 돈다).
   const member = await getMember(c.requester);
-  if (!member || member.state !== "active" || !(await workspaceAccessAllowed(member.id)) || !(await getActiveGrant(c.app_id, member.id))) {
+  if (!member || member.state !== "active" || !(await workspaceAccessAllowed(member.id)) || !(await appDispatchGrant(c.app_id,member.id,{call:c.id}))) {
     await cs.endAppCall(id, { status: "failed", error: "requester_gone" });
     throw conflict("requester_gone", "부른 사람이 이 앱을 쓸 수 없습니다");
   }
@@ -318,7 +325,7 @@ export async function resolveCallRunPrincipal(user: LivelyUser, raw: string, now
   if (!(await workspaceAccessAllowed(member.id))) throw new HttpError(403, "부른 사람이 이 워크스페이스의 구성원이 아닙니다");
   const app = await getApp(row.app_id);
   if (!app || !canSeeApp(app, { userId: member.id, scopes: effectiveScopes(member) })) throw new HttpError(403, `이 사람은 앱 '${row.app_id}' 을(를) 쓸 수 없습니다(나만 보는 앱)`);
-  const grant = await getActiveGrant(row.app_id, member.id);
+  const grant = await appDispatchGrant(row.app_id,member.id,{call:row.id});
   if (!grant) throw new HttpError(403, `부른 사람이 앱 '${row.app_id}' 사용 동의를 거두었습니다`);
   const allowed = new Set(effectiveScopes(member).filter(isScope));   // #5799 — 팀이 준 권한까지 비춘 값
   const granted = new Set(grant.scopes);

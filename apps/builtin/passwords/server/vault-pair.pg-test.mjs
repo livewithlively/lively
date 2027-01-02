@@ -40,12 +40,12 @@ try {
   await initAllSchemas({ quiet: true });
   const { itemsPool } = await import(`${D}/db/client.js`);
   const S = await import(`${D}/builtin-apps/passwords/server/store.js`);
-  const { setVaultEnabled } = await import(`${D}/vault/enabled.js`);
+  const { switchVault } = await import(`${ROOT}scripts/test-vault-switch.mjs`);
   const { mountAppBodies, mountAppRoutes } = await import(`${D}/apps/builtin-routes.js`);
   const { loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
   const DV = await import(`${ROOT}desktop/main/vault-device.mjs`);
   const VP = await import(`${ROOT}desktop/main/vault-pair.mjs`);
-  await setVaultEnabled(true, "pg-test", "test");
+  await switchVault(true);
 
   const memIo = () => { let f = null; return { read: () => f, write: (s) => { f = s; }, encrypt: (s) => Buffer.from(s), decrypt: (b) => b.toString(), available: () => true }; };
   const computer = async (member, label) => {

@@ -34,6 +34,8 @@ const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
 const DB = "lively_pgt_node_action_6097";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-6097-nodeact-"));
+// 가상 노드의 정리 요청은 실제 하네스를 찾을 필요가 없다. 설치된 CLI가 개인 설정을 만들지 않게 한다.
+process.env.LIVELY_HARNESS_BIN_DIR = TMP;
 process.env.TERMINAL_ROOT_PERSONAL = path.join(TMP, "personal");
 process.env.TERMINAL_ROOT_SHARED = path.join(TMP, "shared");
 process.env.CONNECTOR_SECRET_KEY ??= "pgt-only-key-not-for-prod-0123456789abcdef";
@@ -64,7 +66,7 @@ const one = async (sql, args = []) => (await itemsPool.query(sql, args)).rows[0]
 const all = async (sql, args = []) => (await itemsPool.query(sql, args)).rows;
 const OWNER = "na-owner", OTHER = "na-other", ADMIN = "na-admin";
 const U = (id, admin = false) => ({ userId: id, scopes: ["memory", ...(admin ? ["admin"] : [])] });
-const CAPS = ["runTask", "runAction", "actionArtifact", "action:storage.evict@1", "action:storage.report@1"];
+const CAPS = ["runWork", "runAction", "actionArtifact", "action:storage.evict@1", "action:storage.report@1"];
 /** 던지면 { ok:false, status } 로 접는다(HttpError 의 status 를 본다). */
 const tryit = async (fn) => { try { return { ok: true, out: await fn() }; } catch (e) { return { ok: false, status: e?.status ?? e?.statusCode ?? 500, message: e?.message }; } };
 const cap = (name) => cronCapabilities.find((c) => c.name === name);
@@ -108,7 +110,7 @@ try {
   await itemsPool.query(`UPDATE org_task SET status='done', finished_at=now() WHERE status IN ('queued','running')`);
 
   // ── I1~I4 ──────────────────────────────────────────────────────────────────
-  const i1 = await ensureNodeActionDefaults("pc-old", ["runTask"]);
+  const i1 = await ensureNodeActionDefaults("pc-old", ["runWork"]);
   const old = await one(`SELECT action_defaults_at FROM org_node WHERE id='pc-old'`);
   chk("I1 정리 모르는 노드 → unsupported · 잡 없음 · 표시 없음", i1 === "unsupported" && !(await job(evictJobId("pc-old"))) && old.action_defaults_at === null, { i1, old });
   const i2 = await ensureNodeActionDefaults("pc-owner", CAPS);
@@ -211,6 +213,31 @@ try {
   await itemsPool.query(`INSERT INTO org_cron(id, action, params, interval_sec, enabled) VALUES('jl-h','agent_headless',$1,3600,true)`, [JSON.stringify({ prompt: "p", requester: OWNER })]);
   const l2 = await reasonOf();
   chk("L1 대조군 — 헤드리스 잡에 이름 → lane_names_me", l2 === "lane_names_me", l2);
+
+  // 같은 자동 정리 번호로 두 번 조회하는 사이에 담당자가 달라진 경우.
+  const oldQuery = itemsPool.query;
+  let changed = false;
+  try {
+    itemsPool.query = async function (...args) {
+      const result = await oldQuery.apply(this, args);
+      if (!changed && args[1]?.[0]===JID && /SELECT[\s\S]+FROM org_cron WHERE id=\$1/.test(args[0])) {
+        changed = true;
+        await oldQuery.call(this,"UPDATE org_cron SET params=params || $2::jsonb WHERE id=$1",[JID, { requester: OTHER }]);
+      }
+      return result;
+    };
+    r = await cron("cron_set", { id:JID, enabled:false }, U(OWNER));
+  } finally { itemsPool.query = oldQuery; }
+  const replacement = await job(JID);
+  chk("L2 정리 예약의 담당이 바뀌면 새 담당의 예약을 끄거나 덮어쓰지 않는다",
+    changed && r.status===409 && replacement.enabled && replacement.params.requester===OTHER, r.status);
+
+  // 예전에 일반 예약이 정리 전용 번호를 먼저 차지한 경우도 새 정리 예약으로 쓰지 않는다.
+  await itemsPool.query("UPDATE org_cron SET action='metric_measure',enabled=false,params=$2 WHERE id=$1",[JID, { requester: OTHER }]);
+  r = await tryit(() => setNodeEvictAuto({ nodeId:"pc-owner", actor:OWNER, admin:false, enable:true }));
+  const unrelated = await job(JID);
+  chk("L3 다른 작업이 같은 번호를 쓰면 자동 정리를 켜도 그 작업을 활성화하지 않는다",
+    r.status===409 && !unrelated.enabled && unrelated.params.requester===OTHER, r.status);
 } finally {
   await itemsPool.end().catch(() => {});
   await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});

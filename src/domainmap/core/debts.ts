@@ -1,6 +1,7 @@
 // debt_finding 쓰기 SQL 의 단일 소유 모듈 — 같은 (repo_id,title) upsert 로직이
 // ingest 경로(reconcile.ts)와 구조 리프레시 경로(refresh.ts)에서 쓰이므로 1벌만 둔다.
 // 사람이 닫은 finding(resolved/dismissed/ack)은 재개하지 않는다('kept-<status>') — 불변식.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, one, type Db } from "../db.js";
 import { httpErr, type Actor, type CurationResult } from "./types.js";
 import { logChange } from "./changelog.js";
@@ -29,7 +30,7 @@ export async function upsertDebtRow(
     ? await one(db, "SELECT * FROM debt_finding WHERE category_id=$1 AND title=$2", [d.category_id, d.title])
     : await one(db, "SELECT * FROM debt_finding WHERE repo_id=$1 AND title=$2", [repo_id, d.title]);
   if (!ex) {
-    const r = await one(db, `INSERT INTO debt_finding(repo_id,category_id,kind,title,detail,cited_refs,status,origin,run_id,created_at,updated_at)
+    const r = await one(dataStores.brain(db), `INSERT INTO debt_finding(repo_id,category_id,kind,title,detail,cited_refs,status,origin,run_id,created_at,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,'open',$7,$8,$9,$9) RETURNING id`,
       [repo_id, d.category_id ?? null, d.kind, d.title, d.detail ?? "", JSON.stringify(d.cited_refs ?? []), actor.type, run_id, now()]);
     await logChange(db, {
@@ -51,7 +52,7 @@ export async function flagStructuralDrift(
 ): Promise<string> {
   const ex = await one(db, "SELECT * FROM debt_finding WHERE repo_id=$1 AND title=$2", [repo_id, d.title]);
   if (!ex) {
-    const r = await one(db, `INSERT INTO debt_finding(repo_id,kind,title,detail,cited_refs,status,origin,run_id,created_at,updated_at)
+    const r = await one(dataStores.brain(db), `INSERT INTO debt_finding(repo_id,kind,title,detail,cited_refs,status,origin,run_id,created_at,updated_at)
       VALUES($1,'structural_drift',$2,$3,$4,'open',$5,$6,$7,$7) RETURNING id`,
       [repo_id, d.title, d.detail ?? "", JSON.stringify(d.cited_refs ?? []), actor.type, run_id, now()]);
     await logChange(db, {
@@ -73,7 +74,7 @@ export async function setDebtStatus(id: number, status: string, actor: Actor): P
   if (!ex) throw httpErr(404, "no such finding: " + id);
   const before = { status: ex.status };
   const after = { status };
-  await pool.query("UPDATE debt_finding SET status=$1,updated_at=$2 WHERE id=$3", [status, now(), id]);
+  await dataStores.brain(pool).query("UPDATE debt_finding SET status=$1,updated_at=$2 WHERE id=$3", [status, now(), id]);
   const cid = await logChange(pool, {
     repoId: ex.repo_id, entityType: "debt_finding", entityId: id, op: "update", actor,
     before, after, note: "human set status",

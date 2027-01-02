@@ -205,7 +205,7 @@ t("P1 처음 설정을 지난 사람이 셸에 오면 온보딩 영상(기초)�
 t("P2 ★ 처음 뜬 영상 창을 닫으면 «영상은 언제든 다시 볼 수 있어요» 한 번 — 다시 볼 곳 · [확인] · 두 번째 · 다시 보기 창은 안 뜬다", () => {
   assert.equal(R.p2.shown, true, "★ 처음 뜬 영상을 닫았는데 다시 볼 곳을 알리지 않는다");
   assert.equal(R.p2.role, "dialog"); assert.equal(R.p2.title, "영상은 언제든 다시 볼 수 있어요");
-  assert.match(R.p2.body || "", /왼쪽 아래 \[앱\]에서 \[사용 가이드\]/, "다시 볼 실제 자리(왼쪽 아래 [앱] › [사용 가이드])를 말하지 않는다");
+  assert.match(R.p2.body || "", /왼쪽 아래 앱에서 사용 가이드/, "다시 볼 실제 자리(왼쪽 아래 [앱] › [사용 가이드])를 말하지 않는다");
   assert.equal(R.p2.ok, "확인"); assert.equal(R.p2.focus, true, "[확인] 에 초점이 없다");
   assert.equal(R.p2.stored, true, "이 기기에 표식을 남기지 않는다 — 닫을 때마다 뜬다"); assert.equal(R.p2.afterOk, 0, "[확인] 으로 안 닫힌다");
   assert.equal(R.p2.second, 0, "★ 두 번째로 닫았는데 또 뜬다(잔소리)");

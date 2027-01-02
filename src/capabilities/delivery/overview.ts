@@ -4,6 +4,7 @@ import type { Capability } from "../types.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { canManageWorkspace } from "../principal.js";
 import type { LivelyUser } from "../../context.js";
+import { withProvider } from "../../apps/provider.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { liveToolCandidates } from "../../mcp/mcp-surface.js";   // live — 이 워크스페이스에 지금 있는 도구(#5827 꺼진 스위치에 묶인 도구는 빠진다)
 import {
@@ -52,8 +53,8 @@ export const overviewCapabilities: Capability[] = [
       // runtime 권한자: 커스텀 훅·툴 목록 + 빌트인 목록 + 툴 정책(allowlist — 시크릿 아님).
       // #1836 — 시드 훅은 코드가 SoT 라 화면도 실행본(코드 본문)을 보여야 한다. lockedHookIds 로 관리탭이
       //  read-only·배지를 그린다(편집 시도는 서버가 409 로 막지만, 막히기 전에 화면이 먼저 말해야 한다).
-      const orgHooks = isRuntime ? effectiveHooks(await listOrgHooks()) : [];
-      const orgHarnessAssets = isRuntime ? effectiveAssets(await listOrgHarnessAssets()) : [];   // #4970 잠긴 연결 스킬 = 코드 본문
+      const orgHooks = isRuntime ? withProvider(effectiveHooks(await listOrgHooks())) : [];
+      const orgHarnessAssets = isRuntime ? withProvider(effectiveAssets(await listOrgHarnessAssets())) : [];   // #4970 잠긴 연결 스킬 = 코드 본문
       const orgAssetPrefs = isRuntime ? await listAssetPrefs() : []; // #699: 멤버 개인 오버라이드(관리탭 '일괄 조회')
       const tools = isRuntime ? await listTools() : [];
       const rc = isRuntime ? (runtimeConfig ?? await getRuntimeConfig()) : null;

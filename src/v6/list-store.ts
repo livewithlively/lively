@@ -2,6 +2,7 @@
 //  네이티브 전용 — 외부 PM(ClickUp) 미러 없음(우리 매핑은 단일 컨테이너 List 유지). 따라서 enqueueExternalPush 호출 없음.
 //  리스트 멤버(project_list_member)는 웹 보드의 기본 펼침/접힘을 가르는 '참여자' — 프로젝트 팀원(project_member)과 직교.
 //  감사 org_content_audit(entity='project_list', entity_key=id) — 프로젝트의 list_id 변경은 entity='project', op='set_list'.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
@@ -63,7 +64,7 @@ export async function reorderProjectLists(ids: number[]): Promise<{ updated: num
   const clean = (ids || []).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
   if (clean.length < 2) return { updated: 0 };
   const tuples = clean.map((_id, i) => `($${i + 1}::int, ${i + 1}::int)`).join(", ");
-  const res = await itemsPool.query(
+  const res = await dataStores.projects(itemsPool).query(
     `UPDATE project_list AS pl SET sort = v.sort FROM (VALUES ${tuples}) AS v(id, sort) WHERE pl.id = v.id`, clean);
   return { updated: res.rowCount || 0 };
 }
@@ -81,7 +82,7 @@ export async function createProjectList(
 ): Promise<ProjectListRow> {
   // 신규 리스트는 맨 뒤로(기존 최대 sort + 1) — 생성 순서 보존, 사용자가 추후 재정렬 가능. category_id=소유 도메인(상속 소스).
   const catId = input.category_id != null && Number.isInteger(Number(input.category_id)) && Number(input.category_id) > 0 ? Number(input.category_id) : null;
-  const row: { id: number } = await one(itemsPool,
+  const row: { id: number } = await one(dataStores.projects(itemsPool),
     `INSERT INTO project_list(name, color, sort, created_by, category_id, created_at, updated_at)
      VALUES($1,$2,(SELECT COALESCE(MAX(sort),0)+1 FROM project_list),$3,$4,now(),now()) RETURNING id`,
     [input.name, input.color ?? null, ctx?.actor ?? null, catId]);
@@ -92,7 +93,7 @@ export async function createProjectList(
     const m = String(memberId).trim();
     if (!m || seen.has(m)) continue;
     seen.add(m);
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `INSERT INTO project_list_member(list_id, member_id, role, sort, added_at)
        VALUES($1,$2,'member',$3,now()) ON CONFLICT (list_id, member_id) DO NOTHING`,
       [row.id, m, sort++]);
@@ -122,7 +123,7 @@ export async function updateProjectList(
   if (sets.length) {
     sets.push("updated_at=now()");
     vals.push(id);
-    await itemsPool.query(`UPDATE project_list SET ${sets.join(", ")} WHERE id=$${vals.length}`, vals);
+    await dataStores.projects(itemsPool).query(`UPDATE project_list SET ${sets.join(", ")} WHERE id=$${vals.length}`, vals);
   }
   const after = await getListWithMembers(id);
   await auditList(String(id), "update", before, after, ctx);
@@ -133,7 +134,7 @@ export async function updateProjectList(
 export async function deleteProjectList(id: number, ctx?: WriteCtx): Promise<ProjectListRow> {
   const before = await getListWithMembers(id);
   if (!before) throw new Error(`리스트 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM project_list WHERE id=$1`, [id]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM project_list WHERE id=$1`, [id]);
   await auditList(String(id), "delete", before, null, ctx);
   return before;
 }
@@ -149,12 +150,12 @@ export async function setProjectListTeams(listId: number, teamIds: number[], ctx
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`DELETE FROM project_list_team WHERE list_id=$1`, [listId]);
+    await dataStores.projects(client).query(`DELETE FROM project_list_team WHERE list_id=$1`, [listId]);
     for (const raw of teamIds || []) {
       const t = Number(raw);
       if (!Number.isInteger(t) || t <= 0 || seen.has(t)) continue;
       seen.add(t);
-      await client.query(`INSERT INTO project_list_team(list_id, team_id) VALUES($1,$2)`, [listId, t]);
+      await dataStores.projects(client).query(`INSERT INTO project_list_team(list_id, team_id) VALUES($1,$2)`, [listId, t]);
       ids.push(t);
     }
     await client.query("COMMIT");
@@ -193,13 +194,13 @@ export async function setProjectListMembers(listId: number, memberIds: string[],
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`DELETE FROM project_list_member WHERE list_id=$1`, [listId]);
+    await dataStores.projects(client).query(`DELETE FROM project_list_member WHERE list_id=$1`, [listId]);
     let sort = 0;
     for (const memberId of memberIds) {
       const m = String(memberId).trim();
       if (!m || seen.has(m)) continue;
       seen.add(m);
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO project_list_member(list_id, member_id, role, sort, added_at) VALUES($1,$2,'member',$3,now())`,
         [listId, m, sort++]);
       ids.push(m);
@@ -232,7 +233,7 @@ export async function setProjectListForProject(projectId: number, listId: number
   const before: { list_id: number | null } | undefined = await one(itemsPool,
     `SELECT list_id FROM project WHERE id=$1 AND level='project'`, [projectId]);
   if (!before) throw new Error(`프로젝트 #${projectId} 없음`);
-  const after: { list_id: number | null } = await one(itemsPool,
+  const after: { list_id: number | null } = await one(dataStores.projects(itemsPool),
     `UPDATE project SET list_id=$2, updated_at=now() WHERE id=$1 AND level='project' RETURNING list_id`,
     [projectId, listId]);
   await auditOrgContent("project", String(projectId), "set_list", { list_id: before.list_id }, { list_id: after.list_id }, ctx);
@@ -250,7 +251,7 @@ export async function setProjectListSettings(id: number, patch: Record<string, u
     if (v === null || v === undefined) delete merged[k];
     else merged[k] = v;
   }
-  await itemsPool.query(`UPDATE project_list SET settings=$2::jsonb, updated_at=now() WHERE id=$1`, [id, JSON.stringify(merged)]);
+  await dataStores.projects(itemsPool).query(`UPDATE project_list SET settings=$2::jsonb, updated_at=now() WHERE id=$1`, [id, JSON.stringify(merged)]);
   const after = await getListWithMembers(id);
   await auditList(String(id), "set_settings", before.settings, after!.settings, ctx);
   return after!;

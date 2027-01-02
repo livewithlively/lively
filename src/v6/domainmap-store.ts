@@ -8,6 +8,7 @@
 //    key,name,description,should,state,cross_cutting,origin,status,units,entities,debts,proposed
 //  category 는 멀티레포(repo_id 없음)라 repos(도달 레포 distinct 수)를 추가 신호로 더한다(프론트는 무시 — 가산·하위호환).
 //  DB 는 물리 통합(domainmap 도 itemsPool 공유)이라 category(items)와 code_unit/debt_finding/activity(domainmap)를 한 풀에서 조인한다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 import { httpErr } from "../domainmap/core/types.js";
@@ -69,7 +70,7 @@ export async function saveDomainLayout(positions: { id: number; x: number; y: nu
   let saved = 0;
   for (const p of positions) {
     if (!p || typeof p.id !== "number" || typeof p.x !== "number" || typeof p.y !== "number") continue;
-    const r = await itemsPool.query(
+    const r = await dataStores.brain(itemsPool).query(
       `UPDATE category SET layout_x=$1, layout_y=$2, updated_at=now() WHERE id=$3 AND state<>'merged'`,
       [p.x, p.y, p.id]);
     saved += r.rowCount || 0;

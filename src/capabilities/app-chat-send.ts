@@ -25,7 +25,7 @@ const liveDeps: ChatSendDeps = {
     const { remoteNodeOfSession } = await import("../node/registry.js");
     return localSessionGone(sid, { remoteNode: (s) => remoteNodeOfSession(s, sessionGone), gone: sessionGone });
   },
-  deliver: async (sid, member, text) => { const { deliverPromptForMember } = await import("../terminal/deliver-prompt.js"); return deliverPromptForMember(sid, member, text); },
+  deliver: async (sid, member, text) => { const { deliverPromptForMember } = await import("../terminal/deliver-prompt.js"); return deliverPromptForMember(sid, member, text, "app_call"); },
   tenant: appSqlTenantId,
 };
 

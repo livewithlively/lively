@@ -48,6 +48,7 @@ export async function initV6ProjectCore(pool: Pool): Promise<void> {
     ALTER TABLE project ADD COLUMN IF NOT EXISTS assignee TEXT;
     ALTER TABLE project ADD COLUMN IF NOT EXISTS start_date TEXT;
     ALTER TABLE project ADD COLUMN IF NOT EXISTS due_date TEXT;
+    ALTER TABLE project ADD COLUMN IF NOT EXISTS task_completion JSONB;
     ${redefineCheck("project", "project_status_chk", "status IN ('active','done','todo','in_progress')")}
     ${redefineCheck("project", "project_priority_chk", "priority IS NULL OR priority IN ('urgent','high','normal','low')")}
     CREATE INDEX IF NOT EXISTS project_assignee_idx ON project(assignee) WHERE assignee IS NOT NULL;

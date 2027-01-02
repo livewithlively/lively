@@ -9,17 +9,21 @@
 //  ②가 이 파일이 생긴 이유다: 예전 이관은 '버전이 다르기만 하면 off 위젯을 전부 숨김으로' 되돌려서,
 //  '검토 대기'를 일부러 꺼내 둔 사람이 판이 오를 때마다 그걸 잃었다.
 //
-//  web/ 는 브라우저 ESM 이라 그대로 import 하면 core.js 의 문서 리스너가 터진다 → 컴파일 산출물
-//  (public/app/dash/*.js)에서 필요한 선언 덩어리만 잘라 평가한다(dash-widget-contracts.test.mjs 와 같은 수법).
+//  브라우저 전용 앱을 직접 불러오지 않고 해당 원본을 컴파일한 결과
+//  (apps/builtin/dashboard/ui/*.ts)에서 필요한 선언 덩어리만 잘라 평가한다(dash-widget-contracts.test.mjs 와 같은 수법).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import ts from "typescript";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const shellFile = "public/app/dash/shell.js";
-const shellSrc = readFileSync(join(root, shellFile), "utf8");
-const prefsSrc = readFileSync(join(root, "public/app/dash/prefs.js"), "utf8");
+const compiled = file => ts.transpileModule(readFileSync(join(root, file), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const shellFile = "apps/builtin/dashboard/ui/shell.ts";
+const shellSrc = compiled(shellFile);
+const prefsSrc = compiled("apps/builtin/dashboard/ui/prefs.ts");
 
 // 레지스트리 ~ dashLayout 까지 한 덩어리(중괄호 깊이로 dashLayout 의 끝을 찾는다).
 const start = shellSrc.indexOf("const DASH_WIDGETS = [");

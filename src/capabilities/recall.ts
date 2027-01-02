@@ -66,10 +66,15 @@ const recallRoute: Capability = {
   },
   // 공개범위(#1291) — 훅이 멤버 토큰으로 부르므로 게이트웨이가 신원을 안다. 그 신원으로 소환 결과를 거른다
   //  (여기가 안 막히면 잠긴 지식의 소환키가 남의 세션 첫머리에 그대로 깔린다).
-  handler: async (input, _user, ctx) => routeRecall(input, ctx?.viewer ?? null),
+  handler: async (input, user, ctx) => {
+    if (!user?.userId) throw new HttpError(403, "지식을 읽을 구성원을 확인할 수 없습니다.");
+    return routeRecall(input, ctx?.viewer ?? user.userId);
+  },
 };
 
 // 자동 소환(#5204) — 사람 프롬프트에 넣을 지식을 고른다. 훅 전용(주입 형식은 훅이 만든다) → REST 전용. 프롬프트가 쿼리 문자열에 다 안 들어가서 POST 다.
+import { memoryHits } from "./knowledge/memory.js";
+
 const knowledgeRecall: Capability = {
   name: "knowledge_recall",
   mutates: false, // 읽기전용: POST 지만 순수 읽기 — recall_route 와 같다.
@@ -101,8 +106,15 @@ const knowledgeRecall: Capability = {
   handler: async (input, user, ctx) => {
     const t0 = Date.now();
     const { text, prev, ctx: convo, defer } = input as { text: string; prev?: string; ctx?: string; defer?: boolean };
+    // 응답 직전에만 더한다. 과거 요청과 읽는 모델의 후보 목록·기록에 개인 기억을 남기지 않는다.
+    const includeMemories = async (rows: unknown[]) => {
+      const memories = await memoryHits(user, ctx, { q: text, recall: true, limit: 2 }).catch(() => []);
+      return memories.length ? [...memories, ...rows] : rows;
+    };
     //  v2(#6183) — 워크스페이스 설정을 본다. 사람 구성원의 요청만(앱 토큰은 그 앱 사용자의 것이라 넣지 않는다).
-    const member = !user?.appId && user?.userId ? user.userId : null;
+    if (!user?.userId) throw new HttpError(403, "지식을 읽을 구성원을 확인할 수 없습니다.");
+    const member = user.appId ? null : user.userId;
+    const session = user.sessionCredential?.sessionId ?? ctx?.session ?? null;
     const cfg = member ? await recallV2Config() : RECALL_V2_DEFAULT;
     //  AI 크레딧(#6493) — 우리 키를 써도 되나를 첫 단계와 나란히 미리 물어 둔다(읽는 모델을 고를 때 기억에서 바로 읽힌다). 기다리지 않는다.
     //   우리 키를 쓰지 않는 읽는 방식(본인 구독 · 없음)은 묻지 않는다 — 표본 비교 · 판정은 뒤에서 돌아 기다리게 하지 않는다.
@@ -110,7 +122,7 @@ const knowledgeRecall: Capability = {
       void import("./delivery/ai-credit.js").then((m) => m.liveAiCredit.check()).catch(() => { /* 고를 때 다시 묻는다 */ });
     }
     //  공개범위의 신원 — 디스패처가 viewer 를 안 실었으면 요청한 사람으로 좁힌다(null 은 특권 = 거르지 않음이라 열린 쪽으로 실패하면 안 된다).
-    const v2Base = { text, prev: prev ?? null, ctx: convo ?? "", member: member ?? "", session: ctx?.session ?? null, viewer: ctx?.viewer ?? member, cfg };
+    const v2Base = { text, prev: prev ?? null, ctx: convo ?? "", member: member ?? "", session, viewer: ctx?.viewer ?? user.userId, cfg };
     //  on — 뒤에서 고르고 첫 도구 호출 때 넘긴다. 그 사람에게 전달 훅이 돌 때만이다(훅이 꺼져 있으면 아무도 결과를 안 가져가 소환이 통째로 사라진다).
     //   줄을 못 열면(표가 아직 없는 DB 등) 지금 소환으로 간다.
     if (member && cfg.mode === "on" && defer && await deliverHookOn(member).catch(() => false)) {
@@ -123,13 +135,13 @@ const knowledgeRecall: Capability = {
           const diag: RecallDiag = {};
           const entries = await recallKnowledge({ text, prev }, v2Base.viewer, diag);
           const names = entries.map((e) => e.name);
-          if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: diag.route, names, n: entries.length, ms: Date.now() - t0 });
+          if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session, route: diag.route, versions:entries.map(e=>e.version), names, n: entries.length, ms: Date.now() - t0 });
           void saveV1Names(id, names).then(() => markDelivered(id, member, names, "prompt"))
             .then(() => saveArm(id, "v1", { role: "baseline", status: "ok", picked: names, ms: Date.now() - t0 })).catch(() => { /* 기록만 빠진다 */ });
           const { route: _r, ...why } = diag;
-          return { entries, ...why, v2: "on" };
+          return { entries: await includeMemories(entries), ...why, v2: "on" };
         }
-        if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
+        if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session, route: "v2", versions:immediate.map(e=>e.version), names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
         //  견주기(2026-12-14 상민 «2번») — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 회수 기록에만 남긴다(넣지 않는다 · 찾기 기록에도 안 남긴다).
         //   응답을 기다리게 하지 않는다. 같은 요청 쌍으로 v1 · v2 를 판정 모델로 견주는 재료다.
         const tv1 = Date.now();
@@ -141,13 +153,13 @@ const knowledgeRecall: Capability = {
           })
           .catch(() => { /* 견주기 재료만 빠진다 */ });
         //  v2 — 훅이 다음 요청에서 직전 대화 끝부분을 만들지 정하는 표시(꺼진 워크스페이스에서는 대화 기록을 읽지 않는다).
-        return { entries: immediate, recall_id: id, pending, v2: "on" };
+        return { entries: await includeMemories(immediate), recall_id: id, pending, v2: "on" };
       } catch (e) { console.warn(`[recall-v2] 줄을 열지 못해 지금 소환으로: ${(e as Error)?.message}`); }
     }
     const diag: RecallDiag = {};
-    const entries = await recallKnowledge({ text, prev }, ctx?.viewer ?? null, diag);
+    const entries = await recallKnowledge({ text, prev }, v2Base.viewer, diag);
     //  프롬프트 원문은 남기지 않는다(knowledge-search-log-store 머리말) — 몇 건이 무엇이 나왔는지만 있으면 잴 수 있다.
-    if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member: user.userId, session: ctx?.session, route: diag.route, names: entries.map((e) => e.name), n: entries.length, ms: Date.now() - t0 });
+    if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member: user.userId, session, route: diag.route, versions:entries.map(e=>e.version), names: entries.map((e) => e.name), n: entries.length, ms: Date.now() - t0 });
     //  shadow(또는 나중 전달을 못 받는 경우의 on) — 지금 소환을 넣고 v2 는 뒤에서 기록만. 응답을 기다리게 하지 않는다.
     const shadow = !!member && cfg.mode !== "off";
     if (shadow) {
@@ -157,7 +169,7 @@ const knowledgeRecall: Capability = {
         .catch(() => { /* 기록만 빠진다 */ });
     }
     const { route: _route, ...why } = diag;
-    return { entries, ...why, ...(shadow ? { v2: "shadow" } : {}) };
+    return { entries: await includeMemories(entries), ...why, ...(shadow ? { v2: "shadow" } : {}) };
   },
 };
 
@@ -192,7 +204,7 @@ const knowledgeRecallResult: Capability = {
     const id = Number((input as { id: number }).id);
     if (!user?.userId || user.appId || !Number.isSafeInteger(id) || id < 1) return { status: "gone", entries: [] };
     const { via, wait_ms } = input as { via?: "tool" | "stop"; wait_ms?: number };
-    return recallV2Deliver(id, user.userId, ctx?.viewer ?? user.userId, { via, waitMs: wait_ms });   // viewer 가 없으면 요청한 사람으로 좁힌다(null 은 특권)
+    return recallV2Deliver(id, user.userId, ctx?.viewer ?? user.userId, { via, waitMs: wait_ms, session: user.sessionCredential?.sessionId ?? ctx?.session ?? null });   // viewer 가 없으면 요청한 사람으로 좁힌다(null 은 특권)
   },
 };
 

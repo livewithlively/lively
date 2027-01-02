@@ -306,6 +306,8 @@ process.stdin.on("end", () => {
   const v1direct = (await cs.recallKnowledge({ text: REQ }, AMY, {})).map((e) => e.name);
   chk("V13 on — 지금 소환이 넣었을 것을 같은 줄에 기록한다(견주기)", Array.isArray(v1rec) && JSON.stringify(v1rec) === JSON.stringify(v1direct) && v1direct.length > 0, JSON.stringify([v1rec, v1direct]));
   //  읽는 모델 없음(reader none) — 고른 것 = 첫 단계 상위 2건(v-main · v-lex). 즉시 넣은 v-main 은 빼고, 즉시 거른 v-lex 는 나중에 넘긴다.
+  const otherChat = await cap("knowledge_recall_result").handler({ id: on.recall_id }, user, { ...rctx, session: "box-pgt-amy-00000003" });
+  chk("V13 on — 같은 사람이 연 다른 대화에서는 결과를 읽거나 소진할 수 없다", otherChat.status === "gone" && !otherChat.entries.length);
   const onLater = (await untilDone(on.recall_id)) === "done" ? await cap("knowledge_recall_result").handler({ id: on.recall_id, via: "tool" }, user, rctx) : null;
   chk("V13 on — 뒤의 일이 끝나면 즉시 넣은 것은 빼고 거른 것은 넘긴다", onLater?.status === "done" && JSON.stringify(onLater.entries.map((e) => e.name)) === '["v-lex"]', JSON.stringify(onLater));
   chk("V13 on — 남은 결과를 못 가져간다", (await cap("knowledge_recall_result").handler({ id: on.recall_id }, { userId: BOB, scopes: ["memory"] }, rctx)).status === "gone");

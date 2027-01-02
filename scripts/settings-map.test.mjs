@@ -67,6 +67,16 @@ check(badC.length === 0, "C4 자주 쓰는 옛 주소 " + CASES.length + "가지
 check(same(["#/system", "#/system/", "#/system/teams", "#/system?x=1", "#/systems", "#/p/1", ""].map((h) => S.SETTINGS_ROUTE.test(h)), [true, true, true, true, false, false, false]), "C5 설정 주소 판정(비슷한 이름은 아니다)");
 const read6 = ["#/system", "#/system/teams", "#/system/teams?a=1", "#/system/teams/x", "#/system/%", ""].map(S.settingsKeyOf);
 check(same(read6, ["", "teams", "teams", "teams", "%", ""]), "C6 주소에서 키 읽기(깨진 글자도 던지지 않는다)", read6);
+//  #6933 — 수집 · 증류의 AI 주입기 설정에 있던 키트 자동 업데이트는 전체 설정의 [일반]에서만 고친다. 옛 주소도 그 칸을 연다.
+const KIT = ["#/context/deliver/kit", "#/context/deliver/kit?from=settings"];
+check(KIT.every((h) => S.SETTINGS_ROUTE.test(h) && same(at(S.settingsKeyOf(h)), { kind: "menu", menu: "general", part: "@update" })), "C7 ★ 키트 자동 업데이트의 옛 주소는 일반의 자동 업데이트를 연다", KIT.map((h) => at(S.settingsKeyOf(h))));
+check(!["#/context/deliver", "#/context/deliver/work", "#/context/deliver/kitten", "#/context/recall"].some((h) => S.SETTINGS_ROUTE.test(h)), "C8 수집 · 증류의 다른 화면은 그대로 제 화면이다");
+//  담당 앱으로 옮긴 설정은 전체 설정에서 왔다는 표시(?from=settings)를 붙여 열고, 그 화면에서 전체 설정으로 돌아온다.
+const BACK = "#/system/inject";
+check(same(at(S.settingsKeyOf(BACK)), { kind: "menu", menu: "inject" }), "C9 돌아오는 주소는 AI 주입 문구 메뉴다", at(S.settingsKeyOf(BACK)));
+const went = [...read("web/v2/me-auto.ts").matchAll(/'(#\/[^']*from=settings)'|'(\?from=settings)'/g)].length;
+const back = [["web/context-deliver.ts", 1], ["web/context-history.ts", 1], ["apps/builtin/agent-record/ui/app.ts", 1]].filter(([f, n]) => (read(f).match(/#\/system\/inject/g) || []).length !== n);
+check(went === 3 && back.length === 0 && /전체 설정으로 돌아가기/.test(read("apps/builtin/agent-record/ui/app.ts")), "C10 ★ 전체 설정에서 여는 담당 화면 셋(AI 주입기 설정 · 지식 소환 · 공통 설정)은 저마다 전체 설정으로 돌아온다", { went, back });
 
 // ── D. 권한 — 판정은 admin-shell 의 것을 부르고, 여기서는 안 보이는 칸을 뺀다 ──
 const vis = (f) => S.visibleSettings(f).map((m) => m.key);
@@ -84,6 +94,7 @@ check(hit("팀")[0] === "팀", "E1 이름이 같은 것이 맨 앞", hit("팀").
 check(hit("감사 로그").includes("AI 도구 호출") && hit("sso").includes("회사 로그인") && hit("세션 공유").includes("대화 모으기"), "E2 옛 이름으로도 찾는다(대소문자를 보지 않는다)");
 check(same([hit(""), hit("   "), hit("없는설정이름")], [[], [], []]), "E3 빈 말 · 없는 말은 0개");
 check(hit("프로필").includes("프로필") && !hit("사용량").includes("사용량") && hit("사용량", { managed: true }).includes("사용량"), "E4 [나] 창의 것도 찾고, 사용량은 매니지드에서만");
+check(hit("키트 자동 업데이트").includes("자동 업데이트") && hit("소환 설정").includes("지식 소환"), "E6 자리를 옮긴 설정은 옛 이름으로도 찾는다", [hit("키트 자동 업데이트"), hit("소환 설정")]);
 check(hit("자동화").includes("자동화") && !hit("미리보기", { can: (g) => g !== "preview-envs" }).includes("미리보기"), "E5 앱으로 옮긴 것도 찾고, 권한이 없으면 안 나온다");
 
 console.log(`settings-map: ${pass} passed, ${fail} failed`);

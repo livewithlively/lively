@@ -21,6 +21,7 @@
 //  · **다시 열 수 없는 세션은 끄지 않는다**: 장부 행이 없거나 · 그 컴퓨터에서 직접 띄워 나중에 발견된 행(discovered — 복원 좌표가 없어
 //    복원이 거절된다, session-state.ts) · 행의 노드가 이 컴퓨터가 아님 → 판정 재료에서 장부 행을 빼 «장부 행 없음» 으로 남긴다.
 //  ⚠ 파괴적 갈래다(#2258) — 모르면 안 끈다: 그 PC 터미널 클라이언트를 못 가르면 그 컴퓨터를 이번 판에 통째로 건너뛴다.
+import { dataStores } from "../db/data-stores.js";
 import { logger } from "../log.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
@@ -144,12 +145,12 @@ function defaultDeps(): NodeStopDeps {
     reap: (nodeId, id, owner) => reapNodeSession(nodeId, id, owner),
     remind: async (nodeId, id, owner, text) => {
       const { deliverPrompt } = await import("../terminal/deliver-prompt.js");
-      await deliverPrompt(id, text, { nodeId });
+      await deliverPrompt(id, text, { nodeId, source: "system" });
     },
     dropStrayReminders: async () => {
       const { itemsPool } = await import("../db/client.js");
       const { STALE_REMINDER_TEXT } = await import("./session-stop-rule.js");
-      const r = await itemsPool.query(`DELETE FROM org_session_outbox WHERE text=$1 AND status IN ('queued','sending','failed')`, [STALE_REMINDER_TEXT]);
+      const r = await dataStores.agents(itemsPool).query(`DELETE FROM org_session_outbox WHERE text=$1 AND status IN ('queued','sending','failed')`, [STALE_REMINDER_TEXT]);
       return r.rowCount ?? 0;
     },
     sweep: (over) => sweepSessionStopRule(over),
@@ -320,7 +321,7 @@ export interface NodeReapDeps {
   kill: (nodeId: string, id: string, owner: string) => Promise<void>;
   markEnded: (id: string, e: SessionEndInput, atSec: number) => Promise<boolean>;
   revertEnded: (id: string, why: string, atSec: number) => Promise<boolean>;
-  revokeTokens: (id: string) => Promise<unknown>;
+  prepareEnd: (nodeId: string, id: string, owner: string) => Promise<() => Promise<void>>;
   now: () => number;
 }
 
@@ -346,7 +347,8 @@ function defaultReapDeps(): NodeReapDeps {
     },
     markEnded: (id, e, atSec) => markSessionEnded(id, e, {}, atSec),
     revertEnded: (id, why, atSec) => revertSessionEnded(id, why, atSec),
-    revokeTokens: async (id) => (await import("../terminal/profiles.js")).retireSessionTokens(id),   // #5611 — 훅 토큰은 유예 뒤(SessionEnd 캡처가 그 토큰으로 올린다)
+    prepareEnd: async (nodeId, id, owner) => (await import("../agent-runtime/session-termination.js"))
+      .prepareSessionTermination(id, { nodeId, owner }),
     now: () => Date.now(),
   };
 }
@@ -360,6 +362,7 @@ function defaultReapDeps(): NodeReapDeps {
  */
 export async function reapNodeSession(nodeId: string, id: string, owner: string, over: Partial<NodeReapDeps> = {}): Promise<void> {
   const d: NodeReapDeps = { ...defaultReapDeps(), ...over };
+  const finish = await d.prepareEnd(nodeId, id, owner);
   const seen = await within(d.seen(nodeId, id), END_PREP_MS, undefined);
   const at = Math.floor(d.now() / 1000);
   const end: SessionEndInput = { why: "reclaim", ...(seen !== undefined ? { seen } : {}) };
@@ -377,7 +380,7 @@ export async function reapNodeSession(nodeId: string, id: string, owner: string,
     if (wrote) await d.revertEnded(id, end.why, at).catch(() => false);
     throw e;
   }
-  await Promise.resolve(d.revokeTokens(id)).catch((e) => logger.warn({ err: e, id, node: nodeId }, "원격 PC 하네스 종료 규칙: 훅·MCP 자격 회수 실패(비치명)"));
+  await finish();
 }
 
 // ── 마감 깨움 ─────────────────────────────────────────────────────────────────────────────────────

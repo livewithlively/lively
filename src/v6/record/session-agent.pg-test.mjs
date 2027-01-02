@@ -111,6 +111,53 @@ try {
   await sql(`INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES ('sa-mem-closed', 'member', $1)`, [SPONSOR]);
   const sa = await cap("org_harness_asset_upsert").handler({ id: "sa-skill", kind: "skill", label: "이탈 분석", description: "이탈을 분석한다", body: "1. 지난주 이탈 수를 본다", agent_key: "sa-main" }, admin, { actor: OWNER, source: "web" });
 
+  // 대화 만들기 화면과 MCP의 선택 목록은 요청 가능한 담당 이름만 노출한다.
+  const { withInitialAgent } = await import(`${D}/terminal/initial-agent.js`);
+  const { sessionProjectContext } = await import(`${D}/terminal/session-project-routes.js`);
+  const picks = await cap("session_agents").handler({}, human(MATE));
+  const denied = await cap("session_agents").handler({}, human(OTHER));
+  chk("선택 목록은 관계와 공개할 열을 제한한다", picks.agents.some(a => a.key === "sa-main" && a.name === "가온")
+    && !denied.agents.some(a => a.key === "sa-main") && picks.agents.every(a => Object.keys(a).sort().join() === "default,key,name"));
+  const openingId = "box-sa-mate-5639abce";
+  const launchInput = { agentKey: "sa-main", harness: "codex", preissued: { id: openingId, hookToken: "mock", mcpToken: "mock" } };
+  let role = "", starts = 0;
+  const spawn = async () => {
+    starts++;
+    role = (await sessionProjectContext(human(MATE), openingId, -1)).agent_context ?? "";
+    return { id: openingId };
+  };
+  const stop = async () => {};
+  const noPermission = await attempt(() => withInitialAgent(launchInput, OTHER, null, spawn, stop));
+  chk("담당이 거절한 사람은 실행 전 중단", noPermission.status === 403 && starts === 0, noPermission);
+  await withInitialAgent(launchInput, MATE, null, spawn, stop);
+  const next = await sessionProjectContext(human(MATE), openingId, 1);
+  const ownerOnly = await sessionProjectContext(human(OTHER), openingId, -1);
+  chk("프로젝트가 없는 첫 입력 전에 역할을 결정하고 다른 사람과 다음 입력에는 다시 싣지 않는다",
+    starts === 1 && /가온/.test(role) && !next.agent_context && !ownerOnly.agent_context && !ownerOnly.found);
+  await sql("INSERT INTO org_session_state(id,owner,harness,dir,claude_session_id) VALUES($1,$2,'codex','/tmp',gen_random_uuid()) ON CONFLICT DO NOTHING",[openingId,MATE]); // 번호가 없으면 담당을 뗄 수 없다
+  const currentAttachment=async()=> (await sql(`SELECT id FROM org_session_agent
+    WHERE session_id=$1 AND member_id=$2 AND detached_at IS NULL`,[openingId,MATE]))[0]?.id;
+  const firstAttachment=await currentAttachment();
+  const indirect=[
+    [{},{nested:true}],[{},{agent:"claude-code"}],[{},{readOnly:true}],
+    [{sessionCredential:{workspaceId:currentWorkspaceId(),sessionId:openingId,purpose:"hook"}}],
+    [{tokenSource:"surface"}],[{oauthClientId:"external"}],
+  ];
+  const applied=[];
+  for(const [n,[identity,flags]] of indirect.entries()){
+    const actor={...human(MATE),...identity},ctx={source:"mcp",session:openingId,...flags};
+    const drop=await attempt(()=>cap("session_agent_detach").handler({},actor,ctx));
+    const add=await attempt(()=>cap("session_agent_attach").handler({agent:"sa-main"},actor,ctx));
+    if(drop.status!==403 || add.status!==403) applied.push(n);
+  }
+  chk("안쪽 실행·다른 하네스·읽기 전용·훅·대리 호출은 바깥 대화 담당을 교체하거나 해제할 수 없다",
+    !applied.length && !!firstAttachment && await currentAttachment()===firstAttachment,applied);
+  await cap("session_agent_detach").handler({}, human(MATE), { session: openingId });
+  const failed = "box-sa-mate-5639abcf";
+  const broken = await attempt(() => withInitialAgent({ ...launchInput, preissued: { ...launchInput.preissued, id: failed } }, MATE, "test-node",
+    async () => { throw new Error("failed"); }, stop));
+  chk("실행 실패 후 새로 예약한 담당·세션은 활성 상태로 남지 않는다",
+    broken.threw && broken.msg === "failed" && !(await es.executionSessionProject(failed, MATE)) && !await sessionAgentSection(failed, MATE));
   // ── A1 붙이기 ──
   const SID = "claude-sa-0001";
   await es.claimExecutionSession(SID, MATE, "claude");
@@ -130,6 +177,8 @@ try {
     none: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-none" }, human(MATE), { session: SID })),
     app: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(MATE), appId: "agent-record" }, { session: SID })),
     job: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(mainId.member_id), toolCeiling: ["agent_brief"] }, { session: SID })),
+    run: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(MATE), run: { ws: currentWorkspaceId(), run: "r-1" } }, { session: SID })),
+    agent: await attempt(() => cap("session_agents").handler({}, human(mainId.member_id), {})),
     notMine: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, human(MATE), { session: "claude-sa-0002" })),
   };
   await define({ key: "sa-main", stage: "paused" });
@@ -140,7 +189,7 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   chk("A2 붙이기 거절 — 관계 밖 403 · 없는 에이전트 404 · 앱 토큰 · 작업 토큰 403 · 들어갈 수 없는 세션 403 · 멈춘 에이전트 409 · 스위치 꺼짐 404",
     a2.other.status === 403 && a2.other.code === "not_requester" && a2.none.status === 404 && a2.app.status === 403 && a2.job.status === 403
-      && a2.notMine.status === 403 && a2.paused.status === 409 && a2.off.status === 404, a2);
+      && a2.run.status === 403 && a2.agent.status === 403 && a2.notMine.status === 403 && a2.paused.status === 409 && a2.off.status === 404, a2);
 
   // ── A4 기록 신원 ──
   const deps = { sessionAllowed: async () => true };
@@ -183,7 +232,6 @@ try {
     !k6.threw && (await ownerOf("sa-k-attached2")) === "sa-main" && !k7.threw && (await ownerOf("sa-k-old")) === null, { k6, k7, owner: await ownerOf("sa-k-attached2"), old: await ownerOf("sa-k-old") });
 
   // ── A6 맥락 재주입(훅이 읽는 프로젝트 맥락 끝) ──
-  const { sessionProjectContext } = await import(`${D}/terminal/session-project-routes.js`);
   const pid = (await sql(`INSERT INTO project(level, name, status, created_by) VALUES('project','세션 에이전트 시험','active',$1) RETURNING id`, [MATE]))[0].id;
   await sql(`UPDATE project SET folder = 'project/' || id WHERE id = $1`, [pid]);
   fs.mkdirSync(path.join(process.env.TERMINAL_ROOT_SHARED, "project", String(pid)), { recursive: true });
@@ -234,7 +282,7 @@ try {
   // ── R1(격리 리뷰 4단계 R1) ──
   const memberOf = async (k) => (await sql(`SELECT member_id FROM agent WHERE key = $1`, [k]))[0]?.member_id;
   const auto = async (k, jobId) => ({ surface: "mcp", member: await memberOf(k), admin: false, agent: k, agent_job_id: jobId });
-  for (const [agent, area, tier, extra] of [["sa-main", "ops", "sole", {}], ["sa-main", "principle", "sole", {}], ["sa-other", "ops2", "pre_approval", { ratifier: "agent:sa-main" }]])
+  for (const [agent, area, tier, extra] of [["sa-main", "ops", "sole", {}], ["sa-main", "metric_link", "sole", {}], ["sa-other", "ops2", "pre_approval", { ratifier: "agent:sa-main" }]])
     await record.call("right_propose", web, { agent, area, tier, basis_md: "시험", reason: "시험", apply: true, ...extra });
   const SID2 = "claude-sa-0003";
   await es.claimExecutionSession(SID2, SPONSOR, "claude");
@@ -250,9 +298,11 @@ try {
   chk("R1-1 대화에서 에이전트로 정한 결정은 단독 결정권 영역이어도 사전 승인(책임자 판정) · 그 사람이 적힌다 · 자율 실행은 바로 정한다",
     dAuto.out?.status === "decided" && dSteer.out?.status === "proposed" && dSteer.out?.judge === SPONSOR && dRow?.tier_used === "pre_approval" && dRow?.steered_by === MATE,
     { dAuto, dSteer, dRow });
-  const P = (statement, extra = {}) => ({ add: [{ statement, rationale_md: "시험", cases: [{ decision_id: dAuto.out?.decision_id }] }], reason: "시험", ...extra });
-  const pAuto = await attempt(() => record.call("principle_propose", autoMain, P("숫자를 먼저 본다")));
-  const pSteer = await attempt(() => record.call("principle_propose", mateCtx, P("짧게 보고한다")));
+  for (const n of [0, 1, 2, 3, 4]) await record.call("metric_define", web, { key: `sa_m${n}`, label: `지표 ${n}`, unit: "%", concept_md: "시험", def: { kind: "numeric", measured_by: "member", how_md: "센다", grain: "week" } });
+  /** 지표 n 이 다음 지표를 움직인다는 가설을 잇자는 변경안. */
+  const P = (n, extra = {}) => ({ intent: "link", add: [{ from: `sa_m${n}`, to: `sa_m${n + 1}`, kind: "hypothesis", basis_md: "시험" }], reason: "시험", ...extra });
+  const pAuto = await attempt(() => record.call("metric_propose", autoMain, P(0)));
+  const pSteer = await attempt(() => record.call("metric_propose", mateCtx, P(1)));
   const crRow = pSteer.out ? (await sql(`SELECT status, steered_by, proposed_by FROM change_request WHERE id = $1`, [pSteer.out.change_request_id]))[0] : null;
   chk("R1-2 대화에서 낸 변경안은 단독 결정권이어도 바로 확정하지 않는다 · 낸 쪽은 에이전트 · 그 사람이 적힌다 · 자율 실행은 바로 확정",
     pAuto.out?.status === "applied" && pSteer.out?.status === "proposed" && crRow?.status === "proposed" && crRow?.steered_by === MATE && crRow?.proposed_by === "agent:sa-main",
@@ -274,8 +324,8 @@ try {
   chk("R1-4 실행이 정한 결정은 대화에서 고치지 못한다", upd.code === "not_yours", upd);
 
   // 5 — 열쇠 · 거두기
-  const pK = await record.call("principle_propose", mateCtx, P("한 줄로 답한다", { op_key: "sa-op-1" }));
-  const replay = await attempt(() => record.call("principle_propose", sponsorCtx, P("한 줄로 답한다", { op_key: "sa-op-1" })));
+  const pK = await record.call("metric_propose", mateCtx, P(2, { op_key: "sa-op-1" }));
+  const replay = await attempt(() => record.call("metric_propose", sponsorCtx, P(2, { op_key: "sa-op-1" })));
   const wSponsor = await attempt(() => record.call("change_withdraw", sponsorCtx, { id: pK.change_request_id, note: "남의 것" }));
   const wMate = await attempt(() => record.call("change_withdraw", mateCtx, { id: pK.change_request_id, note: "내가 거둔다" }));
   chk("R1-5 같은 에이전트를 붙인 다른 사람에게 열쇠 응답이 재생되지 않는다 · 대화에서는 그 사람이 낸 변경안만 거둔다",
@@ -317,7 +367,7 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   const on8 = await gatedOffToolNames();
   chk("R1-8 멈춘 에이전트 — 새 지식은 주인 없음 · session_agent 는 기본 에이전트로 일한다고 말한다 · 꺼진 동안에도 뗀다 · 꺼지면 세 도구가 목록에서 빠진다",
-    !k8.threw && (await ownerOf("sa-k-paused")) === null && st8.default === true && st8.usable === false && det8.out?.detached === true
+    !k8.threw && (await ownerOf("sa-k-paused")) === null && st8.default === false && st8.usable === false && det8.out?.detached === true
       && ["session_agent_attach", "session_agent_detach", "session_agent"].every((n) => off8.has(n) && !on8.has(n)),
     { k8: k8.threw ? k8 : "ok", owner: await ownerOf("sa-k-paused"), st8, det8 });
   await cap("session_agent_attach").handler({ agent: "sa-main" }, human(MATE), { session: SID });
@@ -351,13 +401,14 @@ try {
   const brief = await attempt(() => (async () => record.call("agent_brief", await ctxOf(MATE, SID, "sa-other"), { agent: "sa-other" }))());
   const fb = await attempt(() => record.call("feedback_add", mateCtx, { agent: "sa-main", body_md: "대화에서 남긴 말" }));
   const fbRow = (await sql(`SELECT author_member FROM agent_feedback WHERE body_md = '대화에서 남긴 말'`))[0];
-  const catId = (await sql(`SELECT id FROM category WHERE key = 'sa-cat'`))[0]?.id;
-  const q13 = await attempt(() => record.call("question_raise", mateCtx, { slot: { question: "이탈의 첫 신호는 무엇인가", kind: "fact", category_id: catId, visibility: "members" },
-    question: "첫 신호를 무엇으로 볼까", reason: "unknown", ask_whom: SPONSOR, confirm_new_slot: true }));
-  const aud13 = (await sql(`SELECT ra.subject_id FROM record_audience ra JOIN belief b ON b.id = ra.record_id WHERE ra.record_kind = 'belief' AND b.question = '이탈의 첫 신호는 무엇인가'`)).map((r) => r.subject_id);
+  const g13 = await attempt(() => record.call("goal_propose", mateCtx, { statement: "이탈의 첫 신호를 찾는다", criteria_md: "첫 신호를 정한다", owner: { agent: "sa-main" }, expectation: "learning", visibility: "members",
+    measures: [{ metric: "sa_m0", role: "primary", proxy_rationale_md: "시험", baseline: 1, target: 2, direction: "up", due_on: "2027-12-31" }], reason: "시험" }));
+  const aud13 = (await sql(`SELECT ra.subject_id FROM record_audience ra WHERE ra.record_kind = 'goal' AND ra.record_id = $1`, [g13.out?.goal_id ?? 0])).map((r) => r.subject_id);
   chk("R1-13 붙인 세션에서 다른 에이전트를 읽는다 · 피드백은 사람으로 남는다 · 회원 공개 기록은 그 에이전트(구성원) · 책임자도 대상",
-    !brief.threw && !fb.threw && fbRow?.author_member === MATE && !q13.threw && [MATE, SPONSOR, mainId.member_id].every((m) => aud13.includes(m)),
-    { brief: brief.threw ? brief : "ok", fb, fbRow, q13: q13.threw ? q13 : "ok", aud13 });
+    !brief.threw && !fb.threw && fbRow?.author_member === MATE && !g13.threw && [MATE, SPONSOR, mainId.member_id].every((m) => aud13.includes(m)),
+    { brief: brief.threw ? brief : "ok", fb, fbRow, g13: g13.threw ? g13 : "ok", aud13 });
+  const q13 = await record.call("question_raise", mateCtx, { question: "첫 신호를 무엇으로 볼까" }), row13 = (await sql(`SELECT created_by, ask_whom FROM open_question WHERE id = $1`, [q13.question_id]))[0];
+  chk("R1-13 대화에서 낸 질문은 그 에이전트의 질문으로 남고, 물을 사람을 적지 않으면 책임자에게 간다", row13?.created_by === "agent:sa-main" && row13.ask_whom === SPONSOR, { q13, row13 });
 
   // ── R2(격리 리뷰 4단계 R2) ──
   //  1 — 쓰기 응답 · 지식 응답
@@ -385,7 +436,7 @@ try {
     off5.status === 409 && made5.length === 0 && rev5b === rev5a + 1, { off5, made5, rev5a, rev5b });
   //  6 — 실행은 대화의 것을 접거나 거두지 못한다 · 밀린 초안 · 브리프
   const dSteer6 = await record.call("decision_record", mateCtx, DEC("대화에서 정한 것 — 실행이 못 접는다"));
-  const pSteer6 = await record.call("principle_propose", mateCtx, P("대화에서 낸 원칙 — 실행이 못 거둔다"));
+  const pSteer6 = await record.call("metric_propose", mateCtx, P(3));
   const draft6 = await record.call("decision_record", mateCtx, DRAFT("오래된 대화 초안"));
   await sql(`UPDATE decision SET created_at = now() - interval '4 days' WHERE id = $1`, [draft6.decision_id]);
   const cancel6 = await attempt(() => record.call("decision_update", autoMain, { id: dSteer6.decision_id, status: "cancelled", note: "실행이 접어 본다" }));

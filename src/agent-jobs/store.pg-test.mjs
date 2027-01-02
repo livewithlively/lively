@@ -54,6 +54,41 @@ try {
   const others = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_agent_job WHERE requester NOT LIKE $1 AND status IN ('queued','starting','running')`, [`${REQ}%`])).rows[0].n;
   if (others > 0) throw new Error(`이 DB 에 시험 밖의 열린 작업이 ${others}건 있다 — 빈 DB 에서 돌린다`);
 
+  {
+    const id = await running("standalone");
+    const { confirmPreparedJob } = await import(`${DIST}/agent-runtime/job-bridge.js`);
+    const { defaultGuide } = await import(`${DIST}/agent-runtime/guidance.js`);
+    const { standaloneOpening } = await import(`${DIST}/agent-runtime/standalone-job.js`);
+    const first = standaloneOpening(await st.getAgentJob(id), {
+      guide: defaultGuide(true), system: null, mcpOnly: false, effort: null, toolCeiling: null, recordAgent: null,
+    }).report;
+    await st.recordStandaloneJob(id, first);
+    chk("A0 독립 작업은 가짜 실행 구간을 만들지 않고 원래 작업에 준비한 설정을 보관한다",
+      !(await st.agentJobRunSegment(id)) && (await st.standaloneJobReport(id))?.received == null && (await st.standaloneJobReport(id))?.purpose === "manual");
+    await Promise.all([confirmPreparedJob(id), confirmPreparedJob(id)]);
+    await st.recordStandaloneJob(id, { ...first, purpose:"app" });
+    const got = await st.standaloneJobReport(id);
+    chk("A0 첫 응답 뒤 받은 기록은 다시 적거나 다른 설정으로 고칠 수 없다",
+      got?.received === true && got.purpose === "manual" && Object.keys(got?.decisions ?? {}).length === 120);
+    const lost = await running("lost");
+    await st.recordStandaloneJob(lost, first);
+    await st.finishAgentJob(lost, { status:"failed", error:"응답 없음", from:["running"] });
+    await confirmPreparedJob(lost);
+    chk("A0 시작 응답을 받기 전 끝난 경우 뒤늦은 통지로 수신 표시를 붙이지 않는다",
+      !(await st.standaloneJobReport(lost))?.received);
+    await cleanup();
+  }
+  {
+    const app = await add("app");
+    const remote = (await st.insertAgentJob(job("remote", {runSegment:70001, nodeId:"mini"}), ROOMY)).row.id;
+    const central = (await st.insertAgentJob(job("central", {runSegment:70002}), ROOMY)).row.id;
+    const first = await st.claimAgentJobs(WIDE, mint, {only:"nodes"});
+    const second = await st.claimAgentJobs(WIDE, mint, {only:"agents"});
+    chk("자동 설정은 연결한 컴퓨터의 작업과 중앙의 에이전트 작업만 고르고 앱 작업은 그대로 둔다",
+      first.length === 1 && first[0].row.id === remote && second.length === 1 && second[0].row.id === central && (await row(app)).status === "queued");
+    await cleanup();
+  }
+
   // ── A. 셈은 테넌트 잠금 안에서 ─────────────────────────────────────────────
   // A1 — 같은 열쇠를 쥔 트랜잭션이 있으면 자리 주기·접수가 그 트랜잭션이 끝날 때까지 기다린다(셈과 넘기기가 한 줄로 선다).
   for (const [label, call] of [

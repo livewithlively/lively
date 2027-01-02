@@ -8,6 +8,9 @@
 //  initOrgSchema·initDomainmapSchema 가 먼저 끝나야 한다(분리 .then 은 레이스 → FK 'relation does not exist').
 //  (구 activity_ku_ref/activity_task→knowledge_unit FK 는 2026-06-24 v6 드랍됨.)
 import { initItemSchema } from "../items/store.js";
+import { sharedSchemaWork } from "../db/schema-programs.js";
+import { applyDataSteps, type DataProgress } from "../db/app-data.js";
+import { workspaceMetricsDDL } from "../db/workspace-metrics.js";
 import { initOrgSchema } from "../org/schema.js";
 import { migrateAgentRecordDefault, migrateAgileDefault, migrateVaultDefault } from "../org/schema/runtime-config.js";
 import { init as initDomainmapSchema } from "../domainmap/core/schema.js";
@@ -22,7 +25,7 @@ import { logger } from "../log.js";
 
 // 직렬 체인 — 멱등(부팅마다·단독 CLI 신규 DB 에서도 성립). quiet: run-sync CLI 는 종전대로 무로그(부팅 로그는 유지).
 // v6 그린필드 스키마(category/knowledge/project + 정션) — 레거시 이후 직렬(FK 순서: category→knowledge/project→정션→activity·mapping·debt ALTER).
-export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> {
+export async function initAllSchemas(opts?: { quiet?: boolean; onDataStep?: DataProgress }): Promise<void> {
   // ★★ 스키마를 **소유하지 않는** 프로세스는 여기서 손을 뗀다(#1437 v1 5단계).
   //
   // 공유 게이트웨이는 DDL 권한이 없는 role 로 붙는다(RLS 를 우회하지 않으려면 비-슈퍼여야 하고,
@@ -37,6 +40,55 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
     return;
   }
   const note = (msg: string): void => { if (!opts?.quiet) logger.info(msg); };
+  const progress = opts?.onDataStep;
+  const metrics = workspaceMetricsDDL(process.env.LIVELY_WORKSPACE_METRICS_READER);
+  // 서로 참조하는 기존 표는 생성 순서를 유지한다. 서버별 표와 데이터 보정 사이에
+  // 반드시 웍스 격리를 둔다. 이미 끝난 단계도 재시작하면 원본의 멱등 검사를 다시 거친다.
+  await sharedSchemaWork(()=>initSharedSchemas(note),progress);
+  await applyDataSteps([
+    { phase: "schema", owner: "core:apps", name: "servers", tables: [], apply: () => runAppBoot("schema", progress) },
+    { phase: "isolate", owner: "core:storage", name: "tenant", tables: [], apply: () => isolateTables(note) },
+    { phase: "migrate", owner: "company-brain", name: "agent-guidance-origin", tables: ["knowledge_agent_memory"], apply: async () => {
+      const { prepareAgentGuidance } = await import("../v6/schema/agent-memory.js");
+      await prepareAgentGuidance(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "agent-guidance-bridge", tables: ["change_request","agent","principle"], apply: async () => {
+      const { registerAgentGuidanceBridge } = await import("../v6/schema/agent-memory.js");
+      await registerAgentGuidanceBridge(itemsPool);
+    } },
+    { phase: "migrate", owner: "company-brain", name: "agent-guidance", tables: ["knowledge_agent_memory"], apply: async () => {
+      const { migrateAgentGuidance } = await import("../v6/schema/agent-memory.js");
+      await migrateAgentGuidance(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "requesters", tables: ["agent"], apply: async () => {
+      const { migrateAgentRequesters } = await import("../v6/schema/record.js");
+      await migrateAgentRequesters(itemsPool);
+      const { legacyIdentity, legacyIdentityLine } = await import("../v6/record/legacy-identity.js");
+      const left = legacyIdentityLine(await legacyIdentity(itemsPool).catch(() => null));   // 세지 못해도 부팅은 계속한다
+      if (left) note(left);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "measured-decisions", tables: ["decision"], apply: async () => {
+      const { migrateMeasuredDecisions } = await import("../v6/schema/record.js");
+      await migrateMeasuredDecisions(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "delegated-runs", tables: ["session_run","session_run_segment"], apply: async () => {
+      const { settleDelegatedRuns } = await import("../v6/schema/agent-policy.js");
+      await settleDelegatedRuns(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "app-reference", tables: ["org_agent_app_grant"], apply: ensureAgentAppReference },
+    { phase: "migrate", owner: "agent-record", name: "runtime-defaults", tables: ["org_runtime_config"], apply: async () => {
+      await migrateVaultDefault(itemsPool);
+      await migrateAgentRecordDefault(itemsPool);
+      await migrateAgileDefault(itemsPool);
+    } },
+    { phase: "migrate", owner: "core:identity", name: "existing-tenants", tables: [], apply: () => reconcileTenants(note) },
+    { phase: "migrate", owner: "core:apps", name: "servers", tables: [], apply: () => runAppBoot("migrate", progress) },
+    ...(metrics ? [{ phase: "migrate" as const, owner: "core:storage", name: "metrics-v1", tables: [],
+      apply: async () => { await itemsPool.query(metrics); } }] : []),
+  ], progress);
+}
+
+async function initSharedSchemas(note: (msg: string) => void): Promise<void> {
   await initItemSchema();
   note("item schema ready");
   await initOrgSchema();
@@ -55,14 +107,32 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  ensureTenantColumn **앞**이라 같은 체인에서 tenant_id·격리 정책이 붙는다. 상세 connectors/run-schema.ts.
   await initConnectorRunSchema();
   note("connector_run schema ready");
-  await runAppBoot("schema");   // 기본 앱의 표(#6759) — ensureTenantColumn 앞이라 tenant_id 와 격리가 함께 붙는다
-  // #1437 — `tenant_id` 와 복합 UNIQUE 보장. **모든 스키마가 만들어진 뒤**여야 한다(카탈로그를 읽으므로).
-  //  단일 테넌트에서는 값이 상수라 동작이 달라지지 않는다 — SQL 방언을 하나로 유지하기 위한 것이다.
+}
+
+// 테넌트별 기본값과 복합 키는 기본 앱의 표까지 모두 만들어진 카탈로그를 기준으로 잡는다.
+async function isolateTables(note: (msg: string) => void): Promise<void> {
   const tc = await ensureTenantColumn();
-  if (tc.ddl) note(`tenant column ready (테이블 ${tc.tables} · DDL ${tc.ddl})`);
-  await migrateVaultDefault(itemsPool);
-  await migrateAgentRecordDefault(itemsPool);
-  await migrateAgileDefault(itemsPool);
+  if (tc.ddl) note("tenant column ready (테이블 " + tc.tables + " · DDL " + tc.ddl + ")");
+}
+
+// 구판의 org_app은 이미 (tenant_id, id)가 기본키다. 새 설치에서도 두 표에 웍스별 키를
+// 만든 뒤 참조를 연결해야 같은 설치 경로로 갱신·재시작할 수 있다. 앱 제거는 그 웍스에만 적용한다.
+async function ensureAgentAppReference(): Promise<void> {
+  await itemsPool.query(`
+    DO $$ BEGIN
+      PERFORM pg_advisory_xact_lock(hashtext('org_agent_app_grant_app_fk'));
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'org_agent_app_grant'::regclass AND conname = 'org_agent_app_grant_app_fk'
+           AND contype = 'f' AND confrelid = 'org_app'::regclass AND confdeltype = 'c' AND convalidated
+      ) THEN
+        ALTER TABLE org_agent_app_grant ADD CONSTRAINT org_agent_app_grant_app_fk
+          FOREIGN KEY (tenant_id, app_id) REFERENCES org_app(tenant_id, id) ON DELETE CASCADE;
+      END IF;
+    END $$`);
+}
+
+async function reconcileTenants(note: (msg: string) => void): Promise<void> {
   //  ensureTenantColumn 은 컬럼이 **없는** 표에만 손대므로, 기본값 식을 고쳐도 이미 컬럼이 붙은 표는
   //  옛 식을 그대로 물고 있다. 여기서 따라잡는다(멱등 — 이미 맞는 표는 건드리지 않는다).
   //  pin 과의 순서는 무관하다 — 신원 전역 표는 상수 기본값이라 이 조회(current_setting 기반만)에 안 잡힌다.
@@ -94,5 +164,4 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  (테넌트별로 정책 유무를 가리므로). 멱등이고, 로컬 대상 정책이 생긴 테넌트에서는 아무것도 하지 않는다.
   //  비치명 — 이 조정이 실패해도 부팅은 계속된다(다음 부팅에 다시 시도).
   await reconcilePersonalUploadVisibilitySafe();
-  await runAppBoot("migrate");   // 기본 앱의 데이터 옮기기(#6759)
 }

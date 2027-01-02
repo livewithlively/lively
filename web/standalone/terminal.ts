@@ -7,6 +7,7 @@
 //  테스트가 브라우저 없이 순수 판정 함수를 직접 import 할 수 있는 이유).
 'use strict';
 
+import { sessionFontSize } from './session-font.js';
 import { el, renderMarkdown } from './md.js';
 import { CODEX_AUTO_NAME, codexTheme } from './codex-theme.js';
 import { liteMenu } from './ctx-lite.js';   // #3784 터미널 우클릭 메뉴(의존 0 — 이 번들은 셸 밖에서 뜬다)
@@ -25,6 +26,7 @@ import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCa
 import type { UpJob } from './upload-queue.js';
 import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
 import { askRuleOf, readAsk, type AskRule } from './ask-screen.js';   // #6787 묻는 창이 떠 있나 — 세션 화면에 바로 알린다(규칙은 서버 하네스 어댑터)
+import { loginOnScreen, loginLostRuleOf, type LoginLostRule, type LoginSeen } from './login-lost.js';   // #6999 로그인이 없거나 끊겼나 — 규칙은 위와 같이 서버가 보낸다
 import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type CodexQuestion } from './codex-questions.js';
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
@@ -615,13 +617,15 @@ interface TermUiProfile {
   copyBridge: boolean; copySelectionKey?: 'ctrl-insert'; pasteBurst: boolean; permModes: boolean;
   /** #6787 — 없으면(구 서버 · 미실측 하네스) 묻는 창을 판정하지 않는다. */
   ask: AskRule | null;
+  /** #6999 — 로그인이 없거나 끊겼을 때 화면에 남는 것. 없으면 읽지 않는다. */
+  loginLost: LoginLostRule | null;
 }
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
   //   나머지 기본값은 종전 동작(클로드 화면)이다(무회귀).
   harness: '', label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
   startDialog: /trust (this|the) folder|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
-  copyBridge: true, pasteBurst: false, permModes: true, ask: null,
+  copyBridge: true, pasteBurst: false, permModes: true, ask: null, loginLost: null,
 };
 let TERM_UI: TermUiProfile = TERM_UI_FALLBACK;
 let termUiDone = false;
@@ -642,6 +646,7 @@ function applyTermUi(meta) {
         pasteBurst: !!t.pasteBurst,
         permModes: t.permModes === undefined ? true : !!t.permModes,
         ask: askRuleOf(t.ask),
+        loginLost: loginLostRuleOf(t.loginLost),
         //  정규식은 source 만 온다(플래그는 여기서 'i' 로 고정) — 서버가 만든 글자를 그대로 컴파일한다.
         //  못 읽는 글자가 오면(구·신 버전 엇갈림) 기본값을 쓴다 — 화면이 죽는 것보다 종전 동작이 낫다.
         startDialog: t.startDialog ? new RegExp(t.startDialog, 'i') : TERM_UI_FALLBACK.startDialog,
@@ -653,7 +658,7 @@ function applyTermUi(meta) {
   if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme(false);
   paintTermUiDeps();
   if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
-  askTick?.();   // 규칙이 화면보다 늦게 왔다 — 이미 그려진 화면을 지금 읽는다
+  askTick?.(); loginTick?.();   // 규칙이 화면보다 늦게 왔다 — 이미 그려진 화면을 지금 읽는다
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
 }
 /** 화면 사실에 매인 화면 조각을 다시 칠한다 — 메타보다 먼저 그려진 조각(폰 글쇠 줄)이 있다.
@@ -873,8 +878,8 @@ function withKR(ff) {
 export function prefs() {
   let p: any = {};
   try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); } catch (_) { /* default */ }
-  // 폰트 기본값·mobileDock 은 main 의 모바일 대응(IS_MOBILE), theme 기본값 'auto' 는 #1683 — 둘 다 살린다.
-  const merged: any = Object.assign({ fontFamily: FONTS[0].v, fontSize: IS_MOBILE ? 12 : 14, theme: 'auto', cursorStyle: 'bar', scrollSpeed: 3, padGain: 3, mobileDock: true }, p);
+  const merged: any = Object.assign({ fontFamily: FONTS[0].v, theme: 'auto', cursorStyle: 'bar', scrollSpeed: 3, padGain: 3, mobileDock: true }, p);
+  merged.fontSize = sessionFontSize(merged.fontSize);
   // 옛 저장값 1회 이관(#1683) — 종전 기본은 '브라우저가 다크면 dark, 아니면 light' 였다. 그 두 값은 사람이
   //  고른 게 아니라 **자동 판정 결과가 굳은 것**이라, 앱 테마 따름(auto)으로 옮겨야 지금 기대(앱과 함께 바뀐다)에 맞는다.
   //  Dracula·Nord 처럼 이름 있는 테마는 사람이 고른 것이므로 건드리지 않는다. 이관 표시를 남겨 한 번만 한다 —
@@ -1012,8 +1017,9 @@ function toastStyle(at: NoticeSpot | null): string {
 //  꼴은 셸의 알림(web/lib/overlay.ts · 03-components.css .toast)과 같다 — 상태 그림 · 제목 · 본문 · 닫기(#6919). 한 번에 하나만 띄운다.
 let toastEl: any = null;      // 자리를 잡는 상자(.tnote-at). 안의 .tnote 가 움직인다 — 상자가 입력칸 쪽을 잘라, 드나드는 동안에도 치던 글을 덮지 않는다
 let toastSpot: NoticeSpot | null = null, toastDeaf: (() => void) | null = null;
+let toastTall = 0;            // 단추가 있는 알림은 두 줄짜리(NOTICE_ROOM)보다 이만큼 더 높다
 function toastFollow(): void {
-  const now = noticeSpot(cardRoom());
+  const now = noticeSpot(cardRoom() + toastTall);
   if (toastEl && noticeMoves(toastSpot, now)) { toastSpot = now; toastEl.setAttribute('style', toastStyle(now)); }
 }
 /** how — off: 들어온 길로 나간다 · swap: 다음 알림에 자리를 내주며 그 자리에서 옅어진다. 다 옅어진 뒤에 지운다. */
@@ -1021,19 +1027,26 @@ function toastBye(t: any, how: 'off' | 'swap'): void {
   if (toastEl === t) { toastEl = null; if (toastDeaf) toastDeaf(); toastDeaf = null; }
   t.className += ' ' + how; setTimeout(() => t.remove(), 200);
 }
-function toast(msg, isErr?) {
+function toast(msg, isErr?, action?: { label: string; mark: string; run: () => void }) {
   if (toastEl) toastBye(toastEl, 'swap');
   const text = toastTidy(msg), { title, body } = toastSplit(text), kind = toastKind(title, !!isErr);
   const mark = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', error: 'M10 5.9v5M10 13.9h.01' }[kind as string];
   const plain = (s) => s.replace(/\[([^\]\n]{1,40})\]/g, '$1');   // 단추 이름의 대괄호는 떼고 보인다(셸은 굵은 글자)
-  toastSpot = noticeSpot(cardRoom());
-  const note = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind }), t = el('div', { class: 'tnote-at', 'data-side': toastSpot ? toastSpot.side : 'bottom', style: toastStyle(toastSpot) }, note);
+  //  입력칸에 뜬 표시(action.mark)는 대괄호까지 그대로, 줄 가운데서 끊지 않고 보인다
+  const said = (s) => { const i = action ? s.indexOf(action.mark) : -1; return i < 0 ? [plain(s)] : [plain(s.slice(0, i)), el('span', { class: 'tnote-mark', text: action!.mark }), plain(s.slice(i + action!.mark.length))]; };
+  toastTall = action ? 45 : 0;
+  toastSpot = noticeSpot(cardRoom() + toastTall);
+  const note = el('div', { class: 'tnote' + (action ? ' tnote-ask' : ''), role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind }), t = el('div', { class: 'tnote-at', 'data-side': toastSpot ? toastSpot.side : 'bottom', style: toastStyle(toastSpot) }, note);
+  const close = el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', onclick: () => toastBye(t, 'off') });
+  close.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
   note.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
-  note.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
-    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', glyph: '✕', onclick: () => toastBye(t, 'off') }));
+  note.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h' }, ...said(/[^.]\.$/.test(title) ? title.slice(0, -1) : title)), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
+    close);
+  if (action) note.append(el('button', { type: 'button', class: 'tnote-action', text: action.label,
+    onclick: () => { action.run(); toastBye(t, 'off'); term?.focus?.(); } }));
   document.body.append(t); toastEl = t; toastDeaf = noticeWatch(toastFollow);
   void t.offsetHeight; t.className += ' on';   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
-  setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
+  setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error', action: !!action }));
   return t;
 }
 
@@ -1689,7 +1702,7 @@ let fontReadyPromise = null;
 function loadTermFonts(family?) {
   if (!(document.fonts && document.fonts.load)) return Promise.resolve();
   if (!family && fontReadyPromise) return fontReadyPromise;
-  const sz = (term && term.options.fontSize) || 14;
+  const sz = sessionFontSize(term?.options.fontSize);
   const fam = String(family || (term && term.options.fontFamily) || '');
   // 한글은 항상 D2Coding(폴백)에 의존 → 정자/볼드 둘 다 한글 샘플로 로드.
   const want = [['가힣글꼴', "'D2Coding'"], ['가힣글꼴', "bold 'D2Coding'"]];
@@ -2097,16 +2110,71 @@ export function pasteText(t) {
   t = sanitizePasteText(t);
   if (!t) return;
   dlog('paste', 'len=' + t.length + (/\n/.test(t) ? ' multiline' : ''));
-  if (/\n/.test(t)) {
-    pastedTextNo++;
-    toast(`붙여넣은 글이 길어 입력칸에는 [붙여넣은 텍스트 #${pastedTextNo}]로 표시합니다. AI에게는 전체 ${t.split('\n').length}줄이 전달됩니다.`);
-  }
   //  #5332 — 붙여넣기 뭉치를 보는 앱(codex)은 한 줄도 괄호 표지로 감싼다: 맨 글로 보내면 한 번에 읽힌 덩어리를 붙여넣기로 치고
   //   1024B 마다 쪼개 접거나(0.157.1 실측 «[Pasted Content 1024 chars]» + 나머지), 바로 뒤의 Enter 를 줄바꿈으로 삼켰다.
   if (/\n/.test(t) || TERM_UI.pasteBurst) sendInput('\x1b[200~' + t + '\x1b[201~');
   else sendInput(t);
 }
-let pastedTextNo = 0;
+// 붙여넣기 번호와 길이는 앱이 정한다. 입력칸에서 새로 생긴 표시만 읽고 원문은 저장하지 않는다.
+//  [다시 보지 않기] 는 계정에 저장한다. 이 화면은 셸과 따로 묶여 web/v2/shell-prefs.ts 를 못 쓰므로 같은 이름의 선언만 둔다(서버 표와의 짝은 shell-prefs.test.ts C1 이 본다).
+//  안내를 띄우기 직전에 서버에 묻는다. 다른 기기나 이미 열려 있던 다른 세션에서 껐어도 바로 따른다.
+const SHELL_PREFS_API = '/api/ui/v6/shell-prefs';
+const shellPrefStore = (base: string, _kind: 'str'): string => base;
+const PASTE_TIP_STORE = shellPrefStore('lively_paste_tip', 'str');
+const PASTE_TIP_SEEN = 'lively:paste-tip:seen:' + SESSION_ID;
+let pasteTipSeen = false;
+let pasteTipEl: HTMLElement | null = null;
+let stopPasteWatch: (() => void) | null = null;
+
+function foldedPaste(): string {
+  const pos = cursorPos();
+  if (!pos) return '';
+  // 좁은 입력칸에서는 표시가 앞줄에서 시작한다. 대화에 인용된 예시를 읽지 않도록 커서 바로 앞만 본다.
+  const b = term.buffer.active;
+  const line = b.getLine(pos.y)?.translateToString?.(true, 0, pos.x);
+  if (!line) return '';
+  const text = (pos.y > b.baseY ? bufRowText(pos.y - 1) : '') + line;
+  const match = text.match(/\[Pasted\s+(?:text(?:\s+#\d+)?(?:\s+\+\d+\s+lines?)?|(?:Content\s+)?[\d,]+\s+chars?)\](?:\s+#\d+)?$/i);
+  return match?.[0].replace(/\s+/g, ' ') || '';
+}
+
+function watchPasteTip(pasted: string): void {
+  stopPasteWatch?.();
+  if (pasteTipEl && toastEl === pasteTipEl) toastBye(pasteTipEl, 'off');
+  pasteTipEl = null;
+  if (pasteTipSeen || !TERM_UI.pastePlaceholder || !term?.onWriteParsed) return;
+  try { if (sessionStorage.getItem(PASTE_TIP_SEEN)) return; } catch { /* 저장소가 막혀도 지금 화면에서는 한 번만 보인다. */ }
+  const before = foldedPaste();
+  // 사용자가 표시 자체를 예시로 복사한 경우에는 안내하지 않는다.
+  const literal = pasted.length < 100 ? pasted.trim() : '';
+  const sub = term.onWriteParsed(() => {
+    const mark = foldedPaste();
+    if (!mark || mark === before || literal.endsWith(mark)) return;
+    stop();
+    void showPasteTip(mark);
+  });
+  const stop = () => { clearTimeout(timer); sub.dispose(); stopPasteWatch = null; };
+  const timer = setTimeout(stop, 3000);
+  stopPasteWatch = stop;
+}
+
+async function showPasteTip(mark: string): Promise<void> {
+  //  껐는지 알 수 없으면(서버가 답하지 않음) 띄우지 않는다. 껐는데 다시 뜨는 쪽이 더 나쁘다.
+  const saved = await api(SHELL_PREFS_API).catch(() => null);
+  if (!saved || saved.prefs?.[PASTE_TIP_STORE] === 'off') { pasteTipSeen = !!saved; return; }
+  if (pasteTipSeen || foldedPaste() !== mark) return;   // 묻는 사이에 보냈거나 지웠다
+  const expand = /^\[Pasted text/i.test(mark) && TERM_UI.harness !== 'codex';
+  const hint = expand ? '\n같은 글을 바로 한 번 더 붙여넣으면 원문이 모두 표시됩니다.' : '';
+  pasteTipEl = toast(`붙여넣은 글이 길어 입력칸에는 ${mark}(으)로 표시합니다. AI에게는 전체 내용이 전달됩니다.${hint}`, false, {
+    mark, label: '다시 보지 않기',
+    run: () => {
+      api(SHELL_PREFS_API, { method: 'POST', body: JSON.stringify({ patch: { [PASTE_TIP_STORE]: 'off' } }) })
+        .catch(() => toast('다시 보지 않기 설정을 저장하지 못했습니다. 다음에 안내가 나오면 다시 눌러 주세요.', true));
+    },
+  });
+  pasteTipSeen = true;
+  try { sessionStorage.setItem(PASTE_TIP_SEEN, '1'); } catch { /* 화면 안에서는 계속 숨긴다. */ }
+}
 // 자동 전송 — 프로젝트 '클로드로 실행'이 만든 세션이면, 부팅이 끝나 클로드가 입력을 받을 때 프롬프트를 1회 주입.
 //  ?autosend=1 + localStorage 핸드오프(같은 브라우저). 재연결엔 재전송 안 함(autosendDone).
 //  ⚠ 트리거는 '출력 1.6s 침묵/12s 하드캡'으로 '시작'하되, 그것만 믿고 blind Enter 하지 않는다 — 인증 MCP·SessionStart 훅이
@@ -3232,7 +3300,22 @@ function emitInput(d: string): void {
   if (opBusy) { opQueue.push(d); return; }
   rawInput(d);
 }
-function rawInput(d: string): void { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ t: 'i', d })); } catch (_) { /* noop */ } } }
+// #7082 — 키 내용은 부모에게 보내지 않는다. 터미널을 열거나 스크롤한 일도 참여로 세지 않는다.
+// Shift/Option+Enter(ESC CR)는 줄바꿈이다. 번호로 고르는 질문은 Enter 없이 답이 전송되기도 한다.
+export function submitsAnswer(d: string, choiceCount: number): boolean {
+  return d === '\r' || (/^[1-9]\r?$/.test(d) && Number(d[0]) <= choiceCount);
+}
+let submittedToShell = false;
+function rawInput(d: string): void {
+  if (!ws || ws.readyState !== 1) return;
+  try {
+    ws.send(JSON.stringify({ t: 'i', d }));
+    if (!submittedToShell && userTyped && submitsAnswer(d, questionRows?.childElementCount || pickN) && window.parent !== window) {
+      window.parent.postMessage({ type: 'lively-term-submitted', id: SESSION_ID }, location.origin);
+      submittedToShell = true;
+    }
+  } catch (_) { /* 소켓 또는 부모 창이 닫혔다 */ }
+}
 //  맡아 둔 입력을 순서대로 내보낸다(#6694). Enter 앞뒤로는 잠깐 띄운다 — 글과 한 덩어리로 읽히면 제출이 아니라 줄바꿈이 된다(#4990 · #5332).
 //   내보내는 동안 새로 친 글은 op 처럼 뒤에 줄 세운다.
 const PLAY_GAP_MS = 80;
@@ -3448,6 +3531,7 @@ function queueBusyKey(e: any): void {
 }
 /** 사람이 붙여넣을 때 선택이 서 있으면 먼저 지운다(편집기 관례 — 붙여넣기는 선택을 갈아치운다). */
 function pasteReplacingSel(t: string): void {
+  if (t) watchPasteTip(t);
   //  #5332 — 키보드 선택(⇧방향키·⌘A)과 입력칸의 마우스 선택(codex)도 갈아치운다. 종전엔 선택을 둔 채 캐럿 자리에 덧붙었다.
   //   지우기는 deleteSel 의 «뒤따를 바이트» 로 붙여넣기를 싣는다 — 여러 행 지우기는 비동기라 순서가 그래야 지켜진다.
   if (t && !opBusy && !asel && !appDragSelect) {
@@ -4929,7 +5013,7 @@ function openSettingsMobile() {
     el('div', { class: 'mset-t' }, el('span', { class: 'n', text: label }), desc ? el('span', { class: 'd', text: desc }) : null), ctl);
   //  글자 크기 — 숫자 칸은 누르면 자판이 올라와 설정 창을 덮는다. − 값 ＋ 로 바꾼다.
   const sizeV = el('span', { class: 'mstep-v', text: String(np.fontSize) });
-  const step = (d) => { np.fontSize = Math.max(9, Math.min(30, (Number(np.fontSize) || 14) + d)); sizeV.textContent = String(np.fontSize); commit(); };
+  const step = (d) => { np.fontSize = Math.max(9, Math.min(30, sessionFontSize(np.fontSize) + d)); sizeV.textContent = String(np.fontSize); commit(); };
   const sizeCtl = el('div', { class: 'mstep' },
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 작게', text: '−', onclick: () => step(-1) }), sizeV,
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', glyph: '+', onclick: () => step(1) }));
@@ -4962,7 +5046,7 @@ function openHelpMobile() {
       line('키보드의 줄바꿈은 줄만 바꿉니다. 보내지 않습니다.'),
       line('쓰던 글은 화면을 다시 열어도 남아 있습니다.')),
     sec('사진·파일 주기',
-      line('입력칸 왼쪽 [+]를 누르면 사진 보관함, 사진 찍기, 파일 선택이 나옵니다. 고른 파일을 올리고 그 경로를 입력칸에 적습니다. 무엇을 할지 덧붙여 보내세요.'),
+      line('입력칸 왼쪽의 + 단추를 누르면 사진 보관함, 사진 찍기, 파일 선택이 나옵니다. 고른 파일을 올리고 그 경로를 입력칸에 적습니다. 무엇을 할지 덧붙여 보내세요.'),
       line('사진 앱에서 복사한 사진은 글 상자에 붙여넣어도 됩니다.')),
     sec(ai + '가 번호로 물을 때',
       line('번호를 고르는 질문이 나오면 입력 단추 줄 맨 앞에 번호 단추가 나옵니다. 번호를 누르면 바로 선택됩니다.'),
@@ -4998,7 +5082,7 @@ function openSettings() {
   const selI = el('input', { type: 'checkbox', checked: p.lineSelect !== false ? '' : null, style: 'width:auto' });
   let curFamily = p.fontFamily;
   const apply = () => {
-    const np = { fontFamily: fontSel.value, fontSize: Number(sizeI.value) || 14, theme: themeSel.value, cursorStyle: cursorSel.value, scrollSpeed: Math.max(1, Math.min(12, Number(speedI.value) || 1)), padGain: Math.max(0.5, Math.min(6, Number(gainI.value) || 3)), mobileDock: !!dockI.checked, lineSelect: !!selI.checked };
+    const np = { fontFamily: fontSel.value, fontSize: sessionFontSize(sizeI.value), theme: themeSel.value, cursorStyle: cursorSel.value, scrollSpeed: Math.max(1, Math.min(12, Number(speedI.value) || 1)), padGain: Math.max(0.5, Math.min(6, Number(gainI.value) || 3)), mobileDock: !!dockI.checked, lineSelect: !!selI.checked };
     term.options.fontFamily = np.fontFamily; term.options.fontSize = np.fontSize; term.options.cursorStyle = np.cursorStyle;
     term.options.theme = themeFor(np.theme);
     scrollSpeed = np.scrollSpeed; padGain = np.padGain;
@@ -5521,6 +5605,27 @@ export function watchAsk(): void {
   try { if (term.onWriteParsed) term.onWriteParsed(() => { fresh = true; heardAt = Date.now(); soon(); }); } catch (_) { /* 구 xterm — 목록 관측만 남는다(종전) */ }
 }
 /**
+ * #6999 — 로그인이 없거나 끊긴 화면이 떴다 · 입력칸이 떠 있다를 세션 화면에 알린다(lively-term-login).
+ *  Codex 는 이것을 대화 기록에 남기지 않아 이 화면만 안다. 세션 화면은 서버에 확인한 뒤에 카드를 세운다(web/session-login-bar.ts).
+ */
+let loginTick: (() => void) | null = null;
+export function watchLogin(): void {
+  if (!(EMBED && window.parent !== window)) return;
+  let said: LoginSeen | null = null;   // 첫 화면은 무엇이든 알린다 — 세션 화면에 앞 액자의 말이 남아 있을 수 있다
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const tick = (): void => {
+    timer = null;
+    if (sessionEnded || !TERM_UI.loginLost) return;
+    const seen = loginOnScreen(screenTail(term.rows), TERM_UI.loginLost);
+    if (seen === said) return;
+    said = seen;
+    try { window.parent.postMessage({ type: 'lively-term-login', id: SESSION_ID, seen }, location.origin); } catch (_) { /* 부모가 없거나 닫혔다 */ }
+  };
+  const soon = (): void => { if (!timer) timer = setTimeout(tick, 400); };
+  loginTick = soon;
+  try { if (term.onWriteParsed) term.onWriteParsed(soon); } catch (_) { /* 구 xterm — 하네스 정보가 왔을 때 한 번만 읽는다 */ }
+}
+/**
  * #4794 — 이 액자가 지금 사람 눈에 안 보이나. 세션 화면이 숨긴 채 먼저 붙여 둔 액자(36-chat.css .sc-term-warm — visibility:hidden · inert)다.
  *  그런 액자는 붙자마자 제 터미널에 초점을 주면 안 된다 — 사람은 대화창 입력칸에 쓰는 중일 수 있다.
  *  ⚠ inert 만으로는 못 막는다: 액자 안 스크립트의 focus() 는 inert 조상·visibility:hidden 아래에서도 초점을 가져간다
@@ -5796,6 +5901,7 @@ export async function boot() {
   //  회귀 테스트가 실제 배선 그대로 직접 호출할 수 있게 분리(#1117). userTyped(#1059)·드리프트 가드(#1302)도 본체에.
   term.onData(handleTermData);
   watchAsk();          // #6787 — 묻는 창이 떴다 · 닫혔다를 세션 화면에 바로 알린다
+  watchLogin();        // #6999 — 로그인이 없거나 끊긴 것을 세션 화면에 알린다
   watchFirstPaint();   // #4794 — 액자 안이면 하네스가 처음 그린 순간을 세션 화면에 알린다(그때 터미널로 넘긴다)
   // 탭이 백그라운드→포그라운드로 돌아올 때: 끊겨 있으면 재연결, 연결돼 있으면 '이 탭'으로 창 크기를 다시 요구한다.
   //  서버는 window-size latest 라, 지금 보는 탭이 refresh-client 를 보내 '최근 활동'이 되면 pane 이 이 탭 크기로
@@ -6711,6 +6817,11 @@ export async function connectNow() {
     if (AUTOSEND && !autosendDone) { autosendDeadline = Date.now() + 12000; autosendLastOut = Date.now(); scheduleAutosend(); }
   };
   sock.onmessage = (e) => {
+    //  #6933 — 담당이 바뀐 대화라 서버가 Enter를 넘기지 않았다(서버의 submit-gate). 하네스의 출력은 바이너리로만 온다.
+    if (typeof e.data === 'string' && e.data.startsWith('{"t":"held"')) {
+      toast('담당이 바뀌어 보내지 않았습니다. 세션 담당에서 대화를 다시 열어야 합니다. 쓴 글은 입력칸에 남아 있으니 다시 열기 전에 복사하세요.');
+      return;
+    }
     const bytes = (e.data instanceof ArrayBuffer) ? new Uint8Array(e.data) : (typeof e.data === 'string' ? new TextEncoder().encode(e.data) : null);
     if (!bytes) return;
     denyRetries = 0;   // 서버가 실제로 바이트를 보냈다 = 입장 허가 확정(onopen 은 4403 거부에서도 뜬다 — 위 머리말)

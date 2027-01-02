@@ -65,7 +65,11 @@ src/apps/builtin-decl.ts released
 src/apps/builtin-root.ts rootForTest
 src/apps/builtin-servers.ts loading
 src/apps/grant.ts toolScopeOf
+src/apps/optional-package-gate.ts optionalAppGate — 기능별 필수 앱 목록은 배포판에 고정한다. 켜짐 여부는 매 호출 시 현재 웍스에서 확인한다.
+src/apps/optional-package-gate.ts protectedHandlers — 입력 규격 검사에 쓰는 함수와 원본 함수의 대응표다.
 src/apps/principal.ts nowMs
+src/apps/provider.ts features — 배포판의 앱별 기능 담당 목록이다.
+src/apps/provider.ts assets — 배포판의 앱별 훅과 스킬 목록이다.
 src/apps/session-app-folders.ts periodicSlots
 src/apps/session-app-folders.ts resyncSlots
 src/apps/session-apps.ts seq
@@ -112,6 +116,13 @@ src/db/client.ts QUERY_TIMEOUT_MS
 src/db/client.ts itemsPool
 src/db/client.ts rawPool
 src/db/client.ts resolver
+src/db/column-ready.ts present — 이 데이터베이스에 생긴 표의 칸
+src/apps/providers/builder/assets.ts assets — 앱의 정적 제공 목록
+src/apps/providers/dashboard/assets.ts assets — 앱의 정적 제공 목록
+src/db/data-client.ts cache — SQL의 대상 표와 작업 종류만 보관하고 권한은 호출 시 다시 검사
+src/db/data-client.ts base — 같은 트랜잭션에서 호출한 저장소별 연결을 약한 참조로 식별
+src/db/schema-programs.ts programs — 배포 시 앱이 등록한 표별 초기화 순서
+src/node/no-store.ts dataStores — 실행 노드에서 저장소 직접 사용 거절
 src/db/firewall.ts parser
 src/db/secret-store.ts deps
 src/db/secret-store.ts gcpMetadataSeen
@@ -134,6 +145,7 @@ src/messenger/engine.ts running
 src/messenger/engine.ts stopping
 src/messenger/installation.ts open
 src/messenger/runtime.ts port
+src/messenger/store.ts routeColumns
 src/net/aws/aws-broker.ts imdsCache
 src/node/agent-bundle.ts cached
 src/node/guest.ts listeners
@@ -285,6 +297,8 @@ src/v6/record/service.ts TRACE
 src/v6/record/service.ts colTypesP
 
 # 열쇠에 워크스페이스가 들어 있다
+src/terminal/node-send-limit.ts nodes
+src/v6/record/session-agent.ts pending — 웍스·세션·구성원이 모두 같은 첫 안내 작업만 합친다.
 apps/builtin/distill/server/distill/coverage-cache.ts slots
 apps/builtin/distill/server/distill/dispatch-lock.ts tails
 apps/builtin/distill/server/distill/distill-tools.ts jobActions
@@ -295,10 +309,12 @@ src/agent-runtime/box-live.ts caps
 src/agent-runtime/box-live.ts logins
 src/agent-runtime/execution-watch.ts takeovers
 src/agent-runtime/execution-watch.ts tidied
+src/agent-runtime/session-ledger.ts pending — 웍스와 대화 번호를 함께 묶은 키로 보고 순서를 보존한다.
 src/agent-runtime/talk-log.ts points
 src/agent-runtime/turn-transfer-store.ts picks
 src/ai-accounts/guest-login.ts unreached
 src/ai-accounts/legacy.ts moved
+src/ai-accounts/login-state.ts loginState
 src/ai-accounts/logins.ts logins
 src/ai-runs/live.ts inflight
 src/ai-runs/live.ts rate
@@ -414,6 +430,7 @@ src/push/dispatch.ts cursors
 src/push/dispatch.ts kicks
 src/push/dispatch.ts wsLabels
 src/push/relay.ts accountsCache
+src/scheduler/engine.ts claiming — 실행 중인 일정과 같은 키로 웍스·자동화 종류·일정 번호를 구분한다.
 src/scheduler/engine.ts running
 src/scheduler/index-work.ts idleUntil
 src/sessions/connect-helper-close.ts helperGate
@@ -461,6 +478,9 @@ src/terminal/session-login-lease.ts refreshing
 src/terminal/session-presence.ts lastLeaveAt
 src/terminal/session-presence.ts lastStampAt
 src/terminal/session-presence.ts pushed
+src/terminal/session-harness-home.ts active 웍스와 세션 번호의 조합으로 현재 실행의 정리 함수를 찾는다.
+src/terminal/session-harness-home.ts watching 실행마다 별도 객체로 추적하고 목록을 받은 웍스의 기록만 확인한다.
+src/terminal/session-harness-home.ts probing 누락된 실행의 폴더를 한 웍스당 한 번에 하나씩 확인한다.
 src/terminal/session-presence.ts stamps
 src/terminal/tmux-exec.ts recentLists 명령이 갈 곳을 정하는 것과 같은 값(tenantSlug)이 열쇠다
 src/v6/agents-md.ts ensured

@@ -28,15 +28,15 @@
 // 보안: id 슬러그 재검증 + 경로 containment(대상 디렉터리 밖이면 skip) + 심링크 통과 거부(멤버 파일 탈취 방지).
 // 페일오픈: 어떤 실패든 조용히 exit 0 — 실제 작업 세션을 절대 막지 않는다. 토큰 값은 절대 출력/로깅하지 않는다.
 // 비활성화(incognito): LIVELY_OFF=1 → no-op. 어드민 토글: hooks-config.json hooks.sync_harness_assets===false.
-import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync, statSync, linkSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join, dirname, basename, relative, isAbsolute } from "node:path";
 // 하네스별 규약(경로·확장자·본문형식·재로드)은 **표 한 벌**에서 온다 — 종전엔 placement()·assetDirs() 두 곳이
 //  따로 하드코딩돼 어긋날 수 있었다(어긋나면 관측·로컬토글에서 그 종류가 통째로 안 보인다).
 //  ⚠ 이 import 가 성립하려면 harness-registry.mjs 가 이 파일과 **같은 디렉터리**로 설치돼야 한다
 //   (설치 시 ~/.lively/hooks/ 로 평평하게 복사되므로) → user-install 의 HOOK_SCRIPTS 에 등재돼 있다.
-import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, codexHomeDir, sessionTokenFromFile } from "./harness-registry.mjs";
+import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, codexHomeDir, sessionTokenFromFile, sessionTokenFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceRoute, inScopeNow } from "./record-scope.mjs";
 
@@ -404,6 +404,21 @@ function isOurCopy(file) {
   } catch { return false; }
 }
 
+// 윈도우는 읽는 중인 파일 위로 rename을 거부할 수 있다. 열린 파일은 그대로 옮기고 완성된 새 판만 연결한다.
+// 그 사이 다른 파일이 생겼으면 설치와 복구 모두 덮어쓰지 않는다. 복구도 실패하면 이전 판은 임시 이름으로 보존한다.
+function replaceOpenAsset(pending, file) {
+  const previous = pending + ".old";
+  renameSync(file, previous);
+  let installed = false;
+  try {
+    linkSync(pending, file);
+    installed = true;
+  } finally {
+    if (!installed) linkSync(previous, file);
+    try { rmSync(previous); } catch { /* 읽고 있는 이전 판이 잠겨 있을 수 있다. */ }
+  }
+}
+
 // 자산 1개 materialize(변경 시에만 write). prevEntry=이전에 lively 가 심은 매니페스트 엔트리(있으면). 반환: {ok, changed, entry} | {ok:false}(skip).
 function writeAsset(asset, prevEntry) {
   const id = String(asset.id || "").trim().toLowerCase();
@@ -414,22 +429,52 @@ function writeAsset(asset, prevEntry) {
   const file = place.file;
   const root = place.root;
   if (!within(root, file)) return { ok: false }; // containment 위반(있을 수 없지만 방어)
-  // 심링크 거부 — 파일 자신 + 스킬 디렉터리(있으면)
-  if (anySymlink([file, place.skillDir].filter(Boolean))) return { ok: false, symlink: true, id };
+  // 링크된 파일과 다른 사용자의 설치본은 변경하지 않는다.
+  const chain = [root, place.skillDir, file].filter(Boolean);
+  if (anySymlink(chain)) return { ok: false, symlink: true, id };
+  const inspect = () => lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  let before;
+  try { before = inspect(); } catch { return { ok: false }; }
+  if (before && (!before.isFile() || before.nlink !== 1n || process.geteuid && before.uid !== BigInt(process.geteuid()))) return { ok: false };
   // ★ 비파괴① — lively 가 심지 않은 기존 파일(멤버 본인 자산)은 절대 덮지 않는다. 슬러그 충돌(admin id == 멤버 로컬 스킬 id)
   //  시 org 자산을 그 멤버엔 미배포하고 멤버 파일을 보존한다(managed=매니페스트에 이 id 가 있었나 = lively 소유였나).
   const managed = !!prevEntry && prevEntry.file === file;
   if (!managed && existsSync(file) && !isOurCopy(file)) return { ok: false, collision: true, id };
 
   const content = composeFile(asset);
-  const entry = { kind, hash: asset.content_hash || "", file, ...(Number.isInteger(asset.version) ? { version: asset.version } : {}) };
-  // content_hash 동일 + 파일 존재 = 변경 없음(재작성 skip)
-  if (managed && prevEntry.hash && prevEntry.hash === entry.hash && existsSync(file)) return { ok: true, changed: false, entry };
+  // 서버의 content_hash는 하네스마다 다른 표지·형식까지 담지 않는다. 대화별 사본은 설치 바이트로 확인한다.
+  const materializedHash = createHash("sha256").update(content).digest("hex");
+  const entry = { kind, materializedHash, hash: asset.content_hash || "", file, ...(Number.isInteger(asset.version) ? { version: asset.version } : {}) };
+  if (managed && prevEntry.hash && prevEntry.hash === entry.hash && before) return { ok: true, changed: false, entry };
+  // 설치 도중 보이는 0바이트 파일을 대화 실행기가 개인 파일로 오인하지 않도록 완성한 판만 공개한다.
+  // 처음 설치할 때는 다른 대화나 사용자가 방금 만든 파일도 덮어쓰지 않는다.
+  const pending = join(dirname(file), ".lively-asset-" + randomUUID() + ".tmp");
+  let written = false;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content, { mode: 0o644 });
+    if (anySymlink(chain)) return { ok: false };
+    writeFileSync(pending, content, { mode: 0o644, flag: "wx" });
+    written = true;
+    if (anySymlink(chain)) return { ok: false };
+    if (!before) linkSync(pending, file);
+    else {
+      const unchanged = () => {
+        const now = inspect();
+        return now && now.dev === before.dev && now.ino === before.ino && now.ctimeNs === before.ctimeNs && now.nlink === 1n;
+      };
+      if (!unchanged()) return { ok: false };
+      try {
+        renameSync(pending, file);
+        written = false;
+      } catch (error) {
+        if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+        if (anySymlink(chain) || !unchanged()) return { ok: false };
+        replaceOpenAsset(pending, file);
+      }
+    }
     return { ok: true, changed: true, entry };
   } catch { return { ok: false }; }
+  finally { if (written) { try { rmSync(pending); } catch { /* 직접 만든 임시 파일만 정리한다. */ } } }
 }
 
 // 새 위치와 이전 위치를 모두 레지스트리에서 가져온다.
@@ -639,6 +684,15 @@ function readHookInput(ms = 300) {
 }
 
 async function main() {
+  // 대화 전용 배정은 실행기가 직전에 준비했다. 다른 대화가 공유하는 사용자 설정은 건드리지 않는다.
+  if (process.env.LIVELY_SESSION_ASSET_FILE === "1") return;
+  const credential = sessionTokenFile(HOME);
+  try {
+    // 꼭 실행할 훅만 확인하는 대화는 사용자 설정을 그대로 쓰므로 팀 스킬도 여기서 받는다.
+    const env = process.env.LIVELY_ASSET_SCOPE;
+    const scope = env ? JSON.parse(env) : credential && existsSync(credential) ? JSON.parse(readFileSync(credential, "utf8"))?.assetScope : null;
+    if (scope && scope.sharedHome !== true) return;
+  } catch { return; }
   // 전역 도구 설정에 한 조직의 자산을 다른 조직용으로 덮어쓰지 않는다.
   if (workspaceRoute()) return;
   if (hookDisabled()) return;
@@ -731,7 +785,9 @@ async function main() {
       desiredBy.set(id, { ws, paired: !!a.paired_hook_id }); // 게이트웨이가 이 멤버에게 원하는 자산(써졌든 아니든)
       const res = writeAsset(a, prev[id]);
       if (res.ok) {
-        next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true } : {}) }; if (res.changed) changed = true;
+        // 다음 대화의 실행기는 사용자가 고른 훅 중 이 짝훅이 실제로 있는지 확인한다.
+        next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true, pairedHookId: a.paired_hook_id } : {}) };
+        if (res.changed) changed = true;
         // 같은 id 라도 워크스페이스마다 종류가 다를 수 있다(skill ↔ command) — 자리가 바뀌면 옛 자리의 사본을 거둔다.
         //  단 옛 자리가 이 하네스 홈의 것일 때만이다(placedHere · legacyHere) — 다른 프로필의 사본은 종류 전환이 아니다.
         //  (코덱스는 스킬·커맨드가 같은 자리라 종류가 바뀌어도 같은 파일이다 — sameFile 이 걸러 방금 쓴 파일을 지우지 않는다.)
@@ -746,7 +802,13 @@ async function main() {
     if (next[id]) continue;
     const e = prev[id];
     // desired 지만 이번에 (재)작성 안 됨(일시 실패 등) → 소유권 유지 위해 이전 매니페스트 엔트리 보존(파일 prune 방지).
-    if (desiredBy.has(id)) { const d = desiredBy.get(id); const { paired: _p, ...rest } = e; next[id] = { ...rest, ws: d.ws, ...(d.paired ? { paired: true } : {}) }; continue; }
+    if (desiredBy.has(id)) {
+      // 쓰지 못한 판은 이전 것과 짝훅이 같다고 확인할 수 없다. 이름은 다음 성공 때만 기록한다.
+      const { paired: oldPair, pairedHookId: _oldId, materializedHash: _oldHash, ...rest } = e;
+      const d = desiredBy.get(id);
+      next[id] = { ...rest, ws: d.ws, ...(oldPair || d.paired ? { paired: true } : {}) };
+      continue;
+    }
     if (keep(e) || legacyHeld(e)) { next[id] = e; continue; }
     // prune — 주인 워크스페이스가 더는 원치 않거나(회수/비활성/타깃 제외) 내가 그 워크스페이스에서 빠졌다. fetch 성공했을 때만 도달(fail-OPEN).
     removeAsset(e); changed = true;

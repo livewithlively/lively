@@ -18,6 +18,7 @@
 //   화면 안은 기계어 그대로라 "뭐하는 곳인지 감이 안 온다"가 반복됐다. #762 가 이를 뒤집는다:
 //   이름은 기계의 정식 명칭으로 되돌리되(수집기·증류기·카테고리), **정의 한 줄 + 실물 예시**가 가르친다.
 //  (구) #1584 — 좌측 사이드바. #1841 에서 가로 머리 3층으로 뒤집혔고, 이번엔 그 3층에서 알약 층을 걷는다.
+import { onAppChange } from './app-impact.js';
 import { openAppScreen } from './app-ui.js';
 import { api, el, hasScope, sv } from './core.js';
 import { skeleton } from './ui-primitives.js';
@@ -25,6 +26,7 @@ import { stageHealthDetails } from './context-pipeline.js';
 import { inboxCount, renderContextInbox, renderContextMapScreen } from './context-map.js';   // #762 표지(흐름 지도) + 확인할 것
 import { renderRunsPage } from './context-runs-page.js';   // #4135 3판 — 자동 실행 기록(현황의 「자세히 보기」)
 import { renderCollectors } from './context-collectors.js';
+import { renderBrainHistory } from './context-history.js';
 import { renderClaudeRunsScreen } from './context-claude-runs.js';   // #4213 T11 Claude 커넥터 수집 — 지표 + 수집 세션 크기
 import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 카테고리 탭은 분류체계 앱으로 나갔다
 import { collectorPresetEditor } from './admin-collector-presets.js';  // 새 소스 만들기 — 수집기 화면의 하위 갈래
@@ -33,6 +35,7 @@ import { DELIVER_ALIAS, DELIVER_PAGES, renderDeliver } from './context-deliver.j
 import { phoneWidth } from './lib/phone-layout.js';
 import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
 import { isDistillerDetailPath } from './lib/distiller-path.js';
+import { PRODUCT_MARKS_MSG, type ProductMark } from './lib/product-routes.js';
 import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 
 type CtxItem = {
@@ -114,7 +117,7 @@ async function stack(b: HTMLElement, parts: Array<(h: HTMLElement) => Promise<vo
   b.replaceChildren(...hosts);
   await Promise.all(parts.map(async (part, i) => {
     try { await part(hosts[i]); }
-    catch (e) { hosts[i].replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message }))); }
+    catch (e) { hosts[i].replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message }))); }
   }));
 }
 
@@ -158,7 +161,14 @@ const LEGACY_ITEM: Record<string, string> = {
   overview: 'home', 'ingest-policy': 'distillers', classifiers: 'categories', findings: 'inbox',
 };
 
+/** 셸이 이 액자 위에 제품 메뉴를 보이는가(#6933). 그러면 그 메뉴가 화면을 고르므로 머리를 한 번 더 세우지 않는다. 새 창(?solo=1)에는 제품 메뉴가 없다. */
+const shellMenu = (): boolean => {
+  if (!document.body.classList.contains('embed') || window.parent === window) return false;
+  try { return !window.parent.document.querySelector('#v2-root.solo'); } catch { return true; }
+};
+
 export async function renderContext(view: HTMLElement, sub?: string | null, sub2?: string | null): Promise<void> {
+  if (sub === 'records' || sub === 'recall') { await renderBrainHistory(view, sub); return; }
   // 증류기 설정(#/context/distill/<key>)은 **이 셸 밖**의 전용 페이지다(#1564).
   if (isDistillerDetailPath(sub, sub2)) { await openDistill(view); return; }
 
@@ -194,14 +204,15 @@ export async function renderContext(view: HTMLElement, sub?: string | null, sub2
     host);
   //  data-stage — 화면별 여백을 CSS 가 고를 수 있게(#5159: 실시간 현황은 한 화면에 들게 바닥 여백을 줄인다).
   view.replaceChildren(el('div', { class: 'pjv-board-wrap ctx-board-wrap', 'data-stage': stage.key },
-    el('div', { class: 'card pjv-listboard ctx-board' }, buildHeader(stage), body)));
+    el('div', { class: 'card pjv-listboard ctx-board' }, shellMenu() ? null : buildHeader(stage), body)));
   void paintStageHealth(view);
+  onAppChange(host, () => { void paintStageHealth(view); if (stage.key === 'home') void item.draw(host); });
 
   // 화면 본문. 실패는 자기 자리에서 처리한다(내비까지 죽이지 않는다 — 다른 화면으로는 갈 수 있어야 한다).
   try { await item.draw(host); }
   catch (e) {
     host.replaceChildren(el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message })));
   }
 }
 
@@ -256,25 +267,34 @@ const HEALTH_TAB: Record<string, 'collect' | 'distill'> = {
   sources: 'collect', distill: 'distill',
 };
 
-/** 탭의 건강 점 + 트레이 배지 — 개요 지도와 같은 판정·같은 수(잣대가 둘이면 화면끼리 다른 말을 한다). */
+/** 탭의 건강 점 + 트레이 배지 — 개요 지도와 같은 판정·같은 수(잣대가 둘이면 화면끼리 다른 말을 한다). 셸이 제품 메뉴를 보이면 그 메뉴가 그리게 알린다. */
 async function paintStageHealth(view: HTMLElement): Promise<void> {
   let d: any;
   try { d = await api('/api/ui/org/pipeline'); } catch { return; }
   const hs = stageHealthDetails(d);
+  const n = inboxCount(d);
+  const marks = new Map<string, ProductMark>();
   for (const [tabKey, stageKey] of Object.entries(HEALTH_TAB)) {
-    const dotEl = view.querySelector('.ctx-vtab[data-stage="' + tabKey + '"] .ctx-vtab-dot') as HTMLElement | null;
-    if (!dotEl || !dotEl.isConnected) continue;
     const h = hs[stageKey];
-    if (h.level === 'ok') { dotEl.remove(); continue; }
-    dotEl.classList.add('is-' + h.level);
+    if (h.level === 'ok') continue;
     //  툴팁은 **그 문장** — 증류 탭은 두 종류(자료 → 지식 · 카테고리 붙이기)를 함께 판정하므로 어느 쪽 사정인지 말해야 한다(#4194).
-    dotEl.title = h.line || (h.level === 'note' ? '살펴볼 것이 있습니다' : h.level === 'warn' ? '확인이 필요합니다' : '멈춰 있습니다');
+    marks.set(tabKey, { href: '#/context/' + tabKey, level: h.level,
+      title: h.line || (h.level === 'note' ? '살펴볼 것이 있습니다' : h.level === 'warn' ? '확인이 필요합니다' : '멈춰 있습니다') });
+  }
+  if (shellMenu()) {
+    window.parent.postMessage({ type: PRODUCT_MARKS_MSG, marks: [...marks.values(), ...(n > 0 ? [{ href: '#/context/inbox', n }] : [])] }, location.origin);
+    return;
+  }
+  for (const tabKey of Object.keys(HEALTH_TAB)) {
+    const dotEl = view.querySelector('.ctx-vtab[data-stage="' + tabKey + '"] .ctx-vtab-dot') as HTMLElement | null;
+    const mark = marks.get(tabKey);
+    if (!dotEl || !dotEl.isConnected) continue;
+    if (!mark) { dotEl.remove(); continue; }
+    dotEl.classList.add('is-' + mark.level);
+    dotEl.title = mark.title!;
   }
   const trayN = view.querySelector('.ctx-vtab-tray .ctx-tray-n') as HTMLElement | null;
-  if (trayN) {
-    const n = inboxCount(d);
-    if (n > 0) { trayN.textContent = n > 999 ? '999+' : String(n); trayN.hidden = false; }
-  }
+  if (trayN && n > 0) { trayN.textContent = n > 999 ? '999+' : String(n); trayN.hidden = false; }
 }
 
 function ctxAppIcon(): SVGElement {

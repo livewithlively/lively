@@ -203,7 +203,7 @@ if (R.error) { console.error("FAIL  페이지 오류\n" + R.error + "\n요청: "
 let pass = 0, fail = 0;
 const t = (cond, name, extra) => { if (cond) { pass++; console.log(`ok  ${name}`); } else { fail++; console.error(`FAIL ${name}${extra !== undefined ? " — " + JSON.stringify(extra) : ""}`); } };
 t(R.R1_title === "장표 수정" && R.R1_pill === false && R.R1_tab === "장표 수정" && R.R1_iframe, "R1 머리줄에 앱 이름 · 판을 모르면 「N판」 없음 · 탭 이름 = 앱 이름 · 앱 화면이 떴다", R);
-t(JSON.stringify(R.R2_rows) === JSON.stringify(["AI에게 고치기", "버전 이력", "새 창에서 열기", "이 세션에서 빼기"]), "R2 ⋯ 메뉴 — 지금 되는 일만(구독 전 「표시 설정」 · 원본 그대로의 「원본으로 되돌리기」 는 없다)", R.R2_rows);
+t(JSON.stringify(R.R2_rows) === JSON.stringify(["앱 속성", "AI에게 고치기", "버전 이력", "새 창에서 열기", "이 세션에서 빼기"]), "R2 ⋯ 메뉴 — 지금 되는 일만(구독 전 「표시 설정」 · 원본 그대로의 「원본으로 되돌리기」 는 없다)", R.R2_rows);
 t(R.R2_verHint === null, "R2 판을 모르면 「버전 이력」 힌트 없음(리뷰 (3))", R.R2_verHint);
 t(R.R3_prefsOff === false && R.R3_prefsGot >= 1, "R3 앱이 prefs-open 을 구독하면 켜지고, 누르면 앱 문서가 알림을 받는다", [R.R3_prefsOff, R.R3_prefsHint, R.R3_prefsGot, "rpc:" + R.R3_rpc, "ready:" + R.R3_appReady]);
 t(!!R.R3i_set && R.R3i_set.css === "70px" && R.R3i_set.api === 70, "R3i-1 ★ 곁칸의 독이 바닥을 70px 가리면 앱 문서의 --lively-inset-bottom 이 70px (lively.ui.insets.bottom 도)", R.R3i_set);

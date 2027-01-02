@@ -15,12 +15,12 @@
 //  scope: restWork(memory) — 증류기와 같은 판단이다. 조직 '정책'이 아니라 팀이 일상적으로 굴리는 설정이라
 //   admin 을 요구하면 실무자가 자기 도메인 분류 기준 하나 못 고치고 관리자를 기다린다. 파괴 반경도 좁다 —
 //   분류기가 만드는 건 **제안**이고 사람 확정([분류 검토 대기])을 거친다.
-import { actorOf, lively, restWork, str } from "../core.js";
-import type { Capability } from "../../../../../src/capabilities/types.js";
+import { actorOf, lively, PUBLIC_VIEWER, restWork, str } from "../core.js";
+import type { Capability, CapabilityCtx } from "../../../../../src/capabilities/types.js";
 import { z } from "zod";
 import type { LivelyUser } from "../../../../../src/context.js";
 import {
-  listClassifiers, getClassifier, classifierInbox, classifierCoverage,
+  listClassifiers, getClassifier, classifierInbox, classifierCoverage, classifierPreviewCounts,
   upsertClassifier, removeClassifier, type ClassifierUpsertInput,
 } from "../store/classifiers.js";
 import { assertLaneFields } from "../distill/lanes.js";
@@ -79,7 +79,7 @@ export const knowledgeLaneShape = {
   mode: z.enum(["headless", "session"]).optional(),
   session_ref: z.string().nullable().optional(),
   harness: z.string().nullable().optional().describe("실행할 AI CLI(claude·codex·antigravity·grok). 비우면 자동 — 의뢰자가 로그인한 하네스 중에서 고른다(claude 우선). model 은 **이 하네스의 모델 이름**이어야 한다(다르면 그 하네스의 자동화 기본값으로 대체)."),
-  model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=opus · codex=gpt-5.6-sol · antigravity=gemini-3.8-flash-high · grok=grok-4.6). ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
+  model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-sol · antigravity=gemini-hydrogen-high · grok=grok). 버전을 뺀 이름은 실행할 때 그 자리에서 쓸 수 있는 가장 새 버전이 된다(gpt-sol). 버전까지 적으면 그 버전이 있는 동안 그것으로 돈다. ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
   effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
   requester: z.string().nullable().optional().describe("이 사람의 AI 계정으로 실행·과금"),
   note: z.string().nullable().optional(),
@@ -135,11 +135,12 @@ const categoryLaneOps: Capability[] = [
       id: req.query?.id ? Number(req.query.id) : undefined,
       limit: req.query?.limit ? Number(req.query.limit) : undefined,
     }) }],
-    async (input: Record<string, unknown>) => {
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const c = await laneOf(input);
       const limit = Math.min(Math.max(1, Number(input.limit ?? 12)), 100);
-      const sample = await classifierInbox(c, limit);
-      const cov = (await classifierCoverage()).classifiers.find((x) => x.id === c.id);
+      const viewer = ctx?.viewer ?? user.userId ?? PUBLIC_VIEWER;
+      const sample = await classifierInbox(c, limit, viewer);
+      const cov = await classifierPreviewCounts(c, viewer);
       return { lane: { ...c, input: "knowledge" }, classifier: c, sample, backlog: cov?.backlog ?? sample.length, reviewed: cov?.reviewed ?? 0 };
     }, {
       key: z.string().optional().describe("업무 key"), id: z.number().int().positive().optional().describe("업무 id(key 대신)"),
@@ -160,7 +161,7 @@ const categoryLaneOps: Capability[] = [
     }),
 ];
 
-//  옛 이름 별칭(읽기 전용 · MCP 만) — **다음 릴리스에서 뺀다**. 스킬은 조직이 한 번 고치면 시드 갱신(updated_by='system'
+//  옛 이름 별칭(읽기 전용 · 기존 이름) — **다음 릴리스에서 뺀다**. 스킬은 조직이 한 번 고치면 시드 갱신(updated_by='system'
 //   만 덮는다)을 안 받으므로, 옛 스킬 문장(«org_classifier_list 로 본다»)을 가진 워크스페이스가 이번 릴리스 동안 헛돌지 않게 한다.
 //   쓰기 별칭은 두지 않는다 — 옛 이름으로 쓰는 에이전트는 «없는 도구» 로 멈추는 편이 안전하다.
 const deprecatedListAlias: Capability = {

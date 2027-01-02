@@ -42,12 +42,14 @@ export interface FolderDeps {
   getGrant: (appId: string, memberId: string) => Promise<AppGrantRow | null>;
   /** 세션을 연 사람(모르면 null — 그러면 아무것도 붙이지 않는다). 조회 오류는 던진다(모름과 못 물음을 가른다). */
   sessionOwner: (sessionId: string) => Promise<string | null>;
+  selectedApps?: (sessionId: string, owner: string) => Promise<readonly string[] | undefined>;
   /** 초대받아 그 세션에 들어갈 수 있는 사람인가(주인은 따로 통과). */
   canEnter: (sessionId: string, member: string) => Promise<boolean>;
 }
 const liveFolderDeps: FolderDeps = {
   listAttached: listAttachedApps, getApp: (id) => getApp(id), getGrant: getActiveGrant,
   sessionOwner: sessionOwnerStrict, canEnter: sessionCanEnter,
+  selectedApps: async (id, owner) => (await import("../agent-runtime/session-assets.js")).sessionFolderAppIds(id, owner),
 };
 
 /**
@@ -58,8 +60,10 @@ const liveFolderDeps: FolderDeps = {
 export async function folderAppsFor(sessionId: string, deps: FolderDeps = liveFolderDeps): Promise<string[]> {
   const owner = await deps.sessionOwner(sessionId);
   if (!owner) return [];
+  const selected = await deps.selectedApps?.(sessionId, owner);
   const out = new Set<string>();
   for (const r of await deps.listAttached(sessionId)) {
+    if (selected && !selected.includes(r.app_id)) continue;
     if (!APP_ID_RE.test(r.app_id) || out.has(r.app_id)) continue;
     const app = await deps.getApp(r.app_id).catch(() => null);
     if (!app || app.status !== "active" || !app.enabled) continue;
@@ -67,6 +71,7 @@ export async function folderAppsFor(sessionId: string, deps: FolderDeps = liveFo
     if (r.member_id !== owner && !(await deps.canEnter(sessionId, r.member_id).catch(() => false))) continue;   // ③ 붙인 사람이 이제 그 세션 밖
     if (!canSeeApp(app, { userId: r.member_id, scopes: [] })) continue;
     if (!(await deps.getGrant(r.app_id, r.member_id).catch(() => null))) continue;     // ④
+    if (selected && r.member_id !== owner && !(await deps.getGrant(r.app_id, owner).catch(() => null))) continue;
     out.add(r.app_id);
   }
   return [...out].sort();

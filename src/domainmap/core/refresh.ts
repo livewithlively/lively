@@ -36,6 +36,7 @@
 // (git-pull baseline, refresh-scan, webhook over an unusable checkpoint) and keeps setting the
 // checkpoint unconditionally. A `base` without `head` is rejected: it would apply a range without
 // moving the checkpoint, so the same range would be applied again by the next refresh.
+import { dataStores } from "../../db/data-stores.js";
 import { one, q, withTx } from "../db.js";
 import { httpErr, type Actor, type RefreshResult } from "./types.js";
 import { logChange } from "./changelog.js";
@@ -78,13 +79,13 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
     // A NULL checkpoint tracks no range yet, so the first based refresh may set it (pre-guard behavior).
     if (p.base != null && checkpoint != null && String(p.base) !== checkpoint) {
       const skipped = { reason: "checkpoint_moved" as const, checkpoint };
-      const sr0 = await one(client,
+      const sr0 = await one(dataStores.brain(client),
         "INSERT INTO scan_run(repo_id,runbook,harness,actor_type,actor_id,started_at,finished_at,summary) VALUES($1,$2,$3,$4,$5,$6,$6,$7) RETURNING id",
         [repo_id, "refresh-structure", p.harness ?? null, act.type, act.id, now(), JSON.stringify({ skipped: skipped.reason, base: String(p.base), checkpoint })]);
       return { repo: repoName, run_id: sr0.id, base: p.base, head: p.head ?? null, tally: {}, skipped };
     }
     // Record this refresh as a scan_run for provenance (mirrors ingest()).
-    const sr = await one(client, "INSERT INTO scan_run(repo_id,runbook,harness,actor_type,actor_id,started_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+    const sr = await one(dataStores.brain(client), "INSERT INTO scan_run(repo_id,runbook,harness,actor_type,actor_id,started_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
       [repo_id, "refresh-structure", p.harness ?? null, act.type, act.id, now()]);
     const run_id = sr.id;
 
@@ -121,7 +122,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
     const addPath = async (path: string) => {
       const ex = await one(client, "SELECT * FROM code_unit WHERE repo_id=$1 AND path=$2", [repo_id, path]);
       if (ex && COALESCE_state(ex) === "removed") {
-        await client.query("UPDATE code_unit SET state='active',updated_at=$1 WHERE id=$2", [now(), ex.id]);
+        await dataStores.brain(client).query("UPDATE code_unit SET state='active',updated_at=$1 WHERE id=$2", [now(), ex.id]);
         await logChange(client, {
           repoId: repo_id, entityType: "code_unit", entityId: ex.id, op: "revive", actor: act, runId: run_id,
           before: { state: "removed", path }, after: { state: "active", path }, note: "revived previously-removed code_unit",
@@ -130,7 +131,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
         return;
       }
       if (ex) { tally.skipped++; return; } // already active — nothing to do (idempotent re-run)
-      const r = await one(client, "INSERT INTO code_unit(repo_id,kind,path,label,state,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$6) RETURNING id",
+      const r = await one(dataStores.brain(client), "INSERT INTO code_unit(repo_id,kind,path,label,state,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$6) RETURNING id",
         [repo_id, kindFromPath(path), path, path, "active", now()]);
       await logChange(client, {
         repoId: repo_id, entityType: "code_unit", entityId: r.id, op: "insert", actor: act, runId: run_id,
@@ -154,7 +155,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
           if (dest.state === "removed") {
             // free the path: re-park the dead row under a tombstone path (audited), then rename.
             const tomb = `${to}__removed#${dest.id}`;
-            await client.query("UPDATE code_unit SET path=$1,updated_at=$2 WHERE id=$3", [tomb, now(), dest.id]);
+            await dataStores.brain(client).query("UPDATE code_unit SET path=$1,updated_at=$2 WHERE id=$3", [tomb, now(), dest.id]);
             await logChange(client, {
               repoId: repo_id, entityType: "code_unit", entityId: dest.id, op: "retomb", actor: act, runId: run_id,
               before: { path: to }, after: { path: tomb }, note: "freed path for incoming rename",
@@ -173,7 +174,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
         // SAME ROW UPDATE → all mappings + project_touch referencing ex.id survive
         // untouched. We write ZERO rows in the mapping table. (Invariant.)
         const score = c.score == null ? null : Number(c.score);
-        await client.query("UPDATE code_unit SET path=$1,prev_path=$2,updated_at=$3 WHERE id=$4", [to, from, now(), ex.id]);
+        await dataStores.brain(client).query("UPDATE code_unit SET path=$1,prev_path=$2,updated_at=$3 WHERE id=$4", [to, from, now(), ex.id]);
         await logChange(client, {
           repoId: repo_id, entityType: "code_unit", entityId: ex.id, op: "rename", actor: act, runId: run_id,
           before: { path: from }, after: { path: to, score }, note: null,
@@ -205,7 +206,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
         const ex = await findActive(path);
         if (!ex) { tally.skipped++; continue; }
         // SOFT delete only — keep the row (and its mappings/history) for restore.
-        await client.query("UPDATE code_unit SET state='removed',updated_at=$1 WHERE id=$2", [now(), ex.id]);
+        await dataStores.brain(client).query("UPDATE code_unit SET state='removed',updated_at=$1 WHERE id=$2", [now(), ex.id]);
         await logChange(client, {
           repoId: repo_id, entityType: "code_unit", entityId: ex.id, op: "remove", actor: act, runId: run_id,
           before: { state: "active", path }, after: { state: "removed", path }, note: "soft-removed (deleted in git diff)",
@@ -250,7 +251,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
       // no later commit could move it. now() is also the fallback when the caller has no git clone.
       const at = typeof p.head_committed_at === "string" && !Number.isNaN(Date.parse(p.head_committed_at))
         ? new Date(p.head_committed_at).toISOString() : now();
-      const r = await client.query(
+      const r = await dataStores.brain(client).query(
         `UPDATE code_unit
             SET content_changed_at = LEAST($3::timestamptz, now()), content_changed_sha = $4
           WHERE repo_id=$1 AND path = ANY($2::text[]) AND COALESCE(state,'active')='active'
@@ -266,7 +267,7 @@ export async function refresh(repoName: string, payload: unknown, actor: Actor |
     // in the persisted summary + the returned tally so the aggregation is auditable
     // and visible to the caller. Unit-granularity callers see no extra field.
     if (aggregation) tally.aggregation = aggregation;
-    await client.query("UPDATE scan_run SET finished_at=$1, summary=$2 WHERE id=$3", [now(), JSON.stringify(tally), run_id]);
+    await dataStores.brain(client).query("UPDATE scan_run SET finished_at=$1, summary=$2 WHERE id=$3", [now(), JSON.stringify(tally), run_id]);
     return { repo: repoName, run_id, base: p.base ?? checkpoint, head: p.head ?? null, tally };
   });
   if (result.skipped) return result;

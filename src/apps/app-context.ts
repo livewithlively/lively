@@ -211,7 +211,7 @@ export const APP_CONTEXT_UNSAFE_TOOLS: ReadonlyMap<string, string> = new Map([
 //   꼴로 막으면 같은 묶음의 새 도구도 기본이 닫힘이다.
 //   · 맥락 파이프라인(수집 · 증류 · 카테고리 붙이기 · 관리기)은 워크스페이스 전체를 다룬다: 수집 미리보기 · 실행 기록 · 레인 표본 · 미분류 지식 ·
 //     관리기 발견의 인용(지운 문서 것까지)을 공개범위 술어 없이 읽고, 관리기 «적용» 은 지식을 다른 카테고리로 옮긴다(앱이 제 범위를 넓히는 길).
-//   · 구성원 이름의 실행(위탁 · 예약 작업 · 프로젝트 대화 · 리브 · 첫 분석)은 그 사람의 토큰으로 도는 AI 를 띄우고 그 기록을 돌려준다.
+//   · 구성원 이름의 실행(위탁 · 예약 작업 · 리브 · 첫 분석)은 그 사람의 토큰으로 도는 AI 를 띄우고 그 기록을 돌려준다.
 //     실행 모듈을 직접 불러오는 능력 파일의 도구가 모두 여기 걸리는지는 app-context-wiring C7 이 소스로 잰다(다른 모듈을 거쳐 띄우는 길은 못 본다 — 예약 작업).
 const PIPELINE_WHY = "맥락 파이프라인(수집 · 증류 · 카테고리 붙이기 · 관리기) 도구는 워크스페이스 전체의 지식 · 자료를 범위 없이 다루고 분류를 바꿉니다";
 export const APP_CONTEXT_UNSAFE_FAMILIES: ReadonlyArray<{ label: string; match: RegExp; why: string }> = [
@@ -219,7 +219,6 @@ export const APP_CONTEXT_UNSAFE_FAMILIES: ReadonlyArray<{ label: string; match: 
   { label: "증류 · 카테고리 붙이기 · 관리기", match: /^org_(distill|classifier|manager)_/, why: PIPELINE_WHY },
   { label: "위탁", match: /^delegate_/, why: NEW_TOKEN_OR_RUN_WHY },          // 워커 노드의 구성원 세션 · 그 상태 · 기록
   { label: "예약 작업", match: /^cron_/, why: NEW_TOKEN_OR_RUN_WHY },         // 헤드리스 AI 를 구성원 이름으로 예약 · 지금 실행
-  { label: "프로젝트 대화", match: /^project_chat_/, why: NEW_TOKEN_OR_RUN_WHY },   // 헤드리스 대화 한 턴 · 그 기록
   { label: "리브", match: /^me_liv_/, why: NEW_TOKEN_OR_RUN_WHY },                // 구성원의 도우미 세션(지시와 함께 열기 · 그 세션 · 물음)
   //  #5713 — 세션 요청(옛 리브 물음): 구성원 화면에 입력칸을 띄워 그 사람 금고에 값을 받고, 답을 그 사람의 세션에 말로 넣는다(앱 범위 밖의 쓰기 · 실행).
   { label: "세션 요청", match: /^session_ask_/, why: NEW_TOKEN_OR_RUN_WHY },

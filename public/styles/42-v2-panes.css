@@ -44,7 +44,7 @@
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-titlebox { flex: 0 1 auto; min-width: 3em; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-titlebox .sc-title-t { max-width: 14em; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-lead, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-acts, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-sep { flex: none; }
-  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top { order: 8; margin-left: auto; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top { order: 8; margin-left: auto; flex: none; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-head-r { order: 9; margin-left: 0; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-duo-t, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files > span { display: none; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files { width: 36px; padding: 0; justify-content: center; }
@@ -86,11 +86,11 @@
    lib/pane-dock dockInset 으로 재서 --pn-dock-b 로 알린다(이음매 독 · 독 없음 = 0 — 아래 규칙이 모두 아무 일도 안 한다).
    종전엔 본문 전체를 그만큼 올려(padding-bottom) 독 뒤에 하얀 띠가 생기고 내용이 그 위에서 잘렸다. 이제 본문은 독 밑까지 흐르고 —
    · 목록(스크롤 상자)은 **끝에만** 그만큼 빈 자리를 둔다: 내용은 독 유리 뒤로 비치고, 마지막 줄도 독 위로 올려 볼 수 있다.
-   · 맨 아래에 붙은 입력칸이 있는 앱(프로젝트 «태스크 추가» · 리브 입력창)은 앱 끝에 같은 빈 자리 — 그 칸은 늘 독 위에 선다.
+   · 맨 아래에 붙은 입력칸이 있는 앱(프로젝트 «태스크 추가»)은 앱 끝에 같은 빈 자리 — 그 칸은 늘 독 위에 선다.
    · 웹 · 붙은 앱 · 그린 HTML 처럼 우리가 못 미는 액자는 독이 그 위에 뜬다(독을 경계선으로 옮기면 비킨다). */
 .pn-pane[data-zone="side"] > .pn-pane-body { padding: var(--pn-dock-t, 0px) var(--pn-dock-r, 0px) 0 var(--pn-dock-l, 0px); }
 .pn-pane[data-zone="side"] :is(.pn-fbody, .pn-knlist, .pn-knr-scroll, .pn-tl .tl-scroll, .pn-prev, .pn-md, .pn-ed-pre, .pn-ed-pick2 .pn-flist, .pn-apps-grid, .fx-scroll)::after,
-.pn-pane[data-zone="side"] :is(.pn-tk, .pn-liv)::after { content: ""; display: block; flex: none; grid-column: 1 / -1; height: var(--pn-dock-b, 0px); }
+.pn-pane[data-zone="side"] .pn-tk::after { content: ""; display: block; flex: none; grid-column: 1 / -1; height: var(--pn-dock-b, 0px); }
 .pn-pane[data-zone="side"] .pn-ed-ta { padding-bottom: calc(12px + var(--pn-dock-b, 0px)); }
 .pn-pane[hidden] { display: none; }
 .pn-pane:focus { outline: none; }   /* 좁은 폭의 서랍으로 열릴 때 초점이 들어온다(tabindex -1) — 테두리는 안 그린다 */
@@ -153,8 +153,8 @@
   .pn-tabwrap.on .pn-tab-x { opacity: 1; pointer-events: auto; }
   .pn-tabwrap.on:has(.pn-tab-x) .pn-tab-lead { visibility: hidden; }
 }
-.pn-tab-add, .pn-pane-hide, .pn-tab-more { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 100%; border: 0; background: none; color: var(--muted-2); cursor: pointer; }
-.pn-tab-add:hover, .pn-pane-hide:hover, .pn-tab-more:hover { color: var(--blue); background: var(--bg-punch); }
+.pn-tab-add, .pn-pane-hide, .pn-pane-wide, .pn-tab-more { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 100%; border: 0; background: none; color: var(--muted-2); cursor: pointer; }
+.pn-tab-add:hover, .pn-pane-hide:hover, .pn-pane-wide:hover, .pn-tab-more:hover { color: var(--blue); background: var(--bg-punch); }
 /* [모두 보기]는 **이름이 줄었거나 접혔거나 넘칠 때만** 나온다(다 펴져 있으면 군더더기다). 아래를 가리키는 꺾쇠 = '여기 더 있다'
    (브라우저·에디터 탭 줄의 공통 문법). ⚠ 이 줄들은 위 공용 버튼 규칙보다 **뒤**에 있어야 한다 —
    명시도가 같아 앞에 두면 display: inline-flex 가 이겨 늘 보인다(2026-08-20 실측). */
@@ -370,6 +370,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-empty { margin: auto; max-width: 320px; padding: 28px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 7px; }
 .pn-empty b { font-size: 13.5px; }
 .pn-empty p { margin: 0; line-height: 1.55; }
+/* 꺼 둔 앱의 안내. 칸이 아니라 화면 전체에 서서 본문 글자가 제목보다 커지므로 여기서 정한다. */
+.pn-empty[data-blocked] { font-size: 14px; }
+.pn-empty[data-blocked] b { font-size: 15px; }
 .pn-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 9px 12px 7px; }
 .pn-head.end { justify-content: flex-end; border-top: 1px solid var(--line-row); }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -769,7 +772,6 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-tl .v2-aside-h { padding: 9px 12px 8px; }          /* 곁칸은 좁다 — 머리 바 좌우 여백을 칸 폭에 맞춘다 */
 .pn-tl .tl-scroll { padding: 10px 12px 18px; }
 .pn-tl .tl-scope { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46%; }  /* 세션 이름이 길면 줄인다 */
-.pn-liv { overflow: hidden; }
 
 /* ══ 프로젝트 설정 창 ═══════════════════════════════════════════════════════ */
 .pn-modal-back { position: fixed; inset: 0; z-index: 60; background: rgba(var(--shadow-ink), .34); }
@@ -917,7 +919,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-ed-foot > .pn-zoom:not(.pn-flip) { margin-left: auto; }
 /* #6629 안 쓸 때 걷힌다(fadeWhenIdle) — 가리던 글·그림이 드러난다. 그 자리에 손을 얹으면 다시 선다. */
 .pn-zoom, .pn-ed-foot > .pn-zoom { transition: opacity .25s ease; }
-.pn-zoom.pn-idle:not(:hover):not(:focus-within), .pn-ed-foot.pn-idle > .pn-zoom:not(:hover):not(:focus-within) { opacity: 0; }
+/*  0 이 아니라 .001 이다(#7089) — 아이폰의 사파리 엔진은 누르는 동안 투명도 0 이던 단추가 나타나면 그 누름을 «마우스를 올린 것»
+    으로 보고 클릭을 버린다. 손이 닿으면 이 알약이 다시 서므로, 0 이면 1.8초 넘게 본 문서에서 뷰어의 단추가 첫 누름에 안 먹는다. */
+.pn-zoom.pn-idle:not(:hover):not(:focus-within), .pn-ed-foot.pn-idle > .pn-zoom:not(:hover):not(:focus-within) { opacity: .001; }
 .pn-flip .pn-zoom-b { width: 34px; }
 .pn-flip .pn-zoom-b .pn-i { width: 17px; height: 17px; stroke-width: 2.2; }
 .pn-flip-lbl { min-width: 44px; padding: 0 2px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1022,6 +1026,13 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 /* 그림·영상 — 크기는 **가로만** 정한다(세로는 따라온다). 종전 object-fit: contain 은 칸의 세로에 걸려
    가로를 넓혀도 그대로였다(원준 2026-09-04 신고). 칸보다 좁으면 가운데에 선다. */
 .pn-ed-img { display: block; margin: 0 auto; max-width: none; background: var(--gray-bg); }
+/* 우리가 그린 PDF(#7089 휴대폰, lib/pdf-pages) — 종이를 세로로 잇는다. 폭은 배율이 정하고 장마다 제 비율로 선다. */
+.pn-pdf { display: flex; flex-direction: column; gap: 8px; margin: 0 auto; }
+.pn-pdf-p { flex: none; width: 100%; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.pn-pdf-p > canvas { display: block; width: 100%; height: 100%; }
+.pn-ed-stage:has(> .pn-pdf) { background: var(--gray-bg); }   /* 흰 종이의 경계가 보이게 */
+/* #7089 [문서만 크게 보기]와 그 닫기는 좁은 폭에서만 선다(50-mobile.css). */
+.pn-ed-full, .pn-ed-exit { display: none; }
 .pn-ed-pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
 /* ── 고치기 (#762, 원준 2026-09-05) — 보는 화면이 그대로 고치는 화면이 된다 ────────────
    무대를 통째로 쓰는 글칸 하나. 배율 알약은 이때 숨는다(글은 칸 폭에 맞춰 흐르므로 배율이 뜻이 없다).
