@@ -5,11 +5,11 @@
 //  ── 왜 하네스별 표인가 ──
 //  종전엔 claude 로 못 박혀 있었다(opus · 높음). 그래서 Codex 나 Antigravity 하나만 연결한 사람은 로그인 안 된 claude 로
 //   세션이 떠서 앱 만들기가 시작조차 안 됐다(원준 2026-10-26 «코덱스만 연결되어있거나 다른거 하나만 연결되어있는 사람도 그 비슷한 정도로»).
-//  그래서 하네스마다 «claude opus · 높음» 에 맞먹는 값을 둔다 — 그 하네스의 최신 세대 주력 모델 + 높음.
-//   · claude      opus                  · high
-//   · codex       gpt-6.2-sol           · high  (OpenAI 가 일상 코딩에 권하는 모델 — 그 위 강도 xhigh/max/ultra 도 받지만 claude 의 high 에 맞춘다)
-//   · antigravity gemini-3.8-flash-high · high  (최신 세대 — 카탈로그의 pro 는 3.1 로 두 세대 전이다. 이 하네스는 모델 이름에도 강도가 박혀 있다)
-//   · grok        grok-4.6              · high  (모델이 하나뿐)
+//  그래서 하네스마다 «claude opus · 높음» 에 맞먹는 값을 둔다 — 그 하네스의 주력 모델 + 높음. 버전은 적지 않는다: 세션이 뜰 때 그 컴퓨터에서 가장 새 것을 고른다(#6830).
+//   · claude      opus                 · high
+//   · codex       gpt-sol              · high  (OpenAI 가 일상 코딩에 권하는 모델 — 그 위 강도 xhigh/max/ultra 도 받지만 claude 의 high 에 맞춘다)
+//   · antigravity gemini-hydrogen-high · high  (구글이 코딩과 에이전트 작업에 쓴다고 적은 모델. 이 하네스는 모델 이름에도 강도가 박혀 있다)
+//   · grok        grok                 · high  (계열이 하나뿐)
 //  opencode 는 무료 모델 묶음뿐이라 앱 만들기에 맞먹는 값이 없다 — 표에 넣지 않는다(고르지 않는다).
 //
 //  ── 어느 AI 로 여나 — 순서가 전부다 ──
@@ -24,11 +24,11 @@ export interface StudioAiRun { model: string; effort: string }
 /** 표 순서 = 동률일 때 고르는 순서. */
 export const STUDIO_AI: ReadonlyArray<{ key: string } & StudioAiRun> = [
   { key: 'claude', model: 'opus', effort: 'high' },
-  { key: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
-  { key: 'antigravity', model: 'gemini-3.8-flash-high', effort: 'high' },
+  { key: 'codex', model: 'gpt-sol', effort: 'high' },
+  { key: 'antigravity', model: 'gemini-hydrogen-high', effort: 'high' },
   // Cursor 의 ACP 모델 ID 는 계정별 목록에서 고른다. 기본 모델로 열고 로그인 확인이 된 경우에만 선택한다.
   { key: 'cursor', model: '', effort: '' },
-  { key: 'grok', model: 'grok-4.6', effort: 'high' },
+  { key: 'grok', model: 'grok', effort: 'high' },
 ];
 export const studioAiRun = (key: string): StudioAiRun | null => {
   const r = STUDIO_AI.find((x) => x.key === key);

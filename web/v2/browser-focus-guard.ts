@@ -202,7 +202,7 @@ export function holdAction(active: FocusEl | null, prev: FocusEl | null, body: F
   return canRestore ? 'restore' : 'release';
 }
 
-interface Armed { prev: FocusEl | null; until: number; busy: number }
+interface Armed { prev: FocusEl | null; until: number; busy: number; restored: boolean }
 
 export interface FocusGuard {
   /** 셸 문서에 사람 입력(키·조합)·초점 이동 관찰을 건다. 한 번만. */
@@ -222,6 +222,8 @@ export interface FocusGuard {
    *  다른 셸 칸으로 옮겨 가면 그 자리로 돌려준다. 그 사이 사람이 셸을 누르거나 초점을 옮기는 키를 치면 손대지 않는다.
    */
   holdFocus: <T>(view: FocusEl, fn: () => Promise<T>) => Promise<T>;
+  /** [내 차례]로 넘길 때, 이미 초점을 돌려준 클릭의 남은 대기만 끝낸다. */
+  handoff: (view: FocusEl) => void;
   /** 지금 지키는 웹 칸들을 한 번 본다(시험·사건 처리기). */
   check: () => void;
 }
@@ -266,6 +268,7 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
       const act = focusAction(env.doc.activeElement, view, a.prev);
       if (act === 'restore') { try { a.prev!.focus!({ preventScroll: true }); } catch { /* 자리가 사라지는 중 */ } }
       else if (act === 'release') { try { view.blur?.(); } catch { /* noop */ } }
+      if (act !== 'none' && env.doc.activeElement !== view) a.restored = true;
     }
     checkHidden();
   };
@@ -398,8 +401,9 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
       const p = plan(view);   // 기다리는 동안 사람이 다른 데(또는 이 웹 칸)를 눌렀을 수 있다 — 기다린 뒤의 자리로 정한다
       if (p === 'owned') return { value: await fn(), waitedMs };
       let a = armed.get(view);
-      if (!a) { a = { prev: p.prev, until: Number.POSITIVE_INFINITY, busy: 0 }; armed.set(view, a); }
+      if (!a) { a = { prev: p.prev, until: Number.POSITIVE_INFINITY, busy: 0, restored: false }; armed.set(view, a); }
       else if (a.busy === 0) a.prev = p.prev;
+      a.restored = false;
       a.busy++;
       a.until = Number.POSITIVE_INFINITY;
       const mine = a;
@@ -412,6 +416,13 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
         env.later(check, 50);
         env.later(check, FOCUS_TAIL_MS + 20);
       }
+    },
+
+    handoff(view): void {
+      // #7099 이미 돌려준 초점을 사람이 곧바로 다시 잡으면 그대로 둔다.
+      // 아직 진행 중이거나 초점 이동이 늦게 오는 클릭과 숨은 탭은 계속 지킨다.
+      const a = armed.get(view);
+      if (a && !a.busy && a.restored) armed.delete(view);
     },
 
     check,

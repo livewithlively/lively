@@ -1,6 +1,6 @@
 // 제품 표의 구조를 바꾸는 담당과 원본 이름. 접근 권한을 부여하는 목록으로 쓰지 않는다.
 // app:<설치 키>/<논리 표>는 매니페스트가 관리한다. 웍스마다 물리 이름이 다를 수 있다.
-import definitions from "./app-data-owners.json" with { type: "json" };
+import { tables as definitions } from "../apps/providers/definitions.js";
 
 export type DataOwner = keyof typeof definitions;
 export type TablePolicy = {

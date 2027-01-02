@@ -2,8 +2,10 @@
 //  에이전트는 이 신원의 권한으로 일한다(책임자 · 요청자의 신원을 빌리지 않는다). 권한(역할 · 팀 · 데이터소스)은 관리자가 구성원처럼 정한다.
 //  «에이전트 구성원» 판정은 kind 가 아니라 agent.member_id 연결이다 — kind 는 관리자가 바꿀 수 있어서다(격리 리뷰 R1 F5).
 //  만들기는 기록 트랜잭션 밖(커밋 뒤)에서 한다: 기록 트랜잭션은 기록 표만 알고, 구성원 저장은 따로 커밋해서 되돌려지면 고아가 남는다(R1 F1).
+import { dataStores } from "../../db/data-stores.js";
 import { fillAgentAvatar } from "./agent-avatar.js";
 import { itemsPool } from "../../db/client.js";
+import { announcePeopleChanged } from "../../org/people-notify.js";
 import { getMember, upsertMember } from "../../org/store/members.js";
 import { registryModeActive } from "../../org/tenancy/state.js";
 import { currentTenant } from "../../org/tenant-context.js";
@@ -95,7 +97,7 @@ export async function ensureAgentMember(agent: { id: number | string; key: strin
   }
   if (!chosen) throw new Error(`에이전트 '${agent.key}' 의 구성원 id 를 고르지 못했습니다(agent-${agent.key} … -9 가 모두 쓰임)`);
   await upsertMember({ id: chosen, kind: "agent", display_name: agent.name, state: stateOf(agent.stage) }, "system", "agent-record");
-  const won = (await itemsPool.query(`UPDATE agent SET member_id = $1 WHERE id = $2 AND member_id IS NULL RETURNING member_id`, [chosen, agent.id])).rows[0] as { member_id?: string } | undefined;
+  const won = (await dataStores.agents(itemsPool).query(`UPDATE agent SET member_id = $1 WHERE id = $2 AND member_id IS NULL RETURNING member_id`, [chosen, agent.id])).rows[0] as { member_id?: string } | undefined;
   if (!won) {
     //  다른 쪽이 먼저 이었다 — 내가 새로 만든 구성원은 쓰지 않는다. 단 두 쪽이 같은 후보를 골랐으면(둘 다 «없음» 을 보고 같은 id 를 만들었다) 그 구성원이 곧
     //   이긴 쪽의 구성원이라 끄지 않는다 — 끄면 이긴 쪽 실행이 띄우기에서 실패한다(격리 리뷰 R3 N1).
@@ -107,6 +109,7 @@ export async function ensureAgentMember(agent: { id: number | string; key: strin
   }
   await fillAgentAvatar(agent.key, chosen);
   await joinWorkspace(chosen);
+  void announcePeopleChanged("agent-member");   // 열려 있는 화면의 팀원 · 담당 고르기에 새 에이전트가 나온다
   return chosen;
 }
 
@@ -124,6 +127,7 @@ export async function syncAgentMember(agent: { key: string; name: string; stage:
     await upsertMember({ id: agent.member_id, kind: "agent", display_name: agent.name, state: want }, "system", "agent-record");
     await fillAgentAvatar(agent.key, agent.member_id);
     await joinWorkspace(agent.member_id);
+    void announcePeopleChanged("agent-member");
     return;
   }
   if (m.kind === "agent" && !m.avatar && !m.avatar_char && !m.avatar_color) await fillAgentAvatar(agent.key, agent.member_id);
@@ -135,6 +139,7 @@ export async function syncAgentMember(agent: { key: string; name: string; stage:
     id: agent.member_id, kind: "agent", display_name: agent.name, state: want,
     ...(overpowered ? (m.role ? { role: "member" as const } : { scopes: scopes.filter((x) => x !== "admin" && x !== "runtime") }) : {}),
   }, "system", "agent-record");
+  void announcePeopleChanged("agent-member");
 }
 
 /** 에이전트 구성원의 권한 요약 — 「에이전트」 설정의 «권한» 타일(역할 · 팀 · 데이터소스). 관리자가 구성원처럼 정한다. */
@@ -170,7 +175,7 @@ export async function dropAccountsIfRetired(memberId: string): Promise<boolean> 
   try { stage = ((await itemsPool.query(`SELECT stage FROM agent WHERE member_id = $1 FOR SHARE`, [memberId])).rows[0] as { stage?: string } | undefined)?.stage; }
   catch (e) { if (isUndefinedColumn(e) || (e as { code?: string })?.code === "42P01") return false; throw e; }
   if (stage !== "retired") return false;
-  await itemsPool.query(`DELETE FROM member_secret WHERE owner = $1`, [`member:${memberId}`]);
+  await dataStores.auth(itemsPool).query(`DELETE FROM member_secret WHERE owner = $1`, [`member:${memberId}`]);
   return true;
 }
 

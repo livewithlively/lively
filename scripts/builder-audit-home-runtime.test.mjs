@@ -57,6 +57,13 @@ window.fetch = async (u, init) => {
   const body = init && init.body ? JSON.parse(init.body) : null;
   window.__calls.push(method + " " + p + (p === "/api/ui/terminal/session-trash" && body ? " " + body.op + " " + body.ids.join(",") : ""));
   const j = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json", "X-Log-To": "0" } });
+  if (p.startsWith("/api/ui/app-properties?")) {
+    if (window.__deniedImpact) return j({ error: '열람 불가' }, 403);
+    const query = new URLSearchParams(p.split('?')[1]);
+    return j({ kind: query.get('kind'), id: query.get('id'), title: query.get('id'), groups: [
+      { kind: 'impact', items: [{ name: '업무 자동 호출 2건' }, { name: '세션 연결 3건' }] },
+    ] });
+  }
   if (p.startsWith("/api/ui/me/whoami")) { if (window.__whoFail > 0) { window.__whoFail--; return j({ error: "잠깐 안 돼요" }, 503); } return j({ member_id: "wonjoon-jang", display_name: "원준" }); }
   if (p.startsWith("/api/ui/org/members")) return j({ members: [{ id: "wonjoon-jang", display_name: "원준", kind: "human" }, { id: "sangmin-yoon", display_name: "윤상민", kind: "human" }] });
   const dm = /^\\/api\\/ui\\/apps\\/([^/?]+)\\/(discard|remove)$/.exec(p);
@@ -142,6 +149,7 @@ async function PAGE_MAIN() {
   R.h5 = { card: !!cardIn(DRAFT, "오래된 기획"), rec: JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]").some((r) => r.sid === "box-trunc"),
     goneCard: !!cardIn(DRAFT, "지운 기획"), goneRec: JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]").some((r) => r.sid === "box-gone") };
   R.u5 = B.studioRecBuildingFor("copyx");
+  R.props = !!host.querySelector('.v2-bld-top [aria-label="앱빌더 앱 속성"]');
   R.b1 = { draft: !!cardIn(DRAFT, "가계부"), mine: !!cardIn(MINE, "가계부") };
   R.n7 = JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]").some((r) => r.sid === "box-forbid");
   // U7 · U3 — 팀원이 만든 앱을 편다
@@ -167,17 +175,23 @@ async function PAGE_MAIN() {
   const P = panel();
   R.h7 = { del: !!btn(P, /^앱 지우기$/), owner: txt([...P.querySelectorAll(".v2-bld-row")].find((r) => txt(r.querySelector(".k")) === "책임자")) };
   mark = window.__calls.length;
-  const togOf = () => [...panel().querySelectorAll(".v2-bld-tog")].find((b) => /켜 둠|한 번 더 누르면 꺼져요/.test(txt(b) || ""));
+  const togOf = () => [...panel().querySelectorAll(".v2-bld-tog")].find((b) => /켜 둠|앱 사용/.test(txt(b) || ""));
+  const confirmBox = () => [...document.querySelectorAll(".st-ask")].at(-1);
   if (togOf()) togOf().click();
   await sleep(200);
-  R.h7.first = { writes: writes(mark), text: txt(togOf()) };
-  if (togOf()) togOf().click();
-  await sleep(700);
+  R.h7.first = { writes: writes(mark), text: txt(confirmBox()) };
+  btn(confirmBox()?.querySelector('.st-dft'), /^취소$/)?.click(); await sleep(300);
+  window.__deniedImpact = true;
+  if (togOf()) togOf().click(); await sleep(300);
+  R.h7.denied = { writes: writes(mark), blocked: !confirmBox() };
+  window.__deniedImpact = false;
+  if (togOf()) togOf().click(); await sleep(250);
+  btn(confirmBox(), /^끄기$/)?.click(); await sleep(700);
   R.h7.second = writes(mark);
   // 메모(남의 공개 앱) — 켜 둠 없음 · 지우기 없음
   const memoCard = cardIn(/^팀원이 만든 앱/, "메모"); if (memoCard) memoCard.querySelector(".hd").click();
   await sleep(700);
-  R.h7.memo = { head: txt(panel().querySelector("h3")), rows: [...panel().querySelectorAll(".v2-bld-row .k")].map(txt), tog: [...panel().querySelectorAll(".v2-bld-tog")].map(txt).filter((t) => /켜 둠|꺼 둠/.test(t)).length, del: !!btn(panel(), /^앱 지우기$/), by: txt([...panel().querySelectorAll(".v2-bld-row")].find((r) => /만든 사람/.test(txt(r.querySelector(".k")) || ""))) };
+  R.h7.memo = { head: txt(panel().querySelector("h3")), rows: [...panel().querySelectorAll(".v2-bld-row .k")].map(txt), tog: [...panel().querySelectorAll(".v2-bld-tog")].map(txt).filter((t) => /켜 둠|꺼 둠|앱 사용/.test(t)).length, del: !!btn(panel(), /^앱 지우기$/), by: txt([...panel().querySelectorAll(".v2-bld-row")].find((r) => /만든 사람/.test(txt(r.querySelector(".k")) || ""))) };
   // H6 — 세션 보기
   const sessBtn = async (title) => { const c = cardIn(MINE, title); if (c) c.querySelector(".hd").click(); await sleep(600); return !!btn(panel(), /^세션 보기$/); };
   R.h6 = { quote: await sessBtn("견적"), gen: await sessBtn("일반앱") };
@@ -186,7 +200,9 @@ async function PAGE_MAIN() {
     const c = cardIn(MINE, title); if (c) c.querySelector(".hd").click(); await sleep(600);
     const from = window.__calls.length;
     const d = btn(panel(), /^앱 지우기$/); if (d) d.click(); await sleep(150);
-    const d2 = btn(panel(), /한 번 더 누르면 지워져요/); if (d2) d2.click(); await sleep(1200);
+    const modal = confirmBox();
+    if (!/세션 연결 3건/.test(txt(modal) || "")) return ["연결 영향 표시 안 됨"];
+    const d2 = btn(modal, /^앱 지우기$/); if (d2) d2.click(); await sleep(1200);
     return writes(from);
   };
   R.h2b = await delApp("일반앱");
@@ -291,13 +307,15 @@ check(R.drafts && !R.drafts.includes("출장비"), "H3 이 브라우저에서 �
 check(R.drafts && R.drafts.includes("메모") && !R.drafts.includes("안건"), "H3b · H3c 기록 없는 고치기 세션 — 내 초안이 있는 앱(메모)만 선다", R.drafts);
 same(R.h5, { card: true, rec: true, goneCard: false, goneRec: false }, "H5 · H5b 목록 밖 기록은 서버에 물어 — 있으면 카드 · 기록 그대로, 없으면 걷는다");
 same(R.u5, true, "U5 사본 기록이 열려 있으면 «만드는 중»");
+check(R.props, "P1 앱빌더 머리줄에서 앱 속성을 연다", R.props);
 check(R.drafts && !R.drafts.includes("새 앱"), "U6 만든 사람이 떠난 빈 예약은 「만들던 앱」 에 안 선다", R.drafts);
 check(R.u7 && R.u7.small && /^공개 V3 · 내 버전 V5/.test(R.u7.small) && !/둘 다/.test(R.u7.small) && R.u7.chips.filter((c) => c === "둘 다").length === 1, "U7 카드 작은 줄 «공개 V3 · 내 버전 V5» · 쓰는 자리는 칩 하나만", R.u7);
 check(R.u7b && /^V13/.test(R.u7b.small || ""), "U7b 초안이 없으면 카드는 지금 판 번호(배포 설정 「지금 쓰는 버전」 과 같은 번호)", R.u7b);
 check(R.u3 && R.u3.chips && R.u3.chips.includes("윤상민 만듦") && !R.u3.chips.some((c) => /sangmin-yoon/.test(c)), "U3 카드에 계정 아이디 대신 표시 이름", R.u3);
 same(R.u2, { flashed: false, refetch: 0, on: true }, "U2 카드를 고르면 목록이 비지 않고 앱 목록을 다시 받지 않는다");
 check(R.h7 && !R.h7.del && /관리자가 맡고 있어요/.test(R.h7.owner || ""), "H7 · U3 관리자가 아니면 공개 앱에 「앱 지우기」 없음 · 책임자 없음 «관리자가 맡고 있어요»", R.h7);
-check(R.h7 && R.h7.first && R.h7.first.writes.length === 0 && /한 번 더 누르면 꺼져요/.test(R.h7.first.text || "") && R.h7.second.includes("POST /api/ui/apps/week/enabled"), "H7 내 공개 앱 끄기는 한 번 더 묻고 두 번째에 끈다", R.h7);
+check(R.h7 && R.h7.first && R.h7.first.writes.length === 0 && /업무 자동 호출 2건/.test(R.h7.first.text || "") && R.h7.second.includes("POST /api/ui/apps/week/enabled"), "H7 내 공개 앱을 끄기 전에 연결 범위를 확인하고 동의한 뒤에만 끈다", R.h7);
+same(R.h7?.denied, { writes: [], blocked: true }, "H7b 취소하거나 영향 확인 권한이 없으면 변경하지 않는다");
 check(R.h7 && R.h7.memo && R.h7.memo.tog === 0 && !R.h7.memo.del && /윤상민/.test(R.h7.memo.by || "") && !/sangmin-yoon/.test(R.h7.memo.by || ""), "H7 · U3 남의 앱엔 「켜 둠」 · 「앱 지우기」 가 없다 · 만든 사람은 표시 이름", R.h7 && R.h7.memo);
 same(R.h6, { quote: true, gen: false }, "H6 「세션 보기」 는 앱빌더 세션이 만든 앱에만");
 same(R.h2b, ["POST /api/ui/apps/gen/discard"], "H2b 보통 AI 세션으로 만든 앱을 지우면 세션은 건드리지 않는다");

@@ -13,6 +13,7 @@
 // ⚠ 실측으로 못박아 둘 것 — **`await import()` 로는 번들에서 빠지지 않는다.** esbuild 는 outfile 하나(코드
 //  분할 없음)면 동적 import 를 같은 번들에 인라인한다. 그래서 '나중에 부르니 괜찮다'는 착각이 통하지 않는다.
 //  번들에서 빼는 유일한 길은 **모듈을 가르는 것**이다(무거운 것과 가벼운 것을 다른 파일로).
+import { nodeStorage } from "./node-storage.mjs";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -24,6 +25,7 @@ const asJson = process.argv.includes("--json");
 const r = await build({
   entryPoints: [join(root, "dist/node/agent.js")],
   bundle: true, platform: "node", format: "esm", target: "node20",
+  plugins: [nodeStorage(root)],
   external: ["node-pty"], write: false, metafile: true, logLevel: "silent",
 });
 const inputs = r.metafile.inputs;

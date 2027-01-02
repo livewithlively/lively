@@ -56,13 +56,13 @@ test("F3 이름 — 「(복제)」 꼬리 · 복제본의 복제는 번호가 �
 test("F4 입력 — 작업 자리·프로젝트·AI·모델·권한을 그대로, fork 만 얹는다(첫 지시·이어받기·승계 없음)", () => {
   const input = sessionForkInput(st(), CONV);
   assert.deepEqual({
-    label: input.label, rootKey: input.rootKey, subpath: input.subpath, harness: input.harness, flags: input.flags,
+    label: input.label, rootKey: input.rootKey, subpath: input.subpath, harness: input.harness, flags: input.flags, savedFlags: input.savedFlags,
     projectId: input.projectId, projectSrc: input.projectSrc, autoApprove: input.autoApprove, invites: input.invites,
     readOnly: input.readOnly, incognito: input.incognito, writeVis: input.writeVis, restrictRead: input.restrictRead,
     fork: input.fork,
   }, {
     label: "허브 위젯 손보기 (복제)", rootKey: "shared", subpath: "project/4135", harness: "claude",
-    flags: { "--model": "fable", "--effort": "high" },
+    flags: { "--model": "fable", "--effort": "high" }, savedFlags: true,
     projectId: 4135, projectSrc: "v6", autoApprove: true, invites: ["yoon"],
     readOnly: false, incognito: false, writeVis: "open", restrictRead: false,
     fork: CONV,

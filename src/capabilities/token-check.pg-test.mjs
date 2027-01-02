@@ -46,6 +46,15 @@ const settle = () => new Promise((r) => setTimeout(r, 300));
 const tokenRoute = async (app) => { const s = await call("org_connect_status"); const r = s.apps.find((x) => x.app === app); return (r.routes ?? []).find((x) => x.kind === "token") ?? { state: `없음(${r.error ?? ""})` }; };
 const save = (a, secret, extra = {}) => call("me_credential_set", { kind: a.kind, scope_key: a.scope, secret, meta: {}, ...extra });
 const checkOf = async (a) => (await store.getMemberSecretPublic(OWNER, a.kind, a.scope))?.meta?.token_check ?? null;
+// 상태 조회는 확인을 예약한 뒤 바로 돌아온다. 확인 중인 표시(빈 메시지)가 결과로 바뀔 때까지 금고만 읽는다.
+const waitForRecordedCheck = async (app) => {
+  const deadline = Date.now() + 10_000;
+  do {
+    if ((await checkOf(app))?.message) return;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  } while (Date.now() < deadline);
+  throw new Error("백그라운드 확인 결과가 저장되지 않았습니다.");
+};
 
 try {
   await clean();
@@ -78,14 +87,14 @@ try {
   await store.setMemberSecret(OWNER, a.kind, a.scope, { secret: BAD, meta: {}, label: null }, ME.userId);
   mode = "down";
   chk("T4 기록 없는 토큰은 종전대로 연결", (await call(`org_${a.app}_collect`)).me_connected, true);
-  await settle();
+  await waitForRecordedCheck(a);
   chk("T4 다시 물었는데 닿지 못해도 연결은 그대로", [(await checkOf(a))?.state, (await call(`org_${a.app}_collect`)).me_connected], ["untested", true]);
   const n = asked;
   await call(`org_${a.app}_collect`); await settle();
   chk("T4 상태를 또 읽어도 곧바로 또 묻지 않는다", asked - n, 0);
   mode = "live";
   await store.setMemberSecret(OWNER, a.kind, a.scope, { secret: BAD, meta: {}, label: null }, ME.userId);
-  await call(`org_${a.app}_collect`); await settle();
+  await call(`org_${a.app}_collect`); await waitForRecordedCheck(a);
   chk("T4 앱이 거절하면 다음에 읽을 때 바뀌어 있다", (await tokenRoute(a.app)).token_check, "rejected");
 
   hold = async () => { await store.setMemberSecret(OWNER, a.kind, a.scope, { secret: GOOD, meta: {}, label: null }, ME.userId); };

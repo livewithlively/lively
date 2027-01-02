@@ -1,5 +1,6 @@
 // 자동 인입 라인 — org_ingest_policy(허용선 정책 #638) · 인입 게이트 관측(#656). 자료 증류기 저장은 apps/builtin/distill/server/distill/distiller-store.ts 다.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { invalidateIngestPolicyCache } from "../ingest/ingest-policy-load.js";   // #783 정책 쓰기 → 캐시 즉시 무효화(스위치가 곧바로 먹게)
 import { audit } from "./audit.js";
@@ -82,7 +83,7 @@ export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?:
     const cur = await itemsPool.query(`SELECT ${IPOL_SEL} FROM org_ingest_policy WHERE id=$1`, [targetId]);
     const before = cur.rows[0];
     if (!before) throw new Error(`org_ingest_policy #${targetId} 없음`);
-    const r = await itemsPool.query(
+    const r = await dataStores.brain(itemsPool).query(
       `UPDATE org_ingest_policy SET enabled=$2, match_category=$3, match_system=$4, match_channel=$5,
          match_provenance=$6, match_sensitive=$7, action=$8, priority=$9, note=$10,
          match_actor_kind=$12, match_agent=$13, match_type=$14, action_update=$15, is_exception=$16, preset=$17,
@@ -95,7 +96,7 @@ export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?:
     invalidateIngestPolicyCache();   // 관리탭 저장 즉시 반영(캐시 TTL 대기 없이)
     return r.rows[0];
   }
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `INSERT INTO org_ingest_policy(enabled, match_category, match_system, match_channel, match_provenance, match_sensitive,
        action, priority, note, created_by, updated_by, match_actor_kind, match_agent, match_type, action_update, is_exception, preset)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13,$14,$15,$16) RETURNING ${IPOL_SEL}`,
@@ -110,7 +111,7 @@ export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?:
 export async function removeIngestPolicy(id: number, actor?: string, source?: string): Promise<void> {
   const cur = await itemsPool.query(`SELECT ${IPOL_SEL} FROM org_ingest_policy WHERE id=$1`, [id]);
   if (!cur.rows[0]) return;
-  await itemsPool.query(`DELETE FROM org_ingest_policy WHERE id=$1`, [id]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM org_ingest_policy WHERE id=$1`, [id]);
   await audit("org_ingest_policy", String(id), "delete", cur.rows[0], null, actor, source);
   invalidateIngestPolicyCache();
 }

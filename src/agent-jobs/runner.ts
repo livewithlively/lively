@@ -18,6 +18,7 @@
 //  판은 작업 AI 와 같은 uid 로 돈다 — 작업 AI 가 판의 보고를 흉내 낼 수 있다(제 작업의 결과를 제가 적는 것이라 새 권한은 아니다).
 //  그래서 게이트웨이는 보고를 칸마다 거르고 자른다(plan.parseRunnerReport) · 콜백은 그 작업 하나만 연다(비밀) · 끝난 작업엔 410.
 
+import { MODEL_LINE_JS, MODEL_LIST } from "../node/model-line.js";
 import { CARRY_ON, RENEW_BEFORE_MS, REVIVE_MS } from "./pane-terms.js";
 
 /** 컨테이너 안에서 게이트웨이에 닿는 주소(세션 루프백 — tenant-image/session-loopback.cjs 가 127.0.0.1·::1 둘 다 듣는다). */
@@ -92,7 +93,7 @@ export const BOOT_SOURCE = [
  *    로그인 파일을 읽을 수 있다 — 그래서 갱신 자격은 싣지 않고 곧 끝나는 접근 토큰만 둔다(job-bridge.ts codexScheduleEnv).
  */
 export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
-  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-6.2-sol",
+  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-sol",
     ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
 }
 
@@ -309,10 +310,12 @@ if (J.codex) {
     if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
     lay(cfgDir, {path:"config.toml", text:config.join("\n") + "\n"}, 0o600);
     lay(cfgDir, {path:"auth.json", text:auth}, 0o600);
-    model = argv[argv.indexOf("--model") + 1] || null;
   } catch (_) { setupError = "코덱스의 실행 계정과 도구를 준비하지 못했습니다"; }
   delete env.LVLY_JOB_CODEX_AUTH;
   if (J.env) delete J.env.LVLY_JOB_CODEX_AUTH;
+  // 모델은 띄우기 직전에 이 자리의 코덱스에게 물어 정한다(node/model-line.ts).
+  const at = argv.indexOf("--model"), m = ${MODEL_LINE_JS};
+  if (at > 0 && !setupError) { model = m.newestModel(argv[at + 1], m.listModels(cp, [argv[0]], ${JSON.stringify(MODEL_LIST.codex)}, { cwd: J.cwd, env })) || null; argv.splice(at, 2, ...(model ? ["--model", model] : [])); }
 }
 if (J.computer && !process.env.${JOB_DIR_ENV} && Array.isArray(J.home)) for (const f of J.home) if (f && safeRel(f.path)) lay(os.homedir(), { path: f.path, text: String(f.text).replaceAll("{{HOME}}", os.homedir()) }, f.mode === 0o644 ? 0o644 : 0o600);
 // 하네스가 대화를 두는 폴더 이름 — 작업 폴더의 글자 · 숫자 밖을 - 로 바꾼 것. 앞 구간과 작업 폴더가 다르면(빈 홈으로 바뀌었다) 되돌린 대화를 지금 폴더의 이름으로 옮겨 놓는다.
@@ -806,7 +809,9 @@ export const TOOL_SEARCH_MIN = 100;
 export const COMPUTER_DENIED: readonly string[] = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification", "SendMessage", "ListAgents",
   "EnterWorktree", "ExitWorktree", "ReportFindings", "SendToProject", "SendToProjectContext"];
 export function claudeJobArgv(o: {
-  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
+  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean;
+  /** 웍스 안내만 추가할 때는 기존 작업 폴더의 설정 출처를 바꾸지 않는다. */
+  guideOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
   /**
    * #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 열고, 배정된 훅(hooks — settings 의 hooks 칸)을 돌린다.
    *  하네스가 설정 파일을 하나도 읽지 않는다(`--setting-sources ""`). 셸이 있는 실행은 설정 파일을 고칠 수 있고, 하네스는 고친 것을 도는 중에도 따른다.
@@ -828,7 +833,7 @@ export function claudeJobArgv(o: {
     ...(o.computer ? ["--disallowedTools", COMPUTER_DENIED.join(",")] : o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
-    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
+    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : (o.system && !o.guideOnly) || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),

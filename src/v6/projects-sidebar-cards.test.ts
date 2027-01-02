@@ -307,9 +307,20 @@ test("A7 배선(셸): 「전체」 줄이 고정 줄 맨 앞에 서고, #/projec
   assert.match(body, /if \(!plan\.groups\.length\) return \(plan\.favs\.length \|\| plan\.noneN \|\| plan\.draftN\) \? \[\] : \[el\('p', \{ class: 'v2-empty'/);
 });
 
+// 셸은 원래 주소를 그대로 보내고 프로젝트 앱이 범위를 정한다. 실제 mount의 전달값은 product-entry-runtime에서도 확인한다.
+function projectBoardEntry(): string {
+  const shell = readFileSync("web/main.ts", "utf8");
+  assert.match(shell, /page === 'projects2'\) \{\s*setActiveTab\('projects2'\);\s*await openProduct\('projects'\);/);
+  assert.match(shell, /const target = location\.hash \|\| '#\/dashboard';\s*return view && openAppScreen\(view, id, \{ route: \(\) => target, classic: true \}/);
+  const entry = readFileSync("apps/builtin/projects/ui/main.ts", "utf8");
+  assert.match(entry, /const route = shell\?\.route\(\) \|\| '#\/projects2';/);
+  assert.match(entry, /return scopes\.get\(kind\) \?\? null;/);
+  assert.match(entry, /await renderProjectsV2\(root, 'dashboard', params, boardScope\(kind, id\)\)/);
+  return entry;
+}
+
 test("A8 배선(보드 주소): 클래식 라우터가 /all 을 전체 스코프(__all__)로 넘긴다", () => {
-  const MAIN = readFileSync("web/main.ts", "utf8");
-  assert.match(MAIN, /else if \(sub2 === 'all'\) scopeKey = '__all__';/);
+  assert.match(projectBoardEntry(), /\['all', '__all__'\]/);
 });
 
 test("A9 배선(보드): 전체로 들어오면 스코프를 풀고(explicit 아님) 전체 보드 자신의 뷰를 쓰며 사이드바를 억지로 열지 않는다 · 전체 뷰도 기억한다", () => {
@@ -439,8 +450,7 @@ test("D5 배선(셸): 수는 「초안 보기」 토글을 따르고 draftN 은 
 });
 
 test("D6 배선(라우터 · 주소): 클래식 라우터가 /drafts 를 __drafts__ 로 넘기고, 보드는 __drafts__ 를 #/projects2/drafts 로 적는다", () => {
-  const MAIN = readFileSync("web/main.ts", "utf8");
-  assert.match(MAIN, /else if \(sub2 === 'drafts'\) scopeKey = '__drafts__';/);
+  assert.match(projectBoardEntry(), /\['drafts', '__drafts__'\]/);
   const STATE = readFileSync("web/projects/state.ts", "utf8");
   assert.match(STATE, /if \(key === '__drafts__'\) return '#\/projects2\/drafts';/);
 });

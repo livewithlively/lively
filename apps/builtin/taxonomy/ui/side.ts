@@ -11,11 +11,11 @@ import { catId, fixList, groupKeyOf, isArchived, isEmptyCat, knowledgeOf } from 
 const taxClosed = new Set<string>();
 const taxMore = new Set<string>();
 /** 지금 보는 것. 주소에서 읽는다(`#/taxonomy` · `?view=fix` · `/<id>`). */
-function taxActive(): { view: 'map' | 'fix' | 'cat'; id: number } {
+function taxActive(): { view: 'map' | 'fix' | 'cat' | ''; id: number } {
   const h = location.hash.replace(/^#\/?/, '');
   const [path, q] = h.split('?');
   const segs = path.split('/').filter(Boolean);
-  if (segs[0] !== 'taxonomy') return { view: 'map', id: 0 };
+  if (segs[0] !== 'taxonomy') return { view: '', id: 0 };   // 목록만 남은 다른 화면 — 켜질 줄이 없다
   if (segs[1]) return { view: 'cat', id: Number(decodeURIComponent(segs[1])) || 0 };
   return { view: /(^|&)view=fix(&|$)/.test(q || '') ? 'fix' : 'map', id: 0 };
 }

@@ -66,8 +66,8 @@ const okProfile = { dir: "/home/lively/.lively/profiles/kim/claude", root: "/hom
 
 // ── A. 실행면 고르기 · 스위치 ────────────────────────────────────────────────────
 
-await t("A1 스위치 — 정확히 docker 만 도커 실행면(앞뒤 공백만 벗긴다) · 대소문자 · 오타는 꺼짐 · host 는 그대로", () => {
-  for (const [raw, want] of [["docker", "docker"], [" docker\n", "docker"], ["Docker", "off"], ["dockers", "off"], ["docker1", "off"], ["host", "host"], ["", "off"], [undefined, "off"]] as const) {
+await t("A1 설정을 생략해야 자동으로 고른다. 빈 값과 오타는 꺼 둔다", () => {
+  for (const [raw, want] of [["docker", "docker"], [" docker\n", "docker"], ["Docker", "off"], ["dockers", "off"], ["docker1", "off"], ["host", "host"], ["", "off"], [undefined, "auto"]] as const) {
     assert.equal(parseAgentJobs(raw), want, JSON.stringify(raw));
   }
 });
@@ -477,6 +477,16 @@ await t("C2 격리 박스 · 홈 없는 작업 — 그 사람의 계정 · 홈�
     assert.deepEqual(rec.policy!.groupAdds, [SHARED_GID], "정책 그룹은 박스 사실(lively-shared) — 자리 판정의 그룹이 아니다");
     assert.ok(!mounts(rec.args!).some((a) => a.includes(".claude")), "설정 폴더를 붙이지 않는다");
     assert.equal(rec.policy!.binds.length, 2);
+  } finally { tr.done(); }
+});
+
+await t("C2a 업무가 정한 메모리와 스왑 상한을 실행 번호로 확인하고 작업에 적용한다", async () => {
+  const tr = realTree();
+  try {
+    const { d, rec } = fakeDeps(tr, {memoryMaxMb:async id => id===42 ? 512 : 2048});
+    await launchDockerJob(row({ homeless:true, account_kind:"api_key", account_member:null, requester:"app-srv-member" }), SECRET, d);
+    assert.equal(rec.args![rec.args!.indexOf("--memory") + 1], "512m");
+    assert.equal(rec.args![rec.args!.indexOf("--memory-swap") + 1], "512m");
   } finally { tr.done(); }
 });
 
@@ -1287,14 +1297,15 @@ await t("R1 스위치를 켠 프로세스(docker) — jobSurface 가 도커 실�
     };
     for (const k of ["LIVELY_SESSION_ENSURE", "LIVELY_SESSION_SPAWN", "LIVELY_TMUX_EXEC", "LIVELY_NODE_TOKEN", "LIVELY_SESSION_EXEC", "TMUX", "TMUX_PANE"]) delete env[k];
     const url = new URL("./surface.js", import.meta.url).href;
-    const code = `import(${JSON.stringify(url)}).then(async (m) => { const v = await m.describeJobSurface(3072); const s = await m.jobSurface(); const pv = await s.paneView({ cwd: "/work/apps/x" }); process.stdout.write(JSON.stringify({ v, kind: s.kind, pv, st: s.subscriptionTranscripts }), () => process.exit(0)); })`;
-    const out = await new Promise<string>((resolve, reject) => {
+    const code = `import(${JSON.stringify(url)}).then(async (m) => { const v = await m.describeJobSurface(3072); const s = await m.jobSurface(); const pv = await s.paneView({ cwd: "/work/apps/x" }); process.stdout.write(JSON.stringify({ v, kind: s.kind, pv, st: s.subscriptionTranscripts, auto: s.autoDocker }), () => process.exit(0)); })`;
+    const inspect = () => new Promise<string>((resolve, reject) => {
       const p = spawn(process.execPath, ["--input-type=module", "-e", code], { env, stdio: ["ignore", "pipe", "pipe"] });
       let o = "", e = "";
       p.stdout.on("data", (x) => { o += x; }); p.stderr.on("data", (x) => { e += x; });
       p.on("close", (c) => (c === 0 ? resolve(o) : reject(new Error(`자식 프로세스 ${c}: ${e.slice(0, 400)}`))));
     });
-    const { v, kind, pv, st } = JSON.parse(out);
+    const { v, kind, pv, st, auto } = JSON.parse(await inspect());
+    assert.equal(auto, false);
     assert.equal(kind, "docker");
     assert.equal(st, true, "도커 실행면은 구독 작업의 기록 자리를 덮는다 — 그 대화는 묶음으로 잇는다(surface.subscriptionTranscripts)");
     assert.equal(v.kind, "docker");
@@ -1304,6 +1315,11 @@ await t("R1 스위치를 켠 프로세스(docker) — jobSurface 가 도커 실�
     if (!isolationInfraReady()) assert.equal(v.memory_cap.enforced, true, JSON.stringify(v.memory_cap));
     assert.equal(pv.cwd, "/work/apps/x");
     assert.equal(pv.gateway, "http://127.0.0.1:18123");
+    delete env.LIVELY_AGENT_JOBS;
+    const implicit = JSON.parse(await inspect());
+    assert.equal(implicit.auto, true);
+    assert.equal(implicit.v.available, true);
+    assert.equal(implicit.st, false, "설정이 없는 설치형에서 기존 앱 대화의 보관 방식을 바꾸지 않는다");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

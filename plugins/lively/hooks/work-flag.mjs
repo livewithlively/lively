@@ -34,7 +34,8 @@ import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint, pendingRecordForkCount } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
 import { livelyDirOf, workspaceCreds, allowSessionBackfill, inScopeNow, revokeSessionBackfill, sessionModeNow } from "./record-scope.mjs";
-import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
+import { nestedRun, unattendedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
+import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportCodexUsage } from "./usage-report.mjs";   // #6302 — 코덱스 구독 사용량(5시간·7일)을 턴 끝에 Claude 상태줄과 같은 통로로
 
 const fetch = (...args) => hostEffects.fetch(...args);
@@ -232,6 +233,37 @@ function codexAutoReviews(transcriptPath) {
     && (policy === "on-request" || !!policy?.granular);
 }
 
+// ── 사람이 자기 컴퓨터에서 직접 연 대화(#6933) ── 라이블리가 띄우지 않아 세션 번호가 없으므로 하네스의 대화 번호로 부른다.
+//  run-custom 의 executionSessionId 와 같은 이름이어야 안내와 이력이 한 대화로 이어진다. 스크립트나 다른 AI 가 띄운 실행은 알리지 않는다.
+const readHead = (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } };
+function localIdOf(input) {
+  const sid = String(input?.session_id ?? "");
+  if (process.env.LIVELY_SESSION_ID || process.env.LIVELY_SESSION_KIND || !["claude", "codex", "cursor"].includes(HARNESS) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,55}$/.test(sid)) return "";
+  try { return unattendedRun({ harnessId: HARNESS, payload: input, env: process.env, readHead }) ? "" : `${HARNESS}-${sid}`; } catch { return ""; }
+}
+/** 마지막으로 알린 단계에 끝나지 않은 일이 있었나. */
+const leftWorking = (id) => { try { return /^\S+ (?:busy|waiting)\b| bg=[1-9]/.test(readFileSync(join(FLAG_DIR, `${id}.state`), "utf8")); } catch { return false; } };
+const forgetState = (id) => { try { unlinkSync(join(FLAG_DIR, `${id}.state`)); } catch { /* 없음 */ } };
+/** 사람이 답변을 멈춘 뒤로 아무 말도 없었나. 클로드는 멈춘 것을 훅으로 알리지 않고 대화 기록의 끝에만 적는다. 읽지 못하면 멈춘 것으로 보지 않는다. */
+function stoppedAt(path) {
+  if (HARNESS !== "claude" || typeof path !== "string") return false;
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size, buf = Buffer.alloc(Math.min(size, ROLLOUT_CHUNK));
+    readSync(fd, buf, 0, buf.length, size - buf.length);
+    for (const line of buf.toString("utf8").split("\n").reverse()) {
+      let row; try { row = JSON.parse(line); } catch { continue; }
+      if ((row?.type !== "user" && row?.type !== "assistant") || row.isSidechain || row.isMeta) continue;
+      const said = row.message?.content, text = String((typeof said === "string" ? said : said?.find?.((x) => x?.type === "text")?.text) ?? "");
+      const halted = row.type === "user" && /^\[Request interrupted by user/.test(text);
+      if (!halted && row.type === "user" && isInjectedPrompt(text)) continue;   // 멈춘 뒤에 쓴 /model 같은 명령
+      return halted;
+    }
+  } catch { /* 기록이 아직 없다 */ } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* 무시 */ } }
+  return false;
+}
+
 function readStdin(ms = 2000) {
   return new Promise((resolve) => {
     let buf = "";
@@ -273,25 +305,29 @@ try {
   if (event === "SessionEnd") {
     try {
       const reason = String(input?.reason ?? "");
-      const boxId = (process.env.LIVELY_SESSION_ID || "").trim();
-      if ((reason === "prompt_input_exit" || reason === "logout") && boxId && /^box-/.test(boxId)) {
+      const local = localIdOf(input);
+      const boxId = (process.env.LIVELY_SESSION_ID || "").trim() || local;
+      //  직접 연 대화는 하던 요청이 남아 있을 때만 알린다. 대화 번호로 부르므로 /clear 로 새 대화를 열어도 이 대화는 끝난 것이다.
+      if (local ? leftWorking(local) && sessionModeNow({ input, lively }).mode === "normal" : (reason === "prompt_input_exit" || reason === "logout") && boxId && /^box-/.test(boxId)) {
         const readCfg = (rel) => { try { return readFileSync(join(livelyDirOf(), rel), "utf8").trim(); } catch { return ""; } };
         // 자격·주소는 **env 가 이긴다** — 이 분기는 라이블리가 띄운 box pane(LIVELY_SESSION_ID=box-*)에서만 돈다. 거기 env 는
         //  띄운 쪽이 그 세션 주인 몫으로 실은 훅 토큰이고, 공유 홈의 파일은 키트를 깐 사람 것이다(#1719 · #959 리뷰).
         //  근거 전문은 hooks/session-preload.mjs 의 «훅의 자격·주소 우선순위» 주석.
         //  #4135 — 세션 토큰 파일이 있으면 그것이 먼저다(게이트웨이가 이 세션 앞으로 나중에 실어 준 정본 — harness-registry sessionTokenFile 머리말).
-        const token = creds ? creds.token : sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token");
-        const gw = creds ? creds.gw : ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
+        const token = creds ? creds.token : local ? readCfg("token") || (process.env.LIVELY_TOKEN || "").trim()
+          : sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token");
+        const gw = creds ? creds.gw : ((local ? readCfg("gateway-url") : "") || (process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
         if (token) {
           const ctl = new AbortController();
           const to = setTimeout(() => ctl.abort(), 1200);
           try {
             await fetch(`${gw}/api/ui/terminal/sessions/${encodeURIComponent(boxId)}/exited`, {
               method: "POST", signal: ctl.signal,
-              headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS,
+              headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS, ...(local ? { "x-lively-session": local } : {}),
                 ...(process.env.LIVELY_SESSION_REPORT_ID ? { "x-lively-session-report": process.env.LIVELY_SESSION_REPORT_ID } : {}) },
               body: JSON.stringify({ reason }),
             });
+            if (local) forgetState(local);
           } catch { /* fail-open — 미보고 시 복원목록에 '복원 가능(중단됨)'으로 남을 뿐(무해) */ }
           finally { clearTimeout(to); }
         }
@@ -308,7 +344,8 @@ try {
     try {
       mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
       // Stop runs before task_complete is appended. The child can finish during that interval.
-      writeFileSync(parentTurnFile, event === "UserPromptSubmit" ? "open" : `idle:${process.pid}:${Date.now()}`);
+      const id = encodeURIComponent(String(input.turn_id ?? input.turnId ?? ""));
+      writeFileSync(parentTurnFile, `${event === "UserPromptSubmit" ? "open" : `idle:${process.pid}:${Date.now()}`}:${id}`);
     } catch { /* The transcript remains available as a fallback. */ }
   }
   const tool = String(input?.tool_name ?? "");
@@ -422,18 +459,19 @@ try {
   //   판정은 kit/hooks/nested-run.mjs 한 자리 — 긍정 신호(비대화 진입점 · exec 대화 파일)가 없으면 종전대로 보낸다.
   let nested = false;
   try {
-    nested = nestedRun({ harnessId: HARNESS, payload: input, env: process.env,
-      readHead: (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } } });
+    nested = nestedRun({ harnessId: HARNESS, payload: input, env: process.env, readHead });
   } catch { nested = false; }
+  const local = localIdOf(input);
   if (!nested) try {
-    const boxId = (process.env.LIVELY_SESSION_ID || "").trim();
+    const boxId = (process.env.LIVELY_SESSION_ID || "").trim() || local;
     const mappedFlag = join(FLAG_DIR, `${boxId}.${sid}.${encodeURIComponent(HARNESS)}.mapped`);
     const isBox = boxId && /^box-/.test(boxId);
     const readCfg = (rel) => { try { return readFileSync(join(livelyDirOf(), rel), "utf8").trim(); } catch { return ""; } };
     // 자격·주소는 **env 가 이긴다** — 보고는 box pane(라이블리가 띄운 세션)에서만 나가고, 거기 env 는 그 세션 주인 몫이다
     //  (#1719 · #959 리뷰 — 위 SessionEnd 분기와 같은 이유).
-    const token = creds ? (isBox ? creds.token : "") : isBox ? (sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token")) : "";   // #4135 — 파일이 먼저(위 SessionEnd 분기와 같다)
-    const gw = creds ? creds.gw : ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
+    //   사람이 연 셸은 반대로 파일이 이긴다(run-custom 의 pickCred 와 같다).
+    const token = creds ? (isBox || local ? creds.token : "") : local ? readCfg("token") || (process.env.LIVELY_TOKEN || "").trim() : isBox ? (sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token")) : "";   // #4135 — 파일이 먼저(위 SessionEnd 분기와 같다)
+    const gw = creds ? creds.gw : ((local ? readCfg("gateway-url") : "") || (process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
     // 최근 N ms 안에 시도했나 — 실패를 영구화하지 않으면서 핫패스 스톨도 막는 쿨다운(플래그 mtime).
     const cooling = (flagPath, ms) => { try { return Date.now() - statSync(flagPath).mtimeMs < ms; } catch { return false; } };
     const post = async (path, body, ms = 1200) => {
@@ -442,7 +480,7 @@ try {
       try {
         const r = await fetch(`${gw}/api/ui/terminal/sessions/${encodeURIComponent(boxId)}${path}`, {
           method: "POST", signal: ctl.signal,
-          headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS },
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS, ...(local ? { "x-lively-session": local } : {}) },
           body: JSON.stringify(body),
         });
         // 대화 연결은 서버가 저장을 확인할 때만 완료된다. 다른 하네스의 보고는 HTTP 200으로 미적용을 알린다.
@@ -451,7 +489,7 @@ try {
       finally { clearTimeout(to); }
     };
     const jobs = [];
-    if (token && !existsSync(mappedFlag)) {
+    if (token && !local && !existsSync(mappedFlag)) {
       // ⚠ 완료 플래그는 **성공했을 때만** 쓴다. 종전엔 성공·실패 무관하게 먼저 써서, 세션 시작 순간 게이트웨이가
       //  잠깐 다운이면 **그 세션이 영구 무매핑**이 됐다(복원이 늘 후보 picker 로 떨어진다). 실패는 60초 쿨다운
       //  플래그로만 남겨 다음 툴 사용에 다시 시도한다 — 스톨 방지와 재시도를 둘 다 만족한다.
@@ -501,14 +539,52 @@ try {
     //  읽기전용 · 인코그니토인가(env 와 세션 안에서 바꾼 표식). 아래의 단계 보고와 친 말 보고가 함께 본다.
     const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
     // 입력과 완료 보고를 잇는 번호. 하네스의 대화·턴 식별자와 프롬프트 원문은 보내지 않는다.
-    const turn = input?.turn_id ?? input?.turnId;
-    const turnRef = !quiet && typeof turn === "string" && turn
+    //  코덱스는 하위 에이전트에도 따로 턴 번호를 붙인다. 부모가 답하는 동안의 단계와, 부모가 끝난 뒤 마지막 하위 에이전트가 끝났다는 보고는 부모 턴의 일이다.
+    const child = !!(input?.agent_id ?? input?.agentId);
+    const parentId = child && (phase === "idle" || observedTurn.startsWith("open:")) ? /^(?:open|idle:\d+:\d+):(.+)$/.exec(observedTurn)?.[1] : undefined;
+    const turn = parentId ? decodeURIComponent(parentId) : input?.turn_id ?? input?.turnId;
+    let turnRef = !quiet && typeof turn === "string" && turn
       ? createHash("sha256").update(JSON.stringify([HARNESS, sid, turn])).digest("hex") : undefined;
+    const ownTurn = turnRef;
+    // 지시를 전한 것과 하네스가 받아 처리한 것을 구별한다. 예약기가 붙인 공개 번호는
+    // 실행 중인 시도에만 연결한다. 누구의 어느 실행인지 게이트웨이가 다시 확인한다.
+    let scheduled;
+    let releaseSchedule=()=>{};
+    if (token && !quiet) {
+      const name=createHash("sha256").update(JSON.stringify([HARNESS,boxId,sid,turnRef])).digest("hex");
+      const tracked=join(FLAG_DIR,name+".schedule");
+      if(event==="UserPromptSubmit" && !child) {
+        const prompt=String(input?.prompt ?? input?.prompt_text ?? "");
+        scheduled=/^\s*\[예약 요청 (schedule\.[a-f0-9-]{36})\](?:\s|$)/.exec(prompt)?.[1];
+        try { if(existsSync(tracked)) unlinkSync(tracked); } catch { /* 다른 요청의 결과로 쓰지 않는다. */ }
+        if(scheduled) try {writeFileSync(tracked,scheduled,{flag:"wx",mode:0o600});} catch { /* 수신 직후까지만 확인할 수 있다. */ }
+      } else if(existsSync(tracked)) {
+        try {
+          const id=statSync(tracked).size===45 ? readFileSync(tracked,"utf8") : "";
+          if(/^schedule\.[a-f0-9-]{36}$/.test(id)) scheduled=id;
+        } catch { /* 이미 끝난 실행 */ }
+      }
+      if(scheduled) {
+        turnRef=scheduled;
+        releaseSchedule=()=>{
+          // 같은 하네스가 그 사이 다음 요청을 받았으면 새 예약을 지우지 않는다.
+          try { if(readFileSync(tracked,"utf8")===scheduled) unlinkSync(tracked); } catch { /* 이미 닫혔다. */ }
+        };
+      }
+    }
     // 옮기기 전 기기에서도 같은 입력 번호로 보고할 수 있다. 자리 예약은 전달하지 않는다.
     const attempt = process.env.LIVELY_SESSION_ATTEMPT ?? "";
     const seatRef = /^[A-Za-z0-9_.:-]{1,128}$/.test(attempt) ? { attempt_ref: attempt } : {};
-    const ref = turnRef ? { ...seatRef, input_ref: turnRef } : seatRef;
-    if (token && phase) {
+    // 같은 대화에 여러 턴이 열려 있어도 시작·승인·완료가 원래 요청을 가리킨다.
+    // 입력 식별자가 따로 있으면 같은 턴의 추가 입력만 구별한다. 본문으로 추측하지 않는다.
+    const requestRef = turnRef ? { request_ref: turnRef } : {};
+    // 하던 턴에 예약문이 끼어들었으면 그 턴의 번호도 함께 알린다. 예약 번호만 보내면 먼저 받은 요청이 끝난 것을 서버가 모른다.
+    const ref = turnRef ? { ...seatRef, ...requestRef, ...(scheduled && ownTurn ? { turn_ref: ownTurn } : {}), input_ref: turnRef } : seatRef;
+    //  하네스가 새로 떴다. 하던 요청은 이어지지 않는데 끝났다는 보고를 하지 못했다(창을 닫았거나 컴퓨터가 꺼졌다).
+    if (token && local && !quiet && event === "SessionStart" && (input.source === "startup" || input.source === "resume") && leftWorking(local)) {
+      jobs.push(post("/exited", { reason: input.source }).then((done) => { if (done) forgetState(local); }));
+    }
+    if (token && phase && !(local && quiet)) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
       //   백그라운드 작업 수**를 함께 싣는다(bg-jobs.mjs 머리말). 화면의 «… · 1 shell still running» 은 AI 가 기다리는 작업과
       //   어긋날 수 있다 — 서버는 이 수가 0 이면 그 화면으로 파란 점을 켜지 않는다. ⚠ Stop 에서만 세면 idle_prompt 의 bg 없는 idle 이
@@ -530,12 +606,12 @@ try {
       const kept = bg !== null && bg > 0 && work?.waits === false && !!sched && !sched.wake && !sched.cron;
       //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
       //  #6706 — 읽기전용으로 바꾼 세션은 이 컴퓨터만 안다. 단계와 함께 알려, 끊기면 이어받으려고 대화를 중앙에 두지 않게 한다.
-      const report = { ...ref, state: phase, harness: HARNESS, ...(quiet ? { quiet: true } : {}), ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
+      const report = { ...ref, state: phase, harness: HARNESS, ...(quiet ? { quiet: true } : {}), ...(local && event === "Notification" && phase === "idle" && stoppedAt(input?.transcript_path) ? { cut: true } : {}), ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
       //  같은 보고의 반복만 스로틀한다 — 작업 수·예약이 바뀐 idle 은 새 보고다.
       //  #6123 — 스로틀 자에 **하네스**를 넣는다. 이 파일은 박스당 하나라, 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)의
       //   보고가 같은 자리에 «보냈다» 를 적는다 — 게이트웨이는 그 보고를 버리는데(nested-harness.ts), 하네스를 안 가르면 그 뒤 60초 안에 온
       //   박스 하네스의 같은 단계(예: 턴 끝 idle)가 «이미 보냈다» 로 삼켜져 박스가 «작업 중» 에 남는다(격리 리뷰 지적).
-      const key = [HARNESS, phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : []), ...(kept ? ["kept"] : []), ...(quiet ? ["quiet"] : [])].join(" ");
+      const key = [HARNESS, phase, ...(turnRef ? [turnRef] : []), ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : []), ...(kept ? ["kept"] : []), ...(quiet ? ["quiet"] : [])].join(" ");
       const stateFile = join(FLAG_DIR, `${boxId}.state`);
       let last = ""; try { last = readFileSync(stateFile, "utf8").trim(); } catch { /* 첫 보고 */ }
       //  #5964 — 다른 훅이 막아 이어 간 턴의 끝(Stop · stop_hook_active)은 스로틀을 뚫는다. 막힌 첫 Stop 이 이미 같은 idle 을 보냈고
@@ -547,7 +623,9 @@ try {
         jobs.push((async () => {
           //  #6706 — 턴의 끝은 먼 서버라도 전한다. 중앙이 그 턴을 확정하는 계기라, 놓치면 컴퓨터가 끊겼을 때 그만큼 되감긴다. 답이 이미 나온 뒤라
           //   더 기다려도 된다. 서버까지 0.45초 걸리는 곳에서는 연결하다 1.2초가 지나 늘 놓쳤다(2026-12-23 실측). 그 밖은 사람이 기다리는 길이라 짧게 끊는다.
-          await post("/active", report, event === "Stop" ? 5000 : undefined);
+          if (local && event === "UserPromptSubmit" && !isInjectedPrompt(input?.prompt ?? input?.prompt_text)) return;   // 아래의 요청 보고가 곧 시작이다
+          const delivered = await post("/active", report, event === "Stop" ? 5000 : undefined);
+          if(delivered && phase==="idle" && !continued && (!bg || kept)) releaseSchedule();
           if (phase !== "idle" || HARNESS !== "codex" || !bg) return;
           // A later completion report may have arrived first. Confirm the count again after this report reaches the server.
           // Only a decrease for the same parent turn belongs to this report.
@@ -555,6 +633,7 @@ try {
             const remaining = pendingRecordForkCount(FLAG_DIR, sid);
             if (remaining >= count) break;
             if (!await post("/active", remaining ? { ...ref, state: phase, harness: HARNESS, bg: remaining } : { ...ref, state: phase, harness: HARNESS })) break;
+            if (!remaining && !continued) releaseSchedule();
             count = remaining;
           }
         })());
@@ -567,9 +646,26 @@ try {
     //  #5048 — 읽기전용·인코그니토는 보내지 않는다. 이 줄은 org_session_state.last_prompt 에 **저장**된다(지시 앞 300자) —
     //   «읽기전용은 기록하지 않음» 의 대상이다. /active(단계·시각)는 내용이 없어 그대로 보낸다. 서버도 그 세션의 모드로 거부한다.
     //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
-    if (token && event === "UserPromptSubmit" && !quiet) {
-      const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
-      if (p) jobs.push(post("/last-prompt", { ...seatRef, input_ref: turnRef ?? randomUUID(), prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
+    //  하위 에이전트에게 준 지시도 사람이 친 말이 아니다. 새 요청으로 알리면 부모의 요청과 따로 열린 채 남는다.
+    if (token && event === "UserPromptSubmit" && !quiet && !child) {
+      // 일회 답변 방식은 하네스가 이미 받았다. 최근 지시·실행 이력에 문구를 다시 쓰지 않는다.
+      const text=String(input?.prompt ?? input?.prompt_text ?? "");
+      const marker="\n\n[이번 요청에만 적용할 답변 방식]\n";
+      const at=text.lastIndexOf(marker);
+      const once=at>0 ? text.slice(at+marker.length).trim() : "";
+      const response=once && once.length<=500 ? createHash("sha256").update(once).digest("hex") : undefined;
+      const p=(response ? text.slice(0,at) : text).replace(/\s+/g," ").trim();
+      if (p) {
+        const msg = input?.input_id ?? input?.message_id;
+        const id = scheduled ?? (typeof msg === "string" && msg ? createHash("sha256")
+          .update(JSON.stringify([HARNESS,sid,turnRef ?? null,msg])).digest("hex") : turnRef ?? randomUUID());
+        const kind = ["request","approval","supplement"].includes(input?.request_kind) ? input.request_kind : undefined;
+        //  직접 연 대화는 원문을 보내지 않는다. 서버가 원문으로 가르던 하네스의 알림과 명령은 여기서 거른다.
+        if (local) { if (!isInjectedPrompt(p)) jobs.push(post("/last-prompt", { ...requestRef, input_ref: id, ...(stoppedAt(input?.transcript_path) ? { cut: true } : {}), harness: HARNESS })); }
+        else jobs.push(post("/last-prompt", { ...seatRef, ...requestRef, input_ref:id, request_kind:kind,response_ref:response,
+          // 예약 안내와 역할 문구는 작업자가 쓴 최근 입력이 아니다. 원래 요청 번호로만 확인한다.
+          ...(!scheduled ? {prompt:Array.from(p).slice(0,600).join("")} : {}), harness:HARNESS }));
+      }
     }
     //  #6302 — 코덱스 구독 사용량(5시간·7일). 코덱스엔 Claude 의 상태줄 같은 통로가 없어 턴 끝 대화 기록의 rate_limits 를 읽는다
     //   (usage-report.mjs «코덱스» 머리말). 자격·스로틀·본문은 그 파일이 정한다 — 위 박스 보고들과 갈래가 다르다(계정 사용량이라 box 가 아니어도 간다).

@@ -57,7 +57,7 @@ import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-fresh
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { reportNodeModels } from "./model-report.js";
 import type { WorkPaneInput } from "./work-pane.js";
-import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
+import { sampleResources, detectDocker, detectHarnesses, detectLogins, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
 import { freezeExecTopology, nodeChildEnv, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
@@ -296,7 +296,7 @@ async function probeActionCaps(): Promise<string[]> {
 }
 const ACTION_CAPS_RECHECK_MS = 10 * 60_000;
 
-// 위탁 태스크 감시 목록(P2) — 상태 push 주기에 exit 파일을 확인해 taskdone 을 보고한다.
+// 여기서 지켜보는 판 — 노드 작업과, 앞 버전이 띄워 아직 도는 위탁. 상태 push 주기에 exit 파일을 확인해 taskdone 을 보고한다. 위탁(runWork)은 판이 스스로 보고하므로 넣지 않는다.
 //  에이전트 재시작 시 비워지지만, 게이트웨이가 재연결 때 watchTask 로 재장전한다(복구 경로).
 const trackedTasks = new Map<number, TaskWatch>();
 
@@ -403,6 +403,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   switch (op) {
     case "sessionAssets": return { version: 1, harnesses: ["claude", "codex"] };
     case "sessionAssetsV2": return { version: 2, harnesses: ["claude", "codex"] };
+    case "sessionAssetsV3": return { version: 3, harnesses: ["claude", "codex"] };
     case "setKeepAwake": return changeKeepAwake(args.mode);
     //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
     case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }
@@ -432,25 +433,13 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       workerBundleStages.delete(runId);
       return nodeWorkerHost.stop(runId, String(args.reason ?? "explicit") as WorkerStopReason);
     }
-    case "runTask": {
-      const input = args as unknown as RunTaskInput;
-      //  #4012 T5 — 구 게이트웨이는 주소를 안 싣는다. 그때는 **이 노드가 붙어 있는 게이트웨이**가 곧 이 위탁을 낸
-      //   곳이므로 그 주소를 쓴다(로컬 `~/.lively/gateway-url` 로 흘러 남의 워크스페이스에 붙지 않게).
-      if (!input.gatewayUrl && GW_URL) input.gatewayUrl = GW_URL;
-      const r = await spawnTaskSession(input);
-      // 노드가 받는 runTask 는 **위탁뿐**이고 그 id 는 org_task 의 숫자다(리브 대화 턴은 이 op 를 안 탄다 —
-      //  게이트웨이 로컬에서 spawnTaskSession 을 직접 부른다). 추적 맵은 그 숫자 계약 위에 있으므로 여기서 좁힌다.
-      const taskId = Number(input.taskId);
-      trackedTasks.set(taskId, { taskId, sessionId: r.sessionId, taskDir: r.taskDir, harness: input.harness });   // #1710 — 결과 스키마가 하네스별이라함께 들고 있어야 요약을 뽑는다
-      return r;
-    }
     case "watchTask": {
       const w = { taskId: Number(args.taskId), sessionId: String(args.sessionId), taskDir: String(args.taskDir), harness: args.harness ? String(args.harness) : undefined };   // #1710
       if (w.taskId && w.taskDir) trackedTasks.set(w.taskId, w);
       return { ok: true };
     }
     case "tailTask": return tailTask(String(args.taskDir), Number(args.from) || 0);
-    //  #6097 노드 작업 — 등록 작업을 tmux 판으로 띄운다(위탁과 같은 종결 계약 · trackedTasks → taskdone).
+    //  #6097 노드 작업 — 등록 작업을 tmux 판으로 띄운다(끝나면 trackedTasks → taskdone).
     //   kit 이 그 작업을 모르면(갱신 지연) 한 번 다시 묻고, 그래도 모르면 `kit_outdated:` 로 던진다 — 게이트웨이가 즉시 실패로 닫고
     //   노드 줄에 «lively update 필요» 를 띄운다.
     case "runAction": {
@@ -461,7 +450,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (!knows()) throw new Error(`kit_outdated: 이 컴퓨터의 lively 가 노드 작업 ${action} 을 모릅니다 — lively update`);
       const params = args.params && typeof args.params === "object" ? args.params as Record<string, unknown> : {};
       //  이 노드에 배정돼 도는 위탁의 폴더 — 러너가 작업 중으로 본다(위탁 워크트리의 바로 위 폴더 = 작업 폴더의 할아버지).
-      //   스스로 보고하는 위탁(runWork)은 여기서 지켜보지 않으므로 그 폴더를 게이트웨이가 실어 보낸다(#6830).
+      //   위탁은 여기서 지켜보지 않으므로 그 폴더를 게이트웨이가 실어 보낸다(#6830).
       const dirs = [...[...trackedTasks.values()].map((w) => w.taskDir), ...(Array.isArray(args.taskDirs) ? args.taskDirs.map(String) : [])];
       const openTaskDirs = dirs.flatMap((d) => (d ? [d, path.dirname(path.dirname(d))] : []));
       const r = await spawnActionSession({
@@ -882,7 +871,7 @@ function connect(): void {
         ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: declaredCaps(nodeOps, actionCaps, process.platform), harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
-      });
+      }, { installed: () => reported });
       //  #6097 — kit 이 갱신돼 노드 작업 능력이 바뀌면 다시 알린다(hello 는 연결 때 한 번뿐이다).
       if (actionCapsWatch) clearInterval(actionCapsWatch);
       if (ws.readyState === WebSocket.OPEN) actionCapsWatch = setInterval(() => {

@@ -7,7 +7,7 @@
 //  에이전트 기록이 꺼진 워크스페이스는 아무것도 하지 않는다(그 기능이 들어오기 전과 같다 — enabled.ts).
 //
 //  만드는 길은 다른 에이전트와 같다: 변경안 하나가 확정되고 판이 오른다. 그래서 언제 · 왜 생겼는지가 기록에 남고, 고치는 것도 같은 판정을 거친다.
-import { itemsPool } from "../../db/client.js";
+import { itemsPool, type Db } from "../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { logger } from "../../log.js";
 import { listActiveAdminIds, workspacePersonIds } from "../../org/store/members.js";
@@ -20,7 +20,7 @@ import { DEFAULT_AGENT_KEYS, ONBOARDING_AGENT_KEY, PRODUCT_CHARTERS, PRODUCT_INS
 import { TEAM_AGENT_CHARTER, TEAM_AGENT_INSTRUCTIONS } from "../../org/team-onboarding/plan.js";
 import { callInternal, fail, review, ONBOARDING_CREATE_NOTE, type Q, type RecordCtx, type Row } from "./service.js";
 
-export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding"; /** 누군가 정한 역할(제품의 기본 글이면 null). */ role: string | null }
+export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding" | "chosen"; /** 누군가 정한 역할(제품의 기본 글이면 null). */ role: string | null }
 export type EnsureDefaultAgent =
   | { agent: DefaultAgent; done: "kept" | "adopted" | "created" }
   /** off = 에이전트 기록이 꺼졌다 · not_installed = 표가 아직 없는 롤 창 · no_sponsor = 책임질 관리자가 아직 없다(다음 정비가 다시 본다) */
@@ -31,7 +31,7 @@ export const DEFAULT_AGENT_REVIEWER = "policy:default-agent";
 
 const absent = (e: unknown): boolean => ["42P01", "42703"].includes(String((e as { code?: string })?.code));
 const SELECT_DEFAULT = `SELECT a.id, a.key, a.name, a.stage, a.sponsor_member, a.charter_md, d.source FROM agent_default d JOIN agent a ON a.id = d.agent_id WHERE d.id = 1`;
-const viewOf = (r: Row): DefaultAgent => ({ id: Number(r.id), key: String(r.key), name: String(r.name), stage: String(r.stage), sponsor: String(r.sponsor_member), source: r.source === "onboarding" ? "onboarding" : "created", role: chosenTexts(r).charter ? String(r.charter_md).trim() : null });
+const viewOf = (r: Row): DefaultAgent => ({ id: Number(r.id), key: String(r.key), name: String(r.name), stage: String(r.stage), sponsor: String(r.sponsor_member), source: r.source === "onboarding" || r.source === "chosen" ? r.source : "created", role: chosenTexts(r).charter ? String(r.charter_md).trim() : null });
 
 const chosen = (v: unknown, product: readonly string[]): boolean => { const t = String(v ?? "").trim(); return t !== "" && !product.includes(t); };
 /**
@@ -101,6 +101,11 @@ export async function sponsorFor(wanted: string | null | undefined): Promise<str
   return seen?.id ?? may[0];
 }
 
+/** 기본 에이전트를 세우거나 바꾸는 일은 워크스페이스마다 한 번에 하나다. */
+export async function lockDefaultAgent(db: Db): Promise<void> {
+  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('lively:agent_default:' || ${TENANT_DEFAULT_EXPR}::text, 0))`);
+}
+
 /**
  * 기본 에이전트를 보장한다(멱등 · 동시에 불러도 하나). 정하고 만드는 일은 워크스페이스마다 하나인 잠금 안에서 한 트랜잭션으로 한다 —
  *  둘이 함께 «없다» 를 보고 둘을 만들지 못하고, 만들다 실패하면 에이전트도 표시도 남지 않는다.
@@ -112,7 +117,7 @@ export async function ensureDefaultAgent(o: { sponsor?: string | null } = {}): P
   const sponsor = await sponsorFor(o.sponsor);
   try {
     return await callInternal("default_agent", async (q, c) => {
-      await q.all(`SELECT pg_advisory_xact_lock(hashtextextended('lively:agent_default:' || ${TENANT_DEFAULT_EXPR}::text, 0))`);
+      await lockDefaultAgent(q.tx);
       const now = await q.one(SELECT_DEFAULT);
       if (now) return { agent: viewOf(now), done: "kept" as const };
       const made = await q.one(ONBOARDING_AGENT_SQL, [ONBOARDING_AGENT_KEY, ONBOARDING_CREATE_NOTE]);
@@ -150,7 +155,7 @@ export async function standDefaultAgent(sponsor?: string): Promise<void> {
 /** 정비 — 아직 없는 기본 에이전트를 세우고 기존 기본 에이전트의 빈 사진과 이전 자동 생성 사진을 맞춘다. */
 export async function sweepDefaultAgent(): Promise<EnsureDefaultAgent> {
   const r = await ensureDefaultAgent();
-  if (r.agent && r.done === "kept") await refreshDefaultAvatar(r.agent.key);
+  if (r.agent && r.done === "kept" && r.agent.source !== "chosen") await refreshDefaultAvatar(r.agent.key);
   if (r.agent && r.done !== "kept") logger.info({ agent: r.agent.key, done: r.done }, "[default-agent] 기본 에이전트를 세웠다");
   return r;
 }

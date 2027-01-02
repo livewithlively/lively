@@ -9,6 +9,8 @@ import { pjvFmtClock, pjvtmSafeUrl } from './util.js';
 import { pjvtmAssigneeField, pjvtmCustomFields, pjvtmDatesField, pjvtmFieldRow, pjvtmPriorityField, pjvtmStatusField, pjvtmTimeField } from './fields.js';
 import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
+import { taskWorkResults } from './work-results.js';
+import { agentReview } from '../agent-review.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
 import { touchText } from '../lib/touch-only.js';
@@ -331,7 +333,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     // 필드 그리드(2열): 좌(상태·기간·시간추적) 우(담당자·우선순위·태그)
     main.append(el('div', { class: 'pjv-tm-fields' },
       pjvtmFieldRow('◎', '상태', pjvtmStatusField(t, refresh, d.list)),
-      pjvtmFieldRow('👤', '담당자', pjvtmAssigneeField(t, members, refresh)),
+      pjvtmFieldRow('👤', '담당자', pjvtmAssigneeField(t, members, d.project?.id, refresh)),
       pjvtmFieldRow('🗓', '기간', pjvtmDatesField(t, refresh)),
       pjvtmFieldRow('⚑', '우선순위', pjvtmPriorityField(t, refresh)),
       pjvtmFieldRow('⏱', '시간 추적', pjvtmTimeField(d, t, refresh)),
@@ -351,6 +353,12 @@ function pjvOpenTaskModal(taskId, pageReload) {
 
     // 체크리스트
     main.append(pjvtmChecklists(d, t, members, refresh));
+    let results = taskWorkResults(t.id);
+    main.append(agentReview('/api/ui/v6/tasks/' + t.id + '/review', 'task', () => {
+      const fresh = taskWorkResults(t.id);
+      results.replaceWith(fresh);
+      results = fresh;
+    }), results);
     main.append(pjvtmAttachments(d, t, refresh));
 
     return main;

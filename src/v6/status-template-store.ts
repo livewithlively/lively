@@ -1,6 +1,7 @@
 // v6 상태 체계 템플릿(#729) 데이터 접근 — 리스트 상태 스킴을 워크스페이스('스페이스') 단위 재사용 템플릿으로.
 //  리스트를 새로 만들 때마다 상태 체계를 재생성하던 문제 해소: is_default=true 인 1개가 '스페이스 기본'으로,
 //  inherit(기본 상태 사용) 리스트가 이 스킴을 물려받는다. 나머지는 이름있는 템플릿(상태편집기·새 리스트 폼에서 적용).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
@@ -43,7 +44,7 @@ export async function createStatusTemplate(name: string, statuses: unknown, isDe
   const nm = String(name || "").trim();
   if (!nm) throw new Error("템플릿 이름이 필요합니다");
   const norm = normStatuses(statuses);
-  const row: StatusTemplateRow = await one(itemsPool,
+  const row: StatusTemplateRow = await one(dataStores.projects(itemsPool),
     `INSERT INTO project_status_template(name, statuses, created_by) VALUES($1, $2::jsonb, $3) RETURNING ${TCOLS}`,
     [nm, JSON.stringify(norm), ctx?.actor ?? null]);
   await audit(String(row.id), "create", null, row, ctx);
@@ -61,7 +62,7 @@ export async function updateStatusTemplate(id: number, patch: { name?: string; s
   if (!sets.length) return before;
   sets.push("updated_at=now()");
   vals.push(id);
-  const after: StatusTemplateRow = await one(itemsPool,
+  const after: StatusTemplateRow = await one(dataStores.projects(itemsPool),
     `UPDATE project_status_template SET ${sets.join(", ")} WHERE id=$${vals.length} RETURNING ${TCOLS}`, vals);
   await audit(String(id), "update", before, after, ctx);
   return after;
@@ -70,16 +71,16 @@ export async function updateStatusTemplate(id: number, patch: { name?: string; s
 export async function deleteStatusTemplate(id: number, ctx?: WriteCtx): Promise<StatusTemplateRow> {
   const before: StatusTemplateRow | undefined = await one(itemsPool, `SELECT ${TCOLS} FROM project_status_template WHERE id=$1`, [id]);
   if (!before) throw new Error(`템플릿 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM project_status_template WHERE id=$1`, [id]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM project_status_template WHERE id=$1`, [id]);
   await audit(String(id), "delete", before, null, ctx);
   return before;
 }
 
 // 스페이스 기본 지정 — 대상 1개만 is_default=true, 그 외 전부 false(부분 유니크 인덱스 보호). id=null 이면 기본 해제(하드코딩 3단계 폴백).
 export async function setDefaultStatusTemplate(id: number | null, ctx?: WriteCtx): Promise<StatusTemplateRow | null> {
-  await itemsPool.query(`UPDATE project_status_template SET is_default=false, updated_at=now() WHERE is_default AND ($1::int IS NULL OR id<>$1)`, [id]);
+  await dataStores.projects(itemsPool).query(`UPDATE project_status_template SET is_default=false, updated_at=now() WHERE is_default AND ($1::int IS NULL OR id<>$1)`, [id]);
   if (id == null) { await audit("*", "set_default", null, null, ctx); return null; }
-  const after: StatusTemplateRow = await one(itemsPool,
+  const after: StatusTemplateRow = await one(dataStores.projects(itemsPool),
     `UPDATE project_status_template SET is_default=true, updated_at=now() WHERE id=$1 RETURNING ${TCOLS}`, [id]);
   if (!after) throw new Error(`템플릿 #${id} 없음`);
   await audit(String(id), "set_default", null, after, ctx);

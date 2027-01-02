@@ -42,8 +42,8 @@ const finish = () => { console.log(`\n${pass} passed, ${fail} failed — 첫 지
 {
   const read = (p) => { try { return readFileSync(path.join(ROOT, p), "utf8"); } catch { return ""; } };
   const home = read("src/terminal/routes.ts"), proj = read("src/project/project-routes.ts");
-  check(/res\.json\(launchReply\(session, input\)\)/.test(home), "W1 홈 입구(routes.ts 세션 생성)가 launchReply(session, input) 로 답한다", null);
-  check(/res\.json\(launchReply\(await launchSession\([\s\S]*?\), input\)\)/.test(proj), "W2 프로젝트 입구(project-routes.ts 세션 생성)가 launchReply(…, input) 로 답한다", null);
+  check(/res\.json\(await createMemberSession\(req\)\)/.test(home) && /return launchReply\(session,\s*input\)/.test(home), "W1 홈 화면과 세션 도구의 공통 생성 함수가 첫 지시까지 돌려준다", null);
+  check(/res\.json\(await launchProjectSession\(userOf\(req\)/.test(proj) && /return launchReply\(await launchSession\(user,\s*input,[^;]+,\s*input\);/.test(proj), "W2 프로젝트 화면과 세션 도구의 공통 생성 함수가 첫 지시까지 돌려준다", null);
   const acts = read("web/projects/detail-task-actions.ts");
   const a0 = acts.indexOf("function pjvOpenSessionRoute");
   const fn = a0 >= 0 ? acts.slice(a0, acts.indexOf("\n}\n", a0)) : "";

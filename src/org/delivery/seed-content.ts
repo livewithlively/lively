@@ -16,6 +16,7 @@
 //  off 는 delete 가 아니라 disable(enabled=false) — 운영자가 지우면 다음 기동에 되살아난다(org_tool 과 동형).
 //  멱등: 두 번째 실행부터는 전부 present → 0 삽입. 새 디폴트가 추가되면 그 행만 다음 update(재기동)에 유입된다.
 //  비치명: 시딩 실패는 게이트웨이 기동을 막지 않는다(호출부가 .catch — baseline 시드와 동일 best-effort).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { getOrgHook, upsertOrgHook, moveOrgHookSort, retireSeedHooks, assetContentHash,
   type WriteCtx, type HookHarness } from "../store.js";
@@ -163,7 +164,7 @@ export async function seedDefaultContent(): Promise<SeedResult> {
   for (const s of DEFAULT_SKILLS) {
     try {
       const contentHash = assetContentHash({ kind: s.kind, harness: s.harness, description: s.description, body: s.body, frontmatter: s.frontmatter });
-      const r = await itemsPool.query(
+      const r = await dataStores.agents(itemsPool).query(
         `INSERT INTO org_harness_asset(id, kind, label, harness, description, body, frontmatter, paired_hook_id, enabled, sort, version, content_hash, created_by, updated_at, updated_by)
            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,1,$11,'system',now(),'system')
          ON CONFLICT (tenant_id, id) DO UPDATE
@@ -204,7 +205,7 @@ export async function seedDefaultContent(): Promise<SeedResult> {
   //   ⇒ 지식·스킬·훅 셋이 동일 시맨틱 — "신규는 삽입 · 손 안 댄 시드는 갱신 · 편집된 것은 영구 보존".
   for (const k of DEFAULT_KNOWLEDGE) {
     try {
-      const r = await itemsPool.query(
+      const r = await dataStores.brain(itemsPool).query(
         `INSERT INTO knowledge(name, title, body_md, injection, provenance, lifecycle, is_wiki, type, updated_by)
            VALUES($1,$2,$3,$4,$5,$6,$7,$8,'system')
          ON CONFLICT (tenant_id, name) DO UPDATE
@@ -230,7 +231,7 @@ export async function seedDefaultContent(): Promise<SeedResult> {
   //   knowledge_link)라 정션도 함께 정리된다.
   for (const name of RETIRED_SEED_KNOWLEDGE) {
     try {
-      const r = await itemsPool.query(`DELETE FROM knowledge WHERE name = $1 AND updated_by = 'system'`, [name]);
+      const r = await dataStores.brain(itemsPool).query(`DELETE FROM knowledge WHERE name = $1 AND updated_by = 'system'`, [name]);
       if (r.rowCount) res.knowledgeRetired = (res.knowledgeRetired ?? 0) + r.rowCount;
     } catch (err) {
       logger.warn({ err, name }, "은퇴 시드 지식 회수 실패(건너뜀) — 나머지는 계속");
@@ -254,7 +255,7 @@ async function retireOldSeedHooks(ctx: WriteCtx): Promise<number> {
       catch (err) { logger.warn({ err, group }, "은퇴 시드 훅 회수 실패(건너뜀) — 나머지는 계속"); }
     }
     // 사라진 훅을 짝으로 가리키는 자산 — 가리킴만 지운다. 두면 그 스킬이 «짝훅이 지키는 위험 자산» 으로 남아 다른 워크스페이스 세션에 안 깔린다.
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `UPDATE org_harness_asset a SET paired_hook_id = NULL
         WHERE a.paired_hook_id = ANY($1::text[]) AND NOT EXISTS (SELECT 1 FROM org_hook h WHERE h.id = a.paired_hook_id)`, [RETIRED_SEED_HOOKS]);
   } catch (err) {
@@ -277,7 +278,7 @@ async function retireOldSeedHooks(ctx: WriteCtx): Promise<number> {
 export async function seedLockedSkills(): Promise<number> {
   let changed = 0;
   for (const s of lockedSkillsNow()) {
-    const r = await itemsPool.query(
+    const r = await dataStores.agents(itemsPool).query(
       `INSERT INTO org_harness_asset(id, kind, label, harness, description, summary, body, frontmatter, target_members, paired_hook_id, enabled, sort, version, content_hash, created_by, updated_at, updated_by)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NULL,NULL,true,$9,1,$10,'system',now(),'system')
        ON CONFLICT (tenant_id, id) DO UPDATE
@@ -296,6 +297,6 @@ export async function seedLockedSkills(): Promise<number> {
     changed += r.rowCount ?? 0;
   }
   // 잠기기 전에 남은 개인 설정(켜기/끄기)은 이제 아무 뜻이 없다(배포가 무시한다) — 화면이 «내가 꺼 둠»을 보여 주지 않게 정리.
-  await itemsPool.query(`DELETE FROM org_asset_pref WHERE target_kind = 'harness_asset' AND ref_id = ANY($1::text[])`, [lockedSkillIds()]);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_asset_pref WHERE target_kind = 'harness_asset' AND ref_id = ANY($1::text[])`, [lockedSkillIds()]);
   return changed;
 }

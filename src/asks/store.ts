@@ -2,6 +2,7 @@
 //
 //  ⚠ **모든 읽기·쓰기가 member_id 를 조건에 건다.** id 는 주소(#/ask/<id>)에 실려 다니므로 «id 를 안다» 가 권한이 아니다 —
 //   요청을 건 사람만 보고 답한다. 조건을 빼먹은 조회가 하나라도 있으면 남의 요청 내용(무슨 자격을 받으려 했나)이 샌다.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../db/client.js";
 
@@ -42,11 +43,11 @@ export function newAskId(): string { return "ask_" + crypto.randomBytes(12).toSt
  */
 export async function createAsk(i: { member: string; session: string | null; kind: string; slot?: string; payload: Record<string, unknown> }): Promise<{ ask: AskRow; replaced: string[] }> {
   const slot = i.slot ?? "";
-  const gone = await itemsPool.query(
+  const gone = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_ask SET status='canceled', resolved_at=now(), result='{"replaced":true}'::jsonb
       WHERE member_id=$1 AND session_id IS NOT DISTINCT FROM $2 AND kind=$3 AND slot=$4 AND status='open' RETURNING id`,
     [i.member, i.session, i.kind, slot]);
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_ask(id, member_id, session_id, kind, slot, payload) VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING ${COLS}`,
     [newAskId(), i.member, i.session, i.kind, slot, JSON.stringify(i.payload ?? {})]);
   return { ask: rowOf(r.rows[0]), replaced: gone.rows.map((x) => String(x.id)) };
@@ -81,7 +82,7 @@ export async function listRecentAsks(member: string, session: string | null, lim
  *  result 에는 AI 가 읽을 요약만 — 시크릿 값은 부르는 쪽이 애초에 넘기지 않는다.
  */
 export async function resolveAsk(member: string, id: string, status: Exclude<AskStatus, "open">, result: Record<string, unknown> | null): Promise<AskRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_ask SET status=$3, result=$4::jsonb, resolved_at=now()
       WHERE id=$1 AND member_id=$2 AND status='open' RETURNING ${COLS}`,
     [id, member, status, result == null ? null : JSON.stringify(result)]);
@@ -90,7 +91,7 @@ export async function resolveAsk(member: string, id: string, status: Exclude<Ask
 
 /** 그 세션에서 그 종류로 열려 있는 요청을 모두 내린다(AI 가 «더는 필요 없다» 고 했을 때). 내린 id 들. */
 export async function cancelOpenAsks(member: string, session: string | null, kind?: string): Promise<string[]> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_ask SET status='canceled', resolved_at=now()
       WHERE member_id=$1 AND session_id IS NOT DISTINCT FROM $2 AND status='open' AND ($3::text IS NULL OR kind=$3) RETURNING id`,
     [member, session, kind ?? null]);
@@ -103,7 +104,7 @@ export async function cancelOpenAsks(member: string, session: string | null, kin
  */
 export async function carrySessionAsks(fromId: string, toId: string): Promise<number> {
   if (!fromId || !toId || fromId === toId) return 0;
-  const r = await itemsPool.query(`UPDATE org_session_ask SET session_id=$2 WHERE session_id=$1 AND status='open'`, [fromId, toId]);
+  const r = await dataStores.agents(itemsPool).query(`UPDATE org_session_ask SET session_id=$2 WHERE session_id=$1 AND status='open'`, [fromId, toId]);
   return r.rowCount ?? 0;
 }
 
@@ -112,7 +113,7 @@ export async function carrySessionAsks(fromId: string, toId: string): Promise<nu
  *  끝난(done) 요청에만 선다. 표시는 result.told 에 둔다(열이 아니라 — 요청마다 한 번 쓰고 마는 값이다).
  */
 export async function claimAskTold(member: string, id: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_ask SET result = COALESCE(result, '{}'::jsonb) || '{"told":true}'::jsonb
       WHERE id=$1 AND member_id=$2 AND status='done' AND COALESCE(result->>'told','') <> 'true'`, [id, member]);
   return (r.rowCount ?? 0) > 0;
@@ -120,5 +121,5 @@ export async function claimAskTold(member: string, id: string): Promise<boolean>
 
 /** 잡았던 표시를 놓는다 — 넣기가 실패했을 때(다음 시도가 다시 넣을 수 있게). */
 export async function releaseAskTold(member: string, id: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_session_ask SET result = result - 'told' WHERE id=$1 AND member_id=$2`, [id, member]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_session_ask SET result = result - 'told' WHERE id=$1 AND member_id=$2`, [id, member]);
 }

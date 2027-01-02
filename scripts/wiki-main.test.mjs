@@ -116,7 +116,7 @@ if (lib) {
 
 // ───────────────────────── S. 배선 (소스) ─────────────────────────
 const mainSrc = code(read("web/v2/main.ts"));
-const wikiSrc = read("web/v2/wiki-main.ts");
+const wikiSrc = read("apps/builtin/company-brain/ui/wiki-main.ts");
 const wk = code(wikiSrc);
 const slot = code(read("web/v2/aside-slot.ts"));
 
@@ -126,7 +126,8 @@ ok(iWiki > 0, "S1 renderRoute 가 목록 주소를 가로챈다(isWikiListRoute)
 ok(iWiki > 0 && iWiki < rr.indexOf("} else if (page === 'app' && segs[1])") && iWiki < rr.indexOf("} else if (CLASSIC_PAGES[page])"),
   "S1 가로채기가 #/app/<key> · CLASSIC_PAGES 갈래보다 앞 — 사이드바 행이 클래식 액자로 새지 않는다");
 ok(/const isWikiListRoute = \(route: string\): boolean => wikiScopeOf\(route\) !== null/.test(mainSrc), "S1 판정은 잣대 한 자리(wikiScopeOf)");
-ok(/renderWikiMain\(tab\.center,/.test(mainSrc), "S1 셸이 위키 목록을 그린다");
+ok(/openAppScreen\(tab\.center, 'company-brain'/.test(mainSrc) && /renderWikiMain\(host, route\(\)\)/.test(wk),
+  "S1 셸은 컴퍼니 브레인을 열고 앱이 해당 주소의 지식 목록을 그린다");
 
 const oag = cut(mainSrc, "function openAsideGuest(", "\nfunction ");
 ok(/g\.label \|\| '미리보기'/.test(oag), "P2 손님 머리 이름을 부르는 쪽이 정한다(문서 · 미리보기)");

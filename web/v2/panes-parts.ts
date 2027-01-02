@@ -15,7 +15,6 @@ import { fmtSize } from '../projects/files.js';
 import { authDownload, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { touchOnly, touchText } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
-import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
@@ -31,6 +30,8 @@ import { knDocPart, knowledgePart } from './panes-knowledge.js';   // #4443 지�
 import { ED_PATH_KEY, MACHINE_FILES, NOISE_RE, TRASH_DIR, VIEWER_MOVED_EVT, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, fileSortPref, kindOf, pnIcon, seedSessName, sessNameCache, sortFileItems, type FileItem } from './panes-kit.js';
 import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch, tablePreview } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
 import { inlineHtmlAssets } from '../lib/html-assets.js';   // #5869
+import { drawsPdfPages, pdfPages, type PdfPages } from '../lib/pdf-pages.js';   // #7089 휴대폰의 PDF — 모든 장을 우리가 그린다
+import { enterDocFull, exitDocFull } from './doc-full.js';   // #7089 문서만 크게 보기
 import { sessFallbackPath, viewerFailText } from '../lib/sess-file-fallback.js';   // #5869
 import { attachFrameBridge, withScrollKeeper } from '../lib/frame-bridge.js'; // #4075 — 격리 프레임 안 문서의 저장·복사·내려받기를 셸이 대신한다 · #4523 보던 자리
 import type { TabKey } from '../lib/tab-key.js';
@@ -68,7 +69,7 @@ function handIsElsewhere(): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a.isContentEditable;
 }
 
-export type PartType = 'sessions' | 'console' | 'files' | 'sessfiles' | 'knowledge' | 'kdoc' | 'tasks' | 'timeline' | 'liv' | 'livdesk' | 'archive' | 'web' | 'editor' | 'apps' | 'preview' | 'sessapp' | 'sessask';
+export type PartType = 'sessions' | 'console' | 'files' | 'sessfiles' | 'knowledge' | 'kdoc' | 'tasks' | 'timeline' | 'livdesk' | 'archive' | 'web' | 'editor' | 'apps' | 'preview' | 'sessapp' | 'sessask';
 
 export interface PartCtx {
   id: number;
@@ -178,9 +179,6 @@ export const PART_DEFS: PartDef[] = [
   //   그림은 프로젝트 과녁(#4233, 원준 2026-10-05). 그리는 자리의 크기에 맞춰 glyphAt() 이 13px 이하에선 작은 과녁으로 바꾼다.
   { type: 'tasks', name: '프로젝트', icon: 'proj', hint: '보고 있는 세션의 프로젝트입니다. 본문, 이 세션이 할 태스크, 나머지 태스크를 맡은 세션을 보여 줍니다.' },
   { type: 'timeline', name: '타임라인', icon: 'timeline', hint: '이 프로젝트에 남은 활동 기록입니다.' },
-  //  #4970 — 이름을 «리브» 에서 «프로젝트 대화» 로(상민님 2026-10-23 «이름만 구분가게»). «리브» 는 워크스페이스 담당자(아래 livdesk ·
-  //   레일 [리브] · 리브 세션)만 가리킨다. 종류 이름(type)은 그대로 둔다 — 저장된 배치가 이 이름으로 탭을 기억한다.
-  { type: 'liv', name: '프로젝트 대화', icon: 'liv', hint: '이 프로젝트를 아는 AI 와 대화합니다.' },
   //  #4970 «리브 = 세션 하나» — 리브 세션의 오른쪽 칸(지금 손볼 것 · 외부 앱 연결 상태). [+] 로 넣지 않는다 — 리브 세션을 열면 셸이 맨 앞에 세운다.
   { type: 'livdesk', name: '리브', icon: 'liv', pickable: false, hint: '워크스페이스 담당자 리브입니다. 지금 손볼 것과 외부 앱 연결 상태를 보여 줍니다.' },
   // 이름을 '보관함'이 아니라 **보관한 세션**으로 둔다(원준 2026-08-20) — 무엇을 보관하는지가 이름에서 바로 읽혀야 한다.
@@ -322,7 +320,7 @@ function sessionsPart(ctx: PartCtx): Part {
   tasksPick?.wire(ta);
 
   function newPane(): HTMLElement {
-    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true });
+    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true, prompt: () => ta.value });
     const pane = el('div', { class: 'pn-newpane' },
       el('div', { class: 'pn-launch' },
         el('h1', { class: 'v2-h1', text: '무엇을 할까요?' }),
@@ -500,14 +498,6 @@ function timelinePart(ctx: PartCtx): Part {
   return { root, tick: () => paint(), destroy: () => off() };
 }
 
-function livPart(ctx: PartCtx): Part {
-  const root = el('div', { class: 'pn-part pn-liv' });
-  let chat: ProjectChatHandle | null = null;
-  if (ctx.id > 0) chat = mountProjectChat(root, { projectId: ctx.id, onTurnDone: () => ctx.onChanged?.() });
-  else root.append(el('p', { class: 'pn-fine', text: '프로젝트가 없는 화면이라 리브 대화는 열 수 없습니다.' }));
-  return { root, destroy: () => chat?.destroy?.() };
-}
-
 // ══ 보관한 세션 — 닫아 둔 세션을 대화 그대로 되살리는 자리(#1719 원준 2026-08-20) ═══════════
 //  세션 탭의 ×(보관)가 여기로 보낸다. 서버는 tmux 만 내리고 좌표·대화 id 를 DB 에 남긴다(DELETE ?reclaim=1) —
 //  그 상태가 곧 'restorable' 이고, [되살리기](POST …/restore)가 저장된 설정 그대로 다시 만들어 --resume 으로 대화를 잇는다.
@@ -557,7 +547,7 @@ function archivePart(ctx: PartCtx): Part {
     try {
       const r = await sessionTrashOp('trash', sessionNames(s));
       if (r.skipped.length && !r.done.length) throw new Error(r.skipped[0].why || '휴지통으로 보내지 못했습니다');
-      toast('휴지통으로 보냈습니다. 사이드바의 [휴지통]에서 되돌릴 수 있습니다.');
+      toast('휴지통으로 보냈습니다. [에이전트]의 [휴지통]에서 되돌릴 수 있습니다.');
       ctx.onChanged?.();
     } catch (e: any) {
       toast('휴지통으로 보내지 못했습니다. ' + (e && e.message ? e.message : e), true);
@@ -573,7 +563,7 @@ function archivePart(ctx: PartCtx): Part {
       root.replaceChildren(el('div', { class: 'pn-empty' },
         pnIcon('box', 'pn-i big'),
         el('b', { text: '보관한 세션이 아직 없습니다.' }),
-        el('p', { class: 'pn-fine', say: '세션 위쪽 [⋯]의 [이 세션 보관]으로 보관합니다. 대화는 그대로 남고 언제든 되살릴 수 있습니다.' })));
+        el('p', { class: 'pn-fine', say: '세션 위쪽 [⋯]에서 [보관]을 누르세요. 대화는 [에이전트]의 [지난 세션]에서 이어서 열 수 있습니다.' })));
       return;
     }
     const rows = ss.map((s) => {
@@ -1330,6 +1320,9 @@ function viewerPart(ctx: PartCtx): Part {
   const PAGE_BASE = 1280;   // 시안(HTML)은 데스크톱 배치가 펴지는 폭 — 웹 칸과 같은 기준
   type Shown = { node: HTMLElement; mode: 'px' | 'scale'; baseW: () => number };
   let shown: Shown | null = null;
+  let pdf: PdfPages | null = null;   // 우리가 그린 PDF(휴대폰) — 다른 것이 서면 그린 장을 비운다
+  let pdfRun = 0;   // 여는 동안 파일이 바뀌었거나 이 칸이 닫혔으면 늦게 온 것을 버린다
+  const dropPdf = (keep?: HTMLElement): void => { if (pdf && pdf.node !== keep) { pdf.destroy(); pdf = null; } };
   const zoom = makeZoom({
     stage,
     fade: false,
@@ -1344,8 +1337,11 @@ function viewerPart(ctx: PartCtx): Part {
         //  가로를 넓혀도 크기가 그대로였다(원준 신고). 폭으로 재면 칸 폭에 정확히 비례한다.
         //  ⚠ 올림이 아니라 **내림** — 맞춤에서 1px 이라도 넘치면 가로 막대가 생겨 '맞춤인데 넘친다'가 된다.
         const b = s2.baseW();
+        //  PDF 는 여러 장이라 폭이 바뀌면 보던 장이 밀려난다 — 굴린 자리를 비율로 지킨다(#7089).
+        const at = pdf && pdf.node === s2.node && stage.scrollHeight > 0 ? stage.scrollTop / stage.scrollHeight : 0;
         s2.node.style.width = b > 0 ? Math.max(1, Math.floor(b * z)) + 'px' : '100%';
         s2.node.style.height = 'auto';
+        if (at) stage.scrollTop = at * stage.scrollHeight;
         return;
       }
       //  프레임·글 — 논리 폭을 1/배율 로 키우고 그만큼 줄여 그린다(웹 칸과 같은 방법). PDF 는 제 뷰어가
@@ -1364,11 +1360,36 @@ function viewerPart(ctx: PartCtx): Part {
   const foot = el('div', { class: 'pn-ed-foot' }, flip, zoom.el);
   body.append(foot);
   const footIdle = fadeWhenIdle(foot);
+  //  ── 문서만 크게 보기(#7089, 원준 2026-12-30 «그 문서만 뷰어 전체화면으로») ─────────────────────────────
+  //   좁은 폭(휴대폰 · 펼친 접는 아이폰 · 태블릿)의 단추다 — 넓은 폭은 곁칸 경계를 끌어 넓힌다(보이기는 CSS 가 정한다).
+  //   켜져 있는 동안 막대가 없으므로, 막대가 있어야 할 일(고치기 · 빈 화면)이 시작되거나 이 탭이 가려지면 스스로 돌아간다.
+  let full = false;
+  const fullBtn = el('button', { class: 'pn-web-btn ic pn-ed-full', type: 'button', title: '이 문서만 화면 가득 봅니다', 'aria-label': '문서만 크게 보기',
+    onclick: () => enterFull() }, pnIcon('expand', 'pn-i sm')) as HTMLButtonElement;
+  const fullExit = el('button', { class: 'pn-ed-exit', type: 'button', title: '원래 크기로 돌아갑니다', 'aria-label': '크게 보기 닫기',
+    onclick: () => leaveFull() }, pnIcon('x', 'pn-i')) as HTMLButtonElement;
+  body.append(fullExit);
+  const covered = new MutationObserver(() => { if (root.hidden) leaveFull(); });
+  const leaveFull = (): void => { if (full) exitDocFull(); };
+  const enterFull = (): void => {
+    const pane = root.closest('.pn-pane') as HTMLElement | null;
+    if (!pane || full) return;
+    enterDocFull(pane, () => {
+      full = false;
+      covered.disconnect();
+      if (fullBtn.isConnected && !root.hidden) fullBtn.focus({ preventScroll: true });
+    });
+    full = true;
+    covered.observe(root, { attributes: true, attributeFilter: ['hidden'] });
+    footIdle.wake();
+    fullExit.focus({ preventScroll: true });
+  };
   //  다른 파일이 서면 맨 위부터 — 넘기는 동안 앞 그림을 잠깐 남겨 두므로(open) 굴린 자리도 따라 남는다.
   let drawnAt = '';
   const fromTop = (): void => { const at = srcKey() + '|' + path; if (at !== drawnAt) { drawnAt = at; stage.scrollTo(0, 0); } };
   /** 무대에 **배율이 걸리는 것**을 세운다 — 무엇을 세웠는지(제 크기·재는 법)를 배율이 알아야 한다. */
   const show = (node: HTMLElement, mode: 'px' | 'scale', baseW: () => number): void => {
+    dropPdf(node);
     shown = { node, mode, baseW };
     stage.classList.toggle('frame', node instanceof HTMLIFrameElement);
     stage.classList.remove('list', 'edit');
@@ -1379,6 +1400,7 @@ function viewerPart(ctx: PartCtx): Part {
   };
   /** 배율이 뜻 없는 것(목록·안내·오류)을 세운다 — 알약은 숨긴다(눌러도 아무 일 없는 단추를 켜 두지 않는다). */
   const showPlain = (node: HTMLElement, isList = false): void => {
+    dropPdf();
     shown = null;
     stage.classList.toggle('list', isList);
     stage.classList.remove('frame', 'edit');
@@ -1388,6 +1410,8 @@ function viewerPart(ctx: PartCtx): Part {
   };
   /** 글칸을 세운다 — 무대를 통째로 쓰고 제가 구른다(배율은 뜻이 없다: 글은 칸 폭에 맞춰 흐른다). */
   const showEdit = (node: HTMLElement): void => {
+    leaveFull();   // [저장]은 막대에 있다
+    dropPdf();
     shown = null;
     stage.classList.remove('list', 'frame');
     stage.classList.add('edit');
@@ -1658,6 +1682,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  «← 자료» 는 없다(#4135) — 이 칸은 목록을 그리지 않는다. 다른 파일은 자료 칸에서 두 번 눌러 제 뷰어로 연다.
     bar.replaceChildren(
       el('b', { class: 'pn-ed-name ell', text: base(path), title: path }),
+      fullBtn,
       //  고치기(#762, 원준 2026-09-05) — 브라우저가 고칠 수 있는 것(글·시안)에만 선다. 그림·PDF·영상엔 안 뜬다.
       ...(canEdit(path) ? [el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 파일을 고칩니다. 저장하면 자료의 원본이 바뀝니다',
         'aria-label': '고치기', onclick: () => { void beginEdit(); } }, pnIcon('pencil', 'pn-i sm'))] : []),
@@ -1761,6 +1786,7 @@ function viewerPart(ctx: PartCtx): Part {
   /** 펴 둔 것이 없을 때 — 안내 한 장. 이 칸은 **목록을 그리지 않는다**(#4135, 원준 2026-09-25: "뷰어에서 목록을 보는 게 아닌 게
    *  좋겠음"): 종전의 목록은 8초마다 통째로 다시 그려져 미리보기가 계속 깜빡였고, 자료 칸이 이미 그 목록이다. */
   function paintEmpty(): void {
+    leaveFull();
     const noProject = !(ctx.id > 0);
     showPlain(el('div', { class: 'pn-empty' },
       pnIcon('eye', 'pn-i big'),
@@ -1916,6 +1942,20 @@ function viewerPart(ctx: PartCtx): Part {
       const bl = await r.blob();
       if (path !== p2) return;
       shownStamp = stampFrom(r);
+      //  #7089 휴대폰의 PDF — 액자 대신 모든 장을 우리가 그린다(lib/pdf-pages). 못 여는 파일(암호 · 깨짐)이면 아래 액자로 떨어진다.
+      if (k.kind === 'pdf' && drawsPdfPages()) {
+        const run = ++pdfRun;
+        const pages = await bl.arrayBuffer().then((b) => pdfPages(b, stage, base(p2))).catch(() => null);
+        if (path !== p2 || run !== pdfRun || ctx.dead()) { pages?.destroy(); return; }
+        if (pages) {
+          const top = quiet ? stage.scrollTop : 0;   // 살아 있는 미리보기가 다시 편 것이면 보던 장을 지킨다
+          dropPdf();
+          pdf = pages;
+          show(pages.node, 'px', () => pages.width);
+          if (top) stage.scrollTop = top;
+          return;
+        }
+      }
       const u = URL.createObjectURL(k.kind === 'pdf' ? new Blob([bl], { type: 'application/pdf' }) : bl);
       for (const old of urls.splice(0)) URL.revokeObjectURL(old);   // 앞 파일의 것 — 곧바로 갈아 세운다(넘길수록 그림이 메모리에 쌓이지 않게)
       urls.push(u);
@@ -2046,12 +2086,12 @@ function viewerPart(ctx: PartCtx): Part {
     //  파일 자체는 여기서 안 본다(#4135) — 전체 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
     //  매니페스트를 받아 목록을 통째로 다시 그렸고(미리보기 전부 다시 받음), 그 요청이 서버의 AGENTS.md 재작성을 또 불렀다.
     tick: () => { if (path && !ed && visible()) void loadSibs(); },
-    destroy: () => { offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
+    destroy: () => { leaveFull(); pdfRun++; dropPdf(); offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 
 // ══ 앱 — 이 칸은 런처 ════════════════════════════════════════════════════════
-//  #1780 v2.1 에선 화면 앱을 AppInstance 상단 탭(#/i/:id)으로, headless 앱을 앱 세션 탭으로만 열었다(앱 UI 를 이 칸에
+//  #1780 v2.1 에선 화면 앱을 AppInstance 상단 탭(#/i/:id)으로, 화면이 없는 앱을 대화 탭으로만 열었다(앱 UI 를 이 칸에
 //  끼우면 한 실행이 top-level 앱이기도, 세션의 부품이기도 해서 앱 개념이 둘로 갈린다는 이유).
 //  #4225(9/21 회의) — 앱의 자리가 바뀌었다: **세션이 먼저 있고 앱은 그 세션에 붙는다.** 그래서 세션을 보고 있을 때
 //   화면·데이터가 있는 앱을 누르면 **지금 세션에 붙고 곁칸에 그 앱 탭이 생겨 켜진다**(session-app-pane.ts). 이 칸은 여전히
@@ -2073,7 +2113,7 @@ function appsPart(ctx: PartCtx): Part {
   const list = async (): Promise<void> => {
     root.replaceChildren(el('p', { class: 'pn-fine', text: '불러오는 중…' }));
     // ai-session은 OS의 기본 새 작업/세션 진입이 이미 정본이다. 설치 앱 목록에 중복 런처로 노출하지 않는다.
-    //  분류체계 빌트인은 위키의 「분류 편집」 화면이다(#6689) — 여기 서면 화면 대신 앱 세션이 열린다.
+    //  분류체계 빌트인은 위키의 「분류 편집」 화면이다(#6689) — 여기 서면 화면 대신 대화가 열린다.
     const apps = (await listSessionApps()).filter((a) => a.id !== 'ai-session' && !(a.system && a.id === 'taxonomy'));
     if (ctx.dead()) return;
     if (!apps.length) {
@@ -2089,12 +2129,12 @@ function appsPart(ctx: PartCtx): Part {
       const attachable = (hasAppScreen(a) || a.tables.length > 0) && !a.system;
       const openTab = (): void => { if (hasUi) void openInstalledApp(a, projectId); else void openAppSession(a.id, { title: a.title, projectId, anchor: tile }); };   // #6023 컴퓨터 고르기 창은 그 칸에 붙는다
       const tile = el('button', { class: 'pn-app', type: 'button',
-        title: attachable ? '지금 보고 있는 세션 오른쪽에서 엽니다(세션이 없으면 위쪽 탭으로 엽니다)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱 전용 AI 세션을 엽니다',
+        title: attachable ? '지금 보고 있는 세션 오른쪽에서 엽니다(세션이 없으면 위쪽 탭으로 엽니다)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱의 도구만 쓰는 대화를 엽니다',
         onclick: () => { if (attachable && ctx.curSession()) void attach(a); else openTab(); } },
         el('span', { class: 'pn-app-ic' }, pnIcon(hasUi ? 'apps' : 'chat', 'pn-i')),   // #4233 앱 = 레일의 앱과 같은 각진 사각 넷
         el('b', { text: a.title }),
-        el('span', { class: 'pn-fine', text: attachable ? '세션에 붙이기' : hasUi ? '앱 탭' : '앱 세션 탭' }));
-      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 앱 세션) · 고칠 수 있는 사람
+        el('span', { class: 'pn-fine', text: attachable ? '세션에 붙이기' : hasUi ? '앱 탭' : '대화 탭' }));
+      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 대화) · 고칠 수 있는 사람
       bindCtx(tile, () => ({
         title: a.title, sub: hasUi ? '앱 화면' : '세션 목록',
         rows: [
@@ -2199,6 +2239,5 @@ export function makePart(type: PartType, ctx: PartCtx): Part {
   if (type === 'apps') return appsPart(ctx);
   if (type === 'sessapp') return sessAppPart(ctx);
   if (type === 'sessask') return sessAskPart(ctx);
-  if (type === 'livdesk') return livDeskPart(ctx);
-  return livPart(ctx);
+  return livDeskPart(ctx);
 }

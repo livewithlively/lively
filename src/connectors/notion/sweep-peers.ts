@@ -7,6 +7,7 @@
 //   instance=<수집기 표식>) 에 {ready_at: 그 점검의 시작 시각, version: 그 점검이 읽은 수집기 설정 판}을 남긴다.
 //   수집기 설정(루트·제외 페이지 등)이 그 뒤 바뀌면 org_collector.version 이 올라가 판이 어긋난다 → 준비 아님.
 //   (수집기 커서 행에 싣지 않는 이유: 커서는 planCursorWrite 가 통째로 다시 쓴다 — 다른 칸은 다음 증분에 지워진다.)
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import type { NotionSweepPlan } from "../../v6/connector-mirror.js";
 
@@ -145,7 +146,7 @@ export async function recordNotionSweepReady(
   db: pg.Pool | pg.PoolClient,
   input: { claimKey: string; runStartIso: string; boundVersion: number | null },
 ): Promise<void> {
-  await db.query(
+  await dataStores.brain(db).query(
     `INSERT INTO connector_state(system, instance, cursor) VALUES($1,$2,$3::jsonb)
      ON CONFLICT (tenant_id, system, instance) DO UPDATE SET cursor=EXCLUDED.cursor, updated_at=now()`,
     [SWEEP_STATE_SYSTEM, input.claimKey,

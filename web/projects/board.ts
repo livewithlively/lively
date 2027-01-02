@@ -51,6 +51,7 @@ import { draftTipFor } from '../lib/proj-access.js';                // #5598
 import { setAccessConfig } from './access-ui.js';
 import { projPeopleStack } from './people-ui.js';                    // #5630 사람 한 벌(리드 + 함께)
 import { projRelation, RELATION_LABEL } from '../lib/proj-relation.js';   // #5630 관계 스코프     // #5598 «누가 보나» 표시 · 워크스페이스 설정
+import { trashHref } from '../lib/product-routes.js';
 import { pjvMySessionCounts, pjvPrefetchSessions, pjvSessGroupLabel, pjvSessGroupMenu, pjvSessionListView } from './session-list.js';   // #4865 「리스트」 뷰 = 스코프 안 프로젝트(줄마다 세션 요약)
 import { touchText } from '../lib/touch-only.js';
 
@@ -1234,7 +1235,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       // (#670) '여기로 끌어 폴더 밖으로 빼기' 드롭존 박스 제거 — 폴더 안 리스트를 왼쪽으로 끌면 인라인 아웃덴트(pjvSideNavDrop onOutdent)로 폴더 밖.
       //  빈 곳 드롭 → 최상위 는 treeWrap 의 dragover/drop 이 폴백으로 계속 처리.
       // 휴지통 — 상단 헤더 줄에서 내려 사이드바 폴더형 항목으로(#670). 새 폴더/새 리스트 버튼 '위'에 배치.
-      const trashItem = el('a', { class: 'pjv-side-navitem pjv-side-navfolder pjv-side-trash', href: '#/trash', title: '휴지통. 삭제한 프로젝트, 지식, 카테고리를 복원합니다. 리스트, 폴더, 프로젝트를 여기로 끌면 삭제됩니다' },
+      const trashItem = el('a', { class: 'pjv-side-navitem pjv-side-navfolder pjv-side-trash', href: trashHref('projects2'), title: '휴지통. 삭제한 프로젝트를 복원합니다. 리스트, 폴더, 프로젝트를 여기로 끌면 삭제됩니다' },
         el('span', { class: 'pjv-side-navtrash-ico', 'aria-hidden': 'true', glyph: '🗑' }), el('span', { class: 'pjv-side-navlabel', text: '휴지통' }));
       pjvTrashDropTarget(trashItem, lists, folderList, reload); // #1020 리스트·폴더·프로젝트를 끌어와 놓으면 삭제
       treeWrap.append(trashItem);

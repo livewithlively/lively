@@ -8,9 +8,15 @@ import os from "node:os";
 
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FETCH_MS = 5000;
-const MAX_INJECT = 24 * 1024;
+// Claude Code 와 Cursor 는 한 번에 받은 훅의 글이 1만 자 안팎을 넘으면 앞부분만 대화에 싣는다. 남긴 자리는 함께 나가는 다른 훅의 몫이다.
+const MAX_INJECT = ["claude", "cursor"].includes(process.env.LIVELY_HARNESS || "claude") ? 8300 : 24 * 1024;
 const FLAG_DIR = path.join(os.tmpdir(), "lively-hooks");
-
+/** 길이를 모르는 앞 판의 서버가 긴 글을 주면 줄이고 전문이 있는 곳을 적는다. 끝에 프로젝트의 규칙과 맡은 태스크가 있으면(keepEnd) 가운데를 줄인다. */
+const fit = (text, where, keepEnd = false) => {
+  if (text.length <= MAX_INJECT) return text;
+  const note = `\n\n…(${keepEnd ? "가운데" : "이하"} 생략 — 전문은 ${where})`, end = keepEnd ? "\n\n" + text.slice(-Math.floor(MAX_INJECT / 2)) : "";
+  return text.slice(0, MAX_INJECT - note.length - end.length) + note + end;
+};
 
 // ── 첨부 좌표 해석(#3787) — 지시에 실린 자료 표시를 **이 노드의 실제 절대경로**로 편다. ──
 //  왜 필요한가: 컴포저는 이제 절대경로 대신 **노드 무관 좌표**를 적는다 — `- <보여줄 이름>  [lively:<ref>]`,
@@ -105,9 +111,22 @@ const readStdin = () => new Promise((resolve) => {
   } catch { fin(); }
 });
 
-const writeStdout = (body) => new Promise((resolve) => {
-  try { process.stdout.write(body, () => resolve()); } catch { resolve(); }
+// 새 러너는 모든 필수 훅이 성공한 다음에만 하네스에 보낸다. 그때까지 본문과 전달할 판을 함께 들고 있는다.
+const staged = process.env.LIVELY_STAGE_INJECTION === "1" ? { livelyRole: 1, text: "" } : null;
+const writeOutput = (body) => new Promise((resolve) => {
+  process.stdout.once("error", () => resolve(false));
+  try { process.stdout.write(body, err => resolve(!err)); } catch { resolve(false); }
 });
+let writeFailed = false;
+const writeStdout = async body => {
+  if (!staged) {
+    const sent = await writeOutput(body);
+    if (!sent) writeFailed = true;
+    return sent;
+  }
+  staged.text += body;
+  return true;
+};
 
 /** Lively 관리 세션을 우선하고, 외부 하네스는 훅 stdin의 정식 session_id를 namespace한다. */
 export function executionSessionId(input = {}, env = process.env) {
@@ -149,8 +168,21 @@ export function executionSessionId(input = {}, env = process.env) {
   const refreshPath = statePath + ".refresh";
   const refresh = fs.existsSync(refreshPath);
   const readState = () => { try { return JSON.parse(fs.readFileSync(statePath, "utf8")); } catch { return null; } };
-  const writeState = (o) => {
+  // 이전 요청의 역할을 같은 대화가 받았는지 확인할 때만 쓴다. 제목이나 본문은 파일에 두지 않는다.
+  const native = String(input.session_id || input.sessionId || "").trim();
+  const writeState = (o, delivered = false) => {
+    if (writeFailed) return;
     try {
+      if (delivered && native && Array.isArray(body.agent_pins?.receipts)) {
+        const ids = body.agent_pins.receipts.filter(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id));
+        if (ids.length) o.pins = { native, harness: process.env.LIVELY_HARNESS || "claude", ids };
+      }
+      if (staged) {
+        staged.state = o;
+        staged.scope = scope;
+        staged.refresh = refresh;
+        return;
+      }
       fs.mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
       fs.writeFileSync(statePath, JSON.stringify(o), { mode: 0o600 });
       if (refresh) fs.rmSync(refreshPath, { force: true });
@@ -167,6 +199,8 @@ export function executionSessionId(input = {}, env = process.env) {
     ...(tenant ? { "x-lively-workspace": tenant } : {}),
   };
   const acknowledge = async (revision) => {
+    if (writeFailed) return;
+    if (staged?.state) { staged.ack = revision; return; }
     try {
       const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), FETCH_MS);
       try {
@@ -178,13 +212,14 @@ export function executionSessionId(input = {}, env = process.env) {
     } catch { /* 다음 unchanged 조회에서 ACK를 재시도한다. */ }
   };
 
-  //  앞 훅(project-auto-bind)이 같은 게이트웨이·웍스·세션·노드·판을 조회한 경우만 재사용한다(#6793).
+  //  앞 훅(project-auto-bind)이 같은 게이트웨이·웍스·세션·노드·판을 조회한 경우만 재사용한다(#6793). 그 답의 글이 길면 맞는 길이로 다시 묻는다.
   let body = (() => {
     const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
     if (!file) return null;
     try {
       const t = JSON.parse(fs.readFileSync(file, "utf8"));
-      return t && t.scope === scope && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object" ? t.body : null;
+      return t && t.scope === scope && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object"
+        && !(String(t.body.content || "").length > MAX_INJECT) ? t.body : null;
     } catch { return null; }
   })();
   if (!body) try {
@@ -192,7 +227,7 @@ export function executionSessionId(input = {}, env = process.env) {
     try {
       // node — 이 세션이 도는 노드. 주면 서버가 그 노드에서의 폴더(folder·folder_abs_path)까지 답한다(#3787).
       const r = await fetch(`${base}/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}`, { signal: ctl.signal, headers });
+        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}&room=${MAX_INJECT}${refresh ? "&refresh=1" : ""}`, { signal: ctl.signal, headers });
       if (!r.ok) return;
       body = await r.json();
     } finally { clearTimeout(t); }
@@ -253,10 +288,11 @@ export function executionSessionId(input = {}, env = process.env) {
   // 담당·프로젝트가 바뀌어도 같은 판의 공통 문구는 되풀이하지 않는다. 본문은 디스크에 남기지 않는다.
   const guide = (unbound || (body.found === true && body.changed === true)) && typeof body.run_guide?.body === "string" ? body.run_guide : null;
   const guideState = guide ? { guide: String(guide.revision), guideActive: !!guide.body.trim() } : {};
+  let sentGuide = false;
   if (guide && (refresh || String(guide.revision) !== prev?.guide)) {
-    if (guide.body.trim()) await writeStdout(guide.body.trim() + "\n\n");
+    if (guide.body.trim()) sentGuide = await writeStdout(guide.body.trim() + "\n\n");
     else if (prev?.guideActive) await writeStdout("[라이블리] 웍스의 실행 안내문을 해제했습니다. 이전 판은 더 이상 적용되지 않습니다.\n");
-    if (body.changed !== true) writeState({ ...guideState, revision, project_id: null });
+    if (body.changed !== true) writeState({ ...guideState, revision, project_id: null }, unbound && sentGuide);
   }
   if (body.changed !== true) {
     const applied = Number(body.applied_revision || 0);
@@ -270,24 +306,29 @@ export function executionSessionId(input = {}, env = process.env) {
         "프로젝트 규칙·태스크 맥락은 **더 이상 적용되지 않습니다**. 그 규칙을 근거로 판단하지 마세요.\n");
     }
     const role = body.found === true && typeof body.agent_context === "string" ? body.agent_context.trim() : "";
-    if (role) await writeStdout(role.slice(0, MAX_INJECT) + "\n");
+    let sentRole = false;
+    if (role) sentRole = await writeStdout(fit(role, "session_agent 로 읽는다") + "\n");
     else if (prev?.agent) await writeStdout("[라이블리] 이 대화의 담당 에이전트가 해제됐습니다. 앞서 받은 담당의 역할과 지침을 더 이상 사용하지 마세요.\n");
     // 내용은 저장하지 않는다. 다른 세션·사람의 기억과 섞이지 않게 주입 여부만 남긴다.
-    writeState({ ...guideState, revision, project_id: null, ...(role ? { agent: true } : {}) });
+    writeState({ ...guideState, revision, project_id: null, ...(role ? { agent: true } : {}) },
+      unbound ? sentGuide : sentRole && role.length <= MAX_INJECT);
     if (body.found === true) await acknowledge(revision);
     return;
   }
 
   const content = String(body.content || "").trim();
   if (!content) return;
-  const clipped = content.length > MAX_INJECT
-    ? content.slice(0, MAX_INJECT) + `\n\n…(이하 생략 — 전문은 \`project_get_v6(${projectId})\` 로 조회)`
-    : content;
+  const clipped = fit(content, `프로젝트 폴더의 AGENTS.md, \`project_get_v6(${projectId})\`, session_agent, session_task 로 읽는다`, true);
   const switched = prev?.project_id && prev.project_id !== projectId;
   const head = switched
     ? `[라이블리] 이 세션이 프로젝트 #${prev.project_id} → **#${projectId}** 로 옮겨졌습니다. 앞서 주입된 #${prev.project_id} 의 규칙은 **더 이상 적용되지 않습니다** — 아래 것으로 대체하세요.\n\n`
     : `[라이블리] 이 세션이 속한 프로젝트 **#${projectId}** 의 AGENTS.md 입니다 — 이 프로젝트에서 일하는 동안의 규칙·맥락입니다.\n\n`;
-  await writeStdout(head + clipped + "\n");
-  writeState({ ...guideState, revision, project_id: projectId });
+  const sent = await writeStdout(head + clipped + "\n");
+  const length = body.agent_pins?.length;
+  writeState({ ...guideState, revision, project_id: projectId },
+    sent && Number.isSafeInteger(length) && length > 0 && length <= content.length && content.length <= MAX_INJECT);
   await acknowledge(revision);
-})().then(() => process.exit(0)).catch(() => process.exit(0));
+})().then(async () => {
+  if (staged?.text) await writeOutput(JSON.stringify(staged));
+  process.exit(0);
+}).catch(() => process.exit(0));

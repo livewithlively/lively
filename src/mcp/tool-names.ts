@@ -9,6 +9,10 @@ export function addFormerNames(name: string, formerly: readonly string[]): void 
   for (const old of formerly) current.set(old, name);
 }
 
+/** 없앤 도구(#6933) — 믿음과 원칙은 에이전트의 기억으로 모았다. 저장된 설정에 남은 이름은 읽을 때 건너뛰고, 다시 저장할 때 뺀다. */
+const REMOVED: ReadonlySet<string> = new Set(["belief_propose", "belief_evidence_add", "belief_evidence_mark", "principle_propose"]);
+export const isRemovedTool = (name: unknown): boolean => typeof name === "string" && REMOVED.has(name.trim());
+
 /** 지금 이름. 바뀐 적 없는 이름은 그대로다. */
 export const currentToolName = (name: string): string => current.get(name) ?? name;
 /** 그 도구의 지금 이름과 옛 이름 전부. */

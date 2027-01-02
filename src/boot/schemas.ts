@@ -8,6 +8,7 @@
 //  initOrgSchema·initDomainmapSchema 가 먼저 끝나야 한다(분리 .then 은 레이스 → FK 'relation does not exist').
 //  (구 activity_ku_ref/activity_task→knowledge_unit FK 는 2026-06-24 v6 드랍됨.)
 import { initItemSchema } from "../items/store.js";
+import { sharedSchemaWork } from "../db/schema-programs.js";
 import { applyDataSteps, type DataProgress } from "../db/app-data.js";
 import { workspaceMetricsDDL } from "../db/workspace-metrics.js";
 import { initOrgSchema } from "../org/schema.js";
@@ -43,10 +44,37 @@ export async function initAllSchemas(opts?: { quiet?: boolean; onDataStep?: Data
   const metrics = workspaceMetricsDDL(process.env.LIVELY_WORKSPACE_METRICS_READER);
   // 서로 참조하는 기존 표는 생성 순서를 유지한다. 서버별 표와 데이터 보정 사이에
   // 반드시 웍스 격리를 둔다. 이미 끝난 단계도 재시작하면 원본의 멱등 검사를 다시 거친다.
+  await sharedSchemaWork(()=>initSharedSchemas(note),progress);
   await applyDataSteps([
-    { phase: "schema", owner: "core:storage", name: "shared", tables: [], apply: () => initSharedSchemas(note) },
     { phase: "schema", owner: "core:apps", name: "servers", tables: [], apply: () => runAppBoot("schema", progress) },
     { phase: "isolate", owner: "core:storage", name: "tenant", tables: [], apply: () => isolateTables(note) },
+    { phase: "migrate", owner: "company-brain", name: "agent-guidance-origin", tables: ["knowledge_agent_memory"], apply: async () => {
+      const { prepareAgentGuidance } = await import("../v6/schema/agent-memory.js");
+      await prepareAgentGuidance(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "agent-guidance-bridge", tables: ["change_request","agent","principle"], apply: async () => {
+      const { registerAgentGuidanceBridge } = await import("../v6/schema/agent-memory.js");
+      await registerAgentGuidanceBridge(itemsPool);
+    } },
+    { phase: "migrate", owner: "company-brain", name: "agent-guidance", tables: ["knowledge_agent_memory"], apply: async () => {
+      const { migrateAgentGuidance } = await import("../v6/schema/agent-memory.js");
+      await migrateAgentGuidance(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "requesters", tables: ["agent"], apply: async () => {
+      const { migrateAgentRequesters } = await import("../v6/schema/record.js");
+      await migrateAgentRequesters(itemsPool);
+      const { legacyIdentity, legacyIdentityLine } = await import("../v6/record/legacy-identity.js");
+      const left = legacyIdentityLine(await legacyIdentity(itemsPool).catch(() => null));   // 세지 못해도 부팅은 계속한다
+      if (left) note(left);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "measured-decisions", tables: ["decision"], apply: async () => {
+      const { migrateMeasuredDecisions } = await import("../v6/schema/record.js");
+      await migrateMeasuredDecisions(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "delegated-runs", tables: ["session_run","session_run_segment"], apply: async () => {
+      const { settleDelegatedRuns } = await import("../v6/schema/agent-policy.js");
+      await settleDelegatedRuns(itemsPool);
+    } },
     { phase: "migrate", owner: "agent-record", name: "app-reference", tables: ["org_agent_app_grant"], apply: ensureAgentAppReference },
     { phase: "migrate", owner: "agent-record", name: "runtime-defaults", tables: ["org_runtime_config"], apply: async () => {
       await migrateVaultDefault(itemsPool);

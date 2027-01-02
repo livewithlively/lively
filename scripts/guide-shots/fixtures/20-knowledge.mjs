@@ -126,7 +126,7 @@ export default function routes(world) {
   const waiting = () => pendingDocs.filter((d) => lifeOf(d) === 'pending' && !mem.rejected.has(d.name));
   const liveDocs = () => allDocs().filter((d) => lifeOf(d) === 'active' && !mem.rejected.has(d.name));
 
-  /** 지식 한 줄. 꼴: GET /api/ui/knowledge 의 entries(web/v2/wiki-main.ts fetchList, web/review.ts reviewQueuePanel). */
+  /** 지식 한 줄. 꼴: GET /api/ui/knowledge 의 entries(apps/builtin/company-brain/ui/wiki-main.ts fetchList, web/review.ts reviewQueuePanel). */
   function knowledgeRow(d, light) {
     const c = catOf(d.cat);
     return {
@@ -522,12 +522,12 @@ export default function routes(world) {
   }));
 
   return [
-    // ── 분류 ── web/v2/side.ts renderWiki(사이드바 나무), web/v2/wiki-main.ts renderWikiMain
+    // ── 분류 ── web/v2/side.ts renderWiki(사이드바 나무), apps/builtin/company-brain/ui/wiki-main.ts renderWikiMain
     ['GET', '/api/ui/category-groups', () => ({ groups: world.categoryGroups.map((g, i) => ({ id: i + 1, key: g.key, name: g.name, hint: GROUP_HINT[g.key] || '', sort: i, state: 'active', origin: 'human', category_count: g.cats.length })) })],
     ['GET', '/api/ui/categories', (req) => ({ categories: categoryRows(req.query.get('light') === '1') })],
     ['GET', /^\/api\/ui\/categories\/(\d+)$/, (_req, m) => { const c = categoryRows(false).find((x) => x.id === Number(m[1])); return c ? { category: c } : missing('분류를'); }],
 
-    // ── 지식 목록과 검토 대기 ── web/v2/wiki-main.ts fetchList, web/review.ts reviewQueuePanel
+    // ── 지식 목록과 검토 대기 ── apps/builtin/company-brain/ui/wiki-main.ts fetchList, web/review.ts reviewQueuePanel
     ['GET', '/api/ui/knowledge', (req) => knowledgeList(req.query)],
     ['GET', '/api/ui/review-queue/summary', () => {
       const fresh = waiting(), edits = openRevs();

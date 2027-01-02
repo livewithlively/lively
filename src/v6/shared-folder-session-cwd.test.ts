@@ -179,17 +179,15 @@ test("★ E20 createSession 이 작업 폴더를 정한 뒤 · 폴더를 만들�
     "await resolveRootPath(user, rootKeyUsed, subpathUsed", "await memberMkdir(osUser, target)", "user, rootKeyUsed, subpathUsed");
 });
 
-test("★ E21 위탁도 같은 순서로 판정한다 — createSession 을 안 타는 두 번째 문. 자리를 정하는 함수를 두 길이 함께 쓴다", () => {
+test("★ E21 위탁도 같은 순서로 판정한다 — createSession 을 안 타는 두 번째 문", () => {
   assertGateOrder("src/node/tasks.ts", "export async function prepareTaskPlace(",
-    "await resolveRootPath(user, input.rootKey, sub", "await provisionTaskRepo(", "user, input.rootKey, sub");
-  //  레포 준비가 없는 위탁도 작업 폴더를 만들기 전에 판정이 있어야 한다 — 두 길 모두 자리를 정한 다음에 만든다.
-  for (const [file, fnHead] of [["src/node/tasks.ts", "async function spawnTaskSessionUnguarded("], ["src/node/work-pane.ts", "async function prepare("]] as const) {
-    const src = readSrc(file), start = src.indexOf(fnHead);
-    assert.ok(start >= 0, `${file}: ${fnHead} 를 찾지 못했다 — 이름이 바뀌었으면 이 시험을 같이 고쳐라`);
-    const fn = src.slice(start), place = fn.indexOf("await prepareTaskPlace("), dir = fn.indexOf("await prepareTaskDir(");
-    assert.ok(place >= 0 && dir >= 0, `${file}: 자리를 못 찾았다(자리 정하기 ${place} · 폴더 만들기 ${dir})`);
-    assert.ok(place < dir, `${file}: 작업 폴더(prepareTaskDir)보다 판정(prepareTaskPlace)이 먼저다`);
-  }
+    "await resolveRootPath(user, \"shared\", sub", "await provisionTaskRepo(", "user, \"shared\", sub");
+  //  레포 준비가 없는 위탁도 작업 폴더를 만들기 전에 판정이 있어야 한다.
+  const file = "src/node/work-pane.ts", fnHead = "async function prepare(", src = readSrc(file), start = src.indexOf(fnHead);
+  assert.ok(start >= 0, `${file}: ${fnHead} 를 찾지 못했다 — 이름이 바뀌었으면 이 시험을 같이 고쳐라`);
+  const fn = src.slice(start), place = fn.indexOf("await prepareTaskPlace("), dir = fn.indexOf("await prepareTaskDir(");
+  assert.ok(place >= 0 && dir >= 0, `${file}: 자리를 못 찾았다(자리 정하기 ${place} · 폴더 만들기 ${dir})`);
+  assert.ok(place < dir, `${file}: 작업 폴더(prepareTaskDir)보다 판정(prepareTaskPlace)이 먼저다`);
 });
 
 test("E22 게이트웨이는 그 능력을 viewerOf 로 꽂는다 — 링크·MCP 와 같은 열람 신원", () => {

@@ -158,7 +158,8 @@ export interface ExecTopology {
   muxPin: MuxPinMode;
   /**
    * 브로커가 없는 박스의 에이전트 작업 실행면(`LIVELY_AGENT_JOBS`, #5082) — 앱 AI 에이전트 작업(`claude -p` 판)을 어디서 띄우나.
-   *  · `off`(기본) = 띄우지 않는다(종전 — 접수가 501).
+   *  · 설정이 없으면 `auto`. 에이전트의 대화와 업무는 도커가 준비되면 중앙에서도 돌고, 지정한 컴퓨터에서도 돈다. 앱이 직접 보내는 작업은 받지 않는다.
+   *  · `off` = 띄우지 않는다.
    *  · `host` = 이 박스의 tmux 에 판을 띄운다 — 사람 세션과 같은 OS 계정 · 홈 규칙(agent-jobs/launch-host.ts).
    *  · `docker` = 작업마다 이 박스의 Docker 컨테이너를 띄운다 — 작업 폴더와 하네스가 쓰는 것만 붙인다(agent-jobs/launch-docker.ts · 2단계).
    *  ⚠ 세션 컨테이너 확보 훅이 있는 배포(매니지드)는 이 값을 보지 않는다 — 늘 브로커 길이다(agent-jobs/surface.ts).
@@ -173,11 +174,12 @@ export interface ExecTopology {
 }
 
 /** `LIVELY_AGENT_JOBS` 의 값(#5082) — `agentJobs` 필드 머리말 참조. */
-export type AgentJobsMode = "off" | "host" | "docker";
+export type AgentJobsMode = "auto" | "off" | "host" | "docker";
 
-/** `LIVELY_AGENT_JOBS` 파서(순수) — **정확히** `host` · `docker` 만 켠다(앞뒤 공백만 벗긴다). 그 밖(빈 값 · 대소문자 · 오타)은 off. */
+/** 미설정만 자동이다. 설정한 값이 빈 문자열이거나 오타이면 계속 꺼 둔다. */
 export function parseAgentJobs(raw: string | undefined): AgentJobsMode {
-  const v = (raw ?? "").trim();
+  if (raw === undefined) return "auto";
+  const v = raw.trim();
   return v === "host" || v === "docker" ? v : "off";
 }
 

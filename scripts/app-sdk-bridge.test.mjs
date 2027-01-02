@@ -692,9 +692,10 @@ if (!existsSync(built)) {
     longTimers.clear();
     state.me = null;
   }
-  // S2-21 #6565 ui/saveFile — 아이폰 앱에서만, Blob 만 받아 공유 창으로 저장한다(SDK 쪽과 저장 자체는 scripts/phone-save-runtime.test.mjs).
+  // S2-21 ui/saveFile — 휴대폰 앱에서만 Blob을 각 운영체제의 저장 창에 넘긴다.
   {
     const { fire } = await mount({ title: "장표 수정" });
+    window.parent = window;   // 저장을 맡는 최상위 창
     const shared = [], nav = globalThis.navigator, ios = "Mozilla/5.0 (iPhone) LivelyMobile/2.0.1";
     nav.share = async ({ files }) => { shared.push(...files.map((x) => x.name + ":" + x.size)); };
     const send = async (ua, params) => { nav.userAgent = ua; fire({ jsonrpc: "2.0", method: "ui/saveFile", params }); await new Promise((r) => realSetTimeout(r, 30)); };
@@ -703,8 +704,14 @@ if (!existsSync(built)) {
     eq([shared, replies.length], [["장표.html:3"], 0], "S2-21 아이폰 앱 — 앱이 넘긴 파일이 공유 창으로 간다 · 알림이라 답하지 않는다");
     await send(ios, { name: "x", blob: "글자" }); await send(ios, undefined);
     await send("Mozilla/5.0 (Macintosh) Safari/605", { name: "x", blob: new Blob(["x"]) });
-    await send("Mozilla/5.0 (Linux; Android 16) LivelyMobile/2.0.1", { name: "x", blob: new Blob(["x"]) });
-    eq(shared.length, 1, "S2-21 파일이 아닌 것 · 다른 브라우저 · 안드로이드 앱은 버린다");
+    const saved = [];
+    window.livelyApp = { saveFile: async (file) => { saved.push([file.name, await file.text()]); return true; } };
+    const android = "Mozilla/5.0 (Linux; Android 16) LivelyMobile/2.0.1";
+    await send(android, { name: "장표.html", blob: new Blob(["abc"]) });
+    await send(android, { name: "x", blob: "글자" });
+    eq(saved, [["장표.html", "abc"]], "S2-21 안드로이드 앱은 파일만 시스템 저장 창에 넘긴다");
+    eq(shared.length, 1, "S2-21 파일이 아닌 것 · 브라우저 · 안드로이드 앱은 아이폰 공유 창을 쓰지 않는다");
+    delete window.livelyApp; delete window.parent;
     delete nav.share; delete nav.userAgent;
   }
   // S2-20 #4848 호스트는 서버의 실패를 넘길 때 error.data 에 {status, error?, code?}(문자열만)를 싣는다 — 서버까지 안 간 거절은 data 없음

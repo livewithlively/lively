@@ -234,7 +234,7 @@ await t("W 배선 — 사람의 허용이 끝난 일곱 자리에서만 고리�
   assert.match(wire, /const r = await withinTime\(work, AUTOSTART_TIMEOUT_MS\);/, "콜백 응답이 수집 켜기를 한없이 기다린다");
   assert.match(src("capabilities/connect-autostart.ts"), /mailOk: mailAllowed\(await d\.visibilityOn\(\), user\.email\)/, "★ 메일 판정이 메일함 주인을 보지 않는다");
   assert.match(wire, /linear: memberApp\(linearCollectCapabilities, "linear", false\),[\s\S]*github: memberApp\(githubCollectCapabilities, "github", false\),/);
-  assert.match(src("capabilities/index.ts"), /import "\.\/connect-autostart-wire\.js";/, "★ 고리에 거는 모듈을 아무도 불러오지 않는다(켜기가 통째로 안 돈다)");
+  assert.match(src("apps/providers/connect/capabilities.ts"), /import "\.\.\/\.\.\/\.\.\/capabilities\/connect-autostart-wire\.js";/, "★ 고리에 거는 모듈을 아무도 불러오지 않는다(켜기가 통째로 안 돈다)");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

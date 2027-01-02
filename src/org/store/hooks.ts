@@ -1,5 +1,6 @@
 // org_hook — 커스텀 훅(런너 fetch·per-member 유효성 #699·실행 실패 health #892).
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { HttpError } from "../../http-error.js";
@@ -81,10 +82,19 @@ export async function listOrgHooks(appId?: string): Promise<OrgHook[]> {
   return r.rows.map(mapHook);
 }
 
+/** 그 에이전트에게만 배정한 훅. listOrgHooks 가 주는 것 가운데 이 에이전트의 것과 같다. */
+export async function listAgentHooks(agentKey: string): Promise<OrgHook[]> {
+  const r = await itemsPool.query(`SELECT ${HOOK_COLS}, to_jsonb(t)->>'agent_key' AS agent_key
+    FROM org_hook t WHERE to_jsonb(t)->>'agent_key'=$1 AND to_jsonb(t)->>'app_id' IS NULL
+      AND t.tenant_id=${TENANT_DEFAULT_EXPR} ORDER BY sort, id`, [agentKey]);
+  return r.rows.map(mapHook);
+}
+
 // 런너 fetch 용 — enabled 훅만. harness 지정 시 그 하네스 또는 'all' 만. memberId 지정 시 per-member 유효성
 //  적용(#699) — 판정은 org/asset-visibility.effectiveVisible(배정 규칙 #6666 · 개인 오버라이드 · target_members). enabled=false=마스터킬.
 export async function listEnabledHooks(harness?: string, memberId?: string | null, { includeApps = false } = {}): Promise<OrgHook[]> {
-  const rules = await rulesFor({ member: memberId ?? null }, ["hook"]);
+  const { productChoices } = await import("../../apps/product-choices.js");
+  const [rules,products] = await Promise.all([rulesFor({ member: memberId ?? null }, ["hook"]),productChoices()]);
   const r = await itemsPool.query(
     `SELECT ${HOOK_COLS_Q}, p.state AS pref_state,
             to_jsonb(h)->>'app_id' AS app_id, (to_jsonb(h)->>'app_enabled')::boolean AS app_enabled
@@ -101,6 +111,7 @@ export async function listEnabledHooks(harness?: string, memberId?: string | nul
   return r.rows.filter(row => {
     const targetMembers = Array.isArray(row.target_members) ? row.target_members : null;
     // 예전 동명의 훅에 남긴 개인 선택으로 관리자가 이 앱에 허용한 대상을 늘리지 않는다.
+    if (!row.app_id && !products.asset("hook",String(row.id))) return false;
     if (row.app_id && !targetsMember(targetMembers, memberId ?? null)) return false;
     return effectiveVisible({ enabled: true, targetMembers, memberId: memberId ?? null,
       override: typeof row.pref_state === "boolean" ? row.pref_state : null, rule: rules.get(ruleKey("hook", String(row.id))) ?? null });
@@ -120,7 +131,7 @@ export async function getOrgHook(id: string): Promise<OrgHook | null> {
 export async function moveOrgHookSort(id: string, from: number, to: number, ctx: WriteCtx): Promise<boolean> {
   const before = await getOrgHook(id);
   if (!before || before.sort !== from) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_hook SET sort=$3, version=version+1, updated_at=now() WHERE id=$1 AND sort=$2`, [id, from, to]);
   if (!r.rowCount) return false;
   await audit("org_hook", id, "update", before, await getOrgHook(id), ctx.actor, ctx.source, ctx);
@@ -141,7 +152,7 @@ export async function recordHookFailures(
       exit_code: f.exit_code ?? null,
       stderr: (f.stderr ?? "").slice(-800),
     };
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `UPDATE org_hook SET health = jsonb_set(COALESCE(health,'{}'::jsonb), ARRAY[$2::text], $3::jsonb, true) WHERE id=$1`,
       [f.hook_id, memberId, JSON.stringify(entry)],
     );
@@ -179,7 +190,7 @@ export async function upsertOrgHook(h: OrgHookInput, ctx: WriteCtx = {}, { prese
   const matcher = h.matcher === undefined ? (before?.matcher ?? null) : h.matcher;
   const summary = h.summary ?? before?.summary ?? "";
   const enabled = h.enabled ?? before?.enabled ?? !h.app_id;
-  const result = await itemsPool.query(
+  const result = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_hook(id,label,harness,event,matcher,source_code,timeout_sec,note,summary,target_members,enabled,sort,version,content_hash,created_by,updated_at,updated_by,
                          app_id,app_enabled,app_installed_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$15,$14,$9,$10,1,$11,$12,now(),$13,$17,$18,
@@ -224,7 +235,7 @@ export async function retireSeedHooks(ids: readonly string[], ctx: WriteCtx = {}
   const before = new Map<string, OrgHook>();
   for (const id of ids) { const h = await getOrgHook(id); if (h) before.set(id, h); }
   if (!before.size) return [];
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `WITH touched AS (
        SELECT 1 FROM org_hook h WHERE h.id = ANY($1::text[]) AND (
             h.updated_by IS DISTINCT FROM 'system' OR NOT h.enabled OR h.target_members IS NOT NULL
@@ -241,7 +252,7 @@ export async function retireSeedHooks(ids: readonly string[], ctx: WriteCtx = {}
 export async function removeOrgHook(id: string, ctx: WriteCtx = {}, appId?: string): Promise<void> {
   const before = await getOrgHook(id);
   if (!before) return;
-  const result = await itemsPool.query(`DELETE FROM org_hook WHERE id=$1 AND app_id IS NOT DISTINCT FROM $2 AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id, appId ?? null]);
+  const result = await dataStores.agents(itemsPool).query(`DELETE FROM org_hook WHERE id=$1 AND app_id IS NOT DISTINCT FROM $2 AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id, appId ?? null]);
   if (!result.rowCount) throw new HttpError(409, "해당 소유자의 훅을 찾을 수 없습니다.");
   await audit("org_hook", id, "delete", before, null, ctx.actor, ctx.source, ctx);
 }

@@ -133,7 +133,7 @@ const projectAccessGet: Capability = {
   description: "이 워크스페이스에서 새로 만드는 프로젝트의 공개 방식 — invite(초대제: 만든 사람과 초대한 사람만 본다 · 기본값) | open(전체 공개: 전원이 본다. 세션 첫 지시로 생긴 초안만 만든 사람이 보다가 작업을 남기면 공개된다). enforced=false 면 프로젝트 공개범위 축이 꺼져 있어 모든 프로젝트가 전원에게 보인다.",
   scope: "memory",
   input: {},
-  expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/v6/project-access"], parse: () => ({}) }] },
+  expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/v6/project-access"], parse: () => ({}) }] },
   handler: async () => {
     const info = await projectAccessInfo();
     return { mode: info.mode, label: PROJECT_ACCESS_LABEL[info.mode], enforced: info.enforced };

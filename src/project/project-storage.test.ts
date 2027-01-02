@@ -744,12 +744,16 @@ test("W1·W2 파일 라우트는 전부 요청자 권한의 저장소(projStore)
     "app.get(`${prefix}/:id/files`", "app.get(`${prefix}/:id/file`", "app.put(`${prefix}/:id/file`",
     "app.post(`${prefix}/:id/folder`", "app.post(`${prefix}/:id/file/rename`", "app.post(`${prefix}/:id/move`",
     "app.delete(`${prefix}/:id/file`", "app.get(`${prefix}/:id/shared/manifest`",
-    "app.get(`${prefix}/:id/rules`", "app.post(`${prefix}/:id/rules`", "app.get(`${prefix}/:id/agents`",
+    "app.post(`${prefix}/:id/rules`", "app.get(`${prefix}/:id/agents`",
   ]) {
     const body = routeBody(routes, head);
     assert.match(body, /await projStore\(/, `${head} 가 저장소를 안 지난다 — 곁칸이 게이트웨이 로컬을 다시 읽게 된다`);
     assert.doesNotMatch(body, /projBase\(|projectAbsPath\(|\bfsp?\./, `${head} 가 게이트웨이 fs 를 직접 만진다`);
   }
+  const rules=routes.slice(routes.indexOf("export async function projectRules("),routes.indexOf("export async function projectSessions("));
+  assert.match(rules,/await visibleProject\(user,id,projectSource\)/);
+  assert.match(rules,/await projectStorage\(project\.folder,\{user\}/);
+  assert.match(rules,/readProjectAgentsMd\(store\)/);
   assert.doesNotMatch(routes, /from "node:fs(\/promises)?"/, "라우트 파일이 fs 를 가져오면 저장소를 우회하는 길이 생긴다");
   assert.match(routeBody(routes, "app.put(`${prefix}/:id/file`"), /osUser: store\.osUser/, "업로드 마무리가 바이트가 놓인 경계를 모른다");
 });

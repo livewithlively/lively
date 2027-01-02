@@ -4,6 +4,7 @@
 //   판 행이 없는 파일을 가리키는 순간이 없게. 상한은 워크스페이스 설정(app_bundle_policy)으로 본다.
 //  판 읽기(versionFiles · stageVersion): bundle 이 있으면 저장소에서, 없으면(아직 안 옮긴 옛 판) files 에서.
 //  ⓘ 옛 코어 호환 사본은 옛 상한(8MiB · 200개) 안의 판에, 워크스페이스 사본 합이 옛 총량(64MiB) 안일 때만 남긴다 — 30일 뒤 하우스키핑이 비운다.
+import { dataStores } from "../db/data-stores.js";
 import * as store from "../org/store/apps.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
@@ -30,7 +31,7 @@ export async function appBundlePolicy(): Promise<AppBundlePolicy> {
 /** 관리자가 고친 상한을 적는다(빈 객체 = 플랫폼 기본으로 되돌리기). 이 칸만 쓴다 — 런타임 설정의 다른 칸·판 번호(훅이 내려받는 기준)를 흔들지 않는다. */
 export async function setAppBundlePolicy(next: Record<string, number>, ctx: { actor?: string; source?: string }): Promise<void> {
   const before = await appBundlePolicyRow();
-  await itemsPool.query(`UPDATE org_runtime_config SET app_bundle_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET app_bundle_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
   await audit("org_runtime_config", "1", "app_bundle_policy", before, next, ctx.actor, ctx.source);
 }
 export async function appBundlePolicyRow(): Promise<Record<string, unknown>> {

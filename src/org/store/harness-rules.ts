@@ -1,5 +1,6 @@
 // org_harness_rule — 하네스 자산을 어느 신원에게 어떻게 배정하는가(#6666). 뜻과 우선순위는 org/asset-visibility.ts 가 정한다(여기는 읽고 쓰기만).
 //  표가 아직 없는 롤 창(새 게이트웨이가 마이그레이션보다 먼저 뜬다)에는 «규칙 없음» 이다 — 그때는 규칙을 적을 길도 없었으므로 종전 배포 그대로가 맞다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { allNamesOf, currentToolName } from "../../mcp/tool-names.js";
 import { currentTenant } from "../tenant-context.js";
@@ -36,9 +37,9 @@ export async function setHarnessRule(at: { kind: RuleAssetKind; id: string; subj
   const before = (await listHarnessRules({ kind: key.kind, id: key.id, subject: key.subject }))[0] ?? null;
   if ((before?.rule ?? null) === rule && (rule === null || (before?.note ?? null) === note)) return false;
   if (rule === null) {
-    await itemsPool.query(`DELETE FROM org_harness_rule WHERE asset_kind = $1 AND asset_id = ANY($2) AND subject_kind = $3 AND subject_id = $4`, [key.kind, idsOf(key.kind, key.id), key.subject.kind, key.subject.id]);
+    await dataStores.agents(itemsPool).query(`DELETE FROM org_harness_rule WHERE asset_kind = $1 AND asset_id = ANY($2) AND subject_kind = $3 AND subject_id = $4`, [key.kind, idsOf(key.kind, key.id), key.subject.kind, key.subject.id]);
   } else {
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `INSERT INTO org_harness_rule(asset_kind, asset_id, subject_kind, subject_id, rule, note, set_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (tenant_id, asset_kind, asset_id, subject_kind, subject_id) DO UPDATE SET rule = EXCLUDED.rule, note = EXCLUDED.note, set_by = EXCLUDED.set_by, set_at = now()`,
       [key.kind, key.id, key.subject.kind, key.subject.id, rule, note, ctx.actor ?? null]);

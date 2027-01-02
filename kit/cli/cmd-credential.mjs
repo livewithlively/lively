@@ -108,7 +108,7 @@ export function credentialCommands(ctx) {
       const run = { login, status, logout }[args[0] || "status"];
       if (!run) die("사용법: lively github login [--replace] · lively github status · lively github logout");
       //  앱 세션의 열쇠는 앱의 것이라, 서버가 그것으로는 내 로그인을 다루게 하지 않는다.
-      if (process.env.LIVELY_APP_ID) die("앱 세션에서는 GitHub 로그인을 바꾸거나 볼 수 없습니다. 일반 세션에서 실행해 주세요.");
+      if (process.env.LIVELY_APP_ID) die("이 앱의 도구만 쓰는 대화에서는 GitHub 로그인을 바꾸거나 볼 수 없습니다. 일반 세션에서 실행해 주세요.");
       await run(args.slice(1));
     },
   };

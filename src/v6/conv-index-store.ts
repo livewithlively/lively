@@ -1,3 +1,4 @@
+import { dataStores } from "../db/data-stores.js";
 import { markIndexChanged } from "../scheduler/index-work.js";
 // 세션 대화 색인·검색 저장 경로(#4517, 원준 2026-09-30) — 중앙 세션 기록(session_log_chunk)에서 사람 말·AI 말만 뽑아
 //  session_msg 에 담고, ⌘K 가 그 표를 찾는다. 규칙(무엇을 뽑나·어떻게 순위를 매기나)은 conv-search.ts(순수)에 있다.
@@ -81,13 +82,13 @@ async function withIndexSlot<T>(fn: () => Promise<T>): Promise<T> {
 /** 창 하나를 커밋한다 — 커서가 from 에 있을 때만(CAS). 성공하면 true. */
 async function commitWindow(nodeId: string, sessionId: string, from: number, to: number, msgs: ConvMsg[], state: ParseState): Promise<boolean> {
   return withTx(async (client) => {
-    const u = await client.query(
+    const u = await dataStores.agents(client).query(
       `UPDATE session_msg_cursor SET indexed_to = $4, state = $5::jsonb, updated_at = now()
         WHERE node_id = $1 AND session_id = $2 AND indexed_to = $3`,
       [nodeId, sessionId, from, to, pgState(state)]);
     if (u.rowCount !== 1) return false;   // 다른 색인기가 먼저 옮겼다 — 이 창은 그쪽 몫이다
     if (msgs.length) {
-      await client.query(
+      await dataStores.agents(client).query(
         `INSERT INTO session_msg(node_id, session_id, at_offset, idx, role, ts, body)
          SELECT $1, $2, $3, x.idx, x.role, x.ts::timestamptz, x.body
            FROM unnest($4::int[], $5::text[], $6::text[], $7::text[]) AS x(idx, role, ts, body)`,
@@ -114,8 +115,8 @@ async function nextLineStart(reader: ByteReader, total: number, from: number): P
 /** 이 세션의 색인을 처음부터 다시 — 커서가 기록보다 앞서 있거나(기록이 새로 시작됐다) 판이 다르면 옛 색인은 버린다. */
 async function resetConvIndex(nodeId: string, sessionId: string): Promise<void> {
   await withTx(async (client) => {
-    await client.query(`DELETE FROM session_msg WHERE node_id = $1 AND session_id = $2`, [nodeId, sessionId]);
-    await client.query(`DELETE FROM session_msg_cursor WHERE node_id = $1 AND session_id = $2`, [nodeId, sessionId]);
+    await dataStores.agents(client).query(`DELETE FROM session_msg WHERE node_id = $1 AND session_id = $2`, [nodeId, sessionId]);
+    await dataStores.agents(client).query(`DELETE FROM session_msg_cursor WHERE node_id = $1 AND session_id = $2`, [nodeId, sessionId]);
   });
 }
 
@@ -149,7 +150,7 @@ const STALLED_SQL = (c: string): string => `COALESCE((to_jsonb(${c}) ->> 'stalle
 /** 멈춘 크기를 적는다 — 커서가 아직 at 에 있을 때만(그새 다른 색인기가 옮겼으면 그쪽이 맞다). 칸이 없는 DB(롤 창)는 조용히 넘어간다.
  *  그 밖의 실패(풀·시간초과)는 남긴다 — 조용히 삼키면 «매분 같은 꼬리를 다시 읽는» 종전 동작이 말없이 돌아온다. */
 async function markStalled(nodeId: string, sessionId: string, at: number, total: number): Promise<void> {
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE session_msg_cursor SET stalled_bytes = $4 WHERE node_id = $1 AND session_id = $2 AND indexed_to = $3`,
     [nodeId, sessionId, at, total]).catch((e) => {
     if ((e as { code?: string })?.code === "42703") return;   // undefined_column — 칸이 아직 없다(롤 창). 다음 판이 다시 적는다
@@ -175,7 +176,7 @@ async function indexConvSessionNow(nodeId: string, sessionId: string, opts: Inde
   let fresh = row.indexed_to == null;
   if (!fresh && (at > total || Number(row.ver) !== CONV_INDEX_VER)) { await resetConvIndex(nodeId, sessionId); at = 0; state = {}; fresh = true; }
   if (fresh) {
-    await itemsPool.query(`INSERT INTO session_msg_cursor(node_id, session_id, ver) VALUES($1, $2, $3) ON CONFLICT DO NOTHING`, [nodeId, sessionId, CONV_INDEX_VER]);
+    await dataStores.agents(itemsPool).query(`INSERT INTO session_msg_cursor(node_id, session_id, ver) VALUES($1, $2, $3) ON CONFLICT DO NOTHING`, [nodeId, sessionId, CONV_INDEX_VER]);
   } else if (at < total && total <= Number(row.stalled_bytes)) {
     //  지난번 이 크기에서 멈췄고 기록이 그 뒤로 자라지 않았다 — 다시 읽어도 같은 자리에서 멈춘다(읽지 않는다).
     return { read: 0, done: false, stalled: true };

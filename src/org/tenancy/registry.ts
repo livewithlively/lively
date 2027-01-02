@@ -6,6 +6,7 @@
 // 캐시 규약: 30초 TTL + 쓰기 시 즉시 무효화. 미들웨어는 핫패스라 DB 왕복을 요청마다 하지 않는다.
 //  낡음의 최악 = 방금 만든 워크스페이스가 30초(실제로는 쓰기 무효화로 0초) 안 보이는 것 — 유출이 아니라
 //  지연이다. 반대 방향(archived 가 30초 더 사는 것)도 접근 게이트가 membership 을 다시 보므로 무해.
+import { dataStores } from "../../db/data-stores.js";
 import { HttpError } from "../../http-error.js";
 import { itemsPool, withTx } from "../../db/client.js";
 import { SINGLE_TENANT_ID } from "../../db/tenant-column.js";
@@ -98,10 +99,10 @@ export async function getWorkspaceBySlug(slug: string): Promise<RegistryWorkspac
 }
 
 export async function insertWorkspace(w: { id: string; slug: string; name: string; kind: "personal" | "team"; owner: string }): Promise<RegistryWorkspace> {
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `INSERT INTO gw_workspace(id, slug, name, kind, owner_member) VALUES($1,$2,$3,$4,$5) RETURNING ${COLS}`,
     [w.id, w.slug, w.name, w.kind, w.owner]);
-  await itemsPool.query(
+  await dataStores.identity(itemsPool).query(
     `INSERT INTO gw_workspace_member(workspace_id, member_id, role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`,
     [w.id, w.owner]);
   invalidateRegistryCache();
@@ -134,12 +135,12 @@ export function normalizeWorkspaceFace(raw: unknown): WorkspaceFace | null {
 }
 
 export async function updateWorkspaceFace(id: string, face: WorkspaceFace): Promise<void> {
-  await itemsPool.query(`UPDATE gw_workspace SET face=$2::jsonb, updated_at=now() WHERE id=$1`, [id, JSON.stringify(face)]);
+  await dataStores.identity(itemsPool).query(`UPDATE gw_workspace SET face=$2::jsonb, updated_at=now() WHERE id=$1`, [id, JSON.stringify(face)]);
   invalidateRegistryCache();
 }
 
 export async function updateWorkspaceName(id: string, name: string): Promise<void> {
-  await itemsPool.query(`UPDATE gw_workspace SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
+  await dataStores.identity(itemsPool).query(`UPDATE gw_workspace SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
   invalidateRegistryCache();
 }
 
@@ -169,7 +170,7 @@ export function profileVisibleName(p: { name?: string | null; display_name?: str
 export async function syncPrimaryWorkspaceName(p: { name?: string | null; display_name?: string | null } | null | undefined): Promise<boolean> {
   const name = profileVisibleName(p);
   if (!name) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE gw_workspace SET name=$2, updated_at=now() WHERE id=$1 AND name IS DISTINCT FROM $2`,
     [PRIMARY_TENANT_ID, name]);
   if (!r.rowCount) return false;
@@ -178,7 +179,7 @@ export async function syncPrimaryWorkspaceName(p: { name?: string | null; displa
 }
 
 export async function archiveWorkspace(id: string): Promise<void> {
-  await itemsPool.query(`UPDATE gw_workspace SET state='archived', updated_at=now() WHERE id=$1`, [id]);
+  await dataStores.identity(itemsPool).query(`UPDATE gw_workspace SET state='archived', updated_at=now() WHERE id=$1`, [id]);
   invalidateRegistryCache();
 }
 
@@ -195,7 +196,7 @@ export async function listWorkspaceMembers(workspaceId: string): Promise<Array<{
 }
 
 export async function addWorkspaceMember(workspaceId: string, memberId: string, role: "owner" | "member" = "member"): Promise<void> {
-  await itemsPool.query(
+  await dataStores.identity(itemsPool).query(
     `INSERT INTO gw_workspace_member(workspace_id, member_id, role) VALUES($1,$2,$3)
      ON CONFLICT (workspace_id, member_id) DO UPDATE SET role=EXCLUDED.role`,
     [workspaceId, memberId, role]);
@@ -203,7 +204,7 @@ export async function addWorkspaceMember(workspaceId: string, memberId: string, 
 }
 
 export async function removeWorkspaceMember(workspaceId: string, memberId: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM gw_workspace_member WHERE workspace_id=$1 AND member_id=$2`, [workspaceId, memberId]);
+  await dataStores.identity(itemsPool).query(`DELETE FROM gw_workspace_member WHERE workspace_id=$1 AND member_id=$2`, [workspaceId, memberId]);
   invalidateRegistryCache();
 }
 
@@ -279,11 +280,11 @@ export function planWorkspaceLeave(input: {
  */
 export async function transferWorkspaceOwner(workspaceId: string, newOwnerId: string): Promise<void> {
   await withTx(async (c) => {
-    await c.query(
+    await dataStores.identity(c).query(
       `INSERT INTO gw_workspace_member(workspace_id, member_id, role) VALUES($1,$2,'owner')
        ON CONFLICT (workspace_id, member_id) DO UPDATE SET role='owner'`,
       [workspaceId, newOwnerId]);
-    await c.query(`UPDATE gw_workspace SET owner_member=$2, updated_at=now() WHERE id=$1`, [workspaceId, newOwnerId]);
+    await dataStores.identity(c).query(`UPDATE gw_workspace SET owner_member=$2, updated_at=now() WHERE id=$1`, [workspaceId, newOwnerId]);
   });
   invalidateRegistryCache();
 }
@@ -384,7 +385,7 @@ export function inviteRecipientMatches(inviteEmail: string, actorEmail: string |
 export async function createInvite(v: {
   id: string; workspaceId: string; email: string; role: "owner" | "member"; invitedBy: string;
 }): Promise<WorkspaceInvite> {
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `INSERT INTO gw_workspace_invite(id, workspace_id, email, role, invited_by)
      VALUES($1,$2,$3,$4,$5) RETURNING ${INVITE_COLS}`,
     [v.id, v.workspaceId, v.email, v.role, v.invitedBy]);
@@ -420,7 +421,7 @@ export async function getInvite(id: string): Promise<WorkspaceInvite | null> {
 export async function resolveInvite(
   id: string, state: "accepted" | "declined" | "revoked", by: string,
 ): Promise<WorkspaceInvite | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE gw_workspace_invite SET state=$2, resolved_at=now(), resolved_by=$3
       WHERE id=$1 AND state='pending' RETURNING ${INVITE_COLS}`,
     [id, state, by]);
@@ -429,7 +430,7 @@ export async function resolveInvite(
 
 /** 워크스페이스가 보관되면 그 보류 초대는 갈 곳이 없다 — 함께 거둔다. */
 export async function revokeInvitesForWorkspace(workspaceId: string, by: string): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE gw_workspace_invite SET state='revoked', resolved_at=now(), resolved_by=$2
       WHERE workspace_id=$1 AND state='pending'`, [workspaceId, by]);
   return r.rowCount ?? 0;
@@ -449,7 +450,7 @@ const sessionWsCache = new Map<string, { ws: RegistryWorkspace | null; at: numbe
 const SESSION_TTL_MS = 15_000;
 
 export async function setSessionWorkspace(sessionId: string, workspaceId: string): Promise<void> {
-  await itemsPool.query(
+  await dataStores.runtime(itemsPool).query(
     `INSERT INTO gw_session_map(session_id, workspace_id) VALUES($1,$2)
      ON CONFLICT (session_id) DO UPDATE SET workspace_id=EXCLUDED.workspace_id`,
     [sessionId, workspaceId]);
@@ -457,7 +458,7 @@ export async function setSessionWorkspace(sessionId: string, workspaceId: string
 }
 
 export async function clearSessionWorkspace(sessionId: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM gw_session_map WHERE session_id=$1`, [sessionId]);
+  await dataStores.runtime(itemsPool).query(`DELETE FROM gw_session_map WHERE session_id=$1`, [sessionId]);
   sessionWsCache.delete(sessionId);
 }
 

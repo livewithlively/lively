@@ -41,6 +41,17 @@ test("★ 그 컴퓨터에 키 하나를 보낸다. 멈춤과 거부는 Esc, 승
   const x = await pc({ ok: true }); assert.equal(await x.press(), "Escape"); assert.equal(await x.press("kim", "deny"), "Escape"); assert.equal(await x.press("kim", "approve"), "Enter");
   assert.deepEqual(x.steps(), [{ step: "press", id: x.id, key: "Escape" }, { step: "press", id: x.id, key: "Escape" }, { step: "press", id: x.id, key: "Enter" }]);
 });
+// #6933. 하네스는 사람이 멈춘 것을 알려 오지 않는다. 거부도 Esc 한 번으로 그 턴을 멈추므로 멈춤과 같이 확인해야 요청이 «실행 중»으로 남지 않는다.
+test("★ 멈춤과 거부 뒤에는 그 요청이 정말 멈췄는지 확인한다. 승인 뒤에는 확인하지 않는다", async () => {
+  const was = pool.query, looked: unknown[] = [];
+  pool.query = (sql, args) => { if (sql.includes("FROM session_run r")) looked.push(args?.[0]); return was(sql, args); };
+  try {
+    const [yes, no, stop] = [await pc({ ok: true }), await pc({ ok: true }), await pc({ ok: true })];
+    await yes.press("kim", "approve"); await no.press("kim", "deny"); await stop.press();
+    for (let i = 0; looked.length < 2 && i < 200; i++) await pause(10);
+    assert.deepEqual(looked, [no.id, stop.id]);
+  } finally { pool.query = was; }
+});
 test("★ 들어갈 수 없는 사람의 키는 그 컴퓨터에 닿지 않는다", async () => { const x = await pc({ ok: true }); assert.equal((await x.press("lee") as unknown[])[0], 403); assert.deepEqual(x.steps(), []); });
 test("★ 이 걸음을 모르는 옛 판이면 누르지 못했다고 하고 터미널을 안내한다", async () => {
   const old = await pc({ ok: false, unsupported: true, reason: "모르는 걸음: press" }), older = await pc({ ok: true }, { caps: ["list", "gone"] });

@@ -1,7 +1,7 @@
 // 에이전트가 자기 업무를 직접 관리한다. 정기 실행의 토큰으로 실제 요청 경계를 지난다.
 import { D, policyWorld } from "./test-world.mjs";
 
-await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, sql, token, record, attempt }) => {
+await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, sql, token, record, attempt, mintToken, rest, scopes }) => {
   const key = "writer", audience = { scope: "group", placeKey: "lively:work:writer", memberId: null, hasExternal: false };
   const first = { key: "audit", title: "기록 검토", task_md: "미완료 항목 점검", enabled: true, cron: "0 8 * * 1" };
   const profile = { key, name: "기록 담당", sponsor_member: "sp", charter_md: "기록 검토", routines: [first] };
@@ -18,6 +18,8 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   const change = { agent: key, duty: "news", reason: "새 소식도 정리한다", patch: { title: "새 소식", task_md: "팀의 새 소식을 모아 정리한다", cron: "0 9 * * 2", enabled: true } };
   const start = await list(), initial = await jobs();
   chk("설정 조회는 판과 자기 업무를 보여 준다", !!start?.revision && start?.duties?.[0]?.key === "audit");
+  chk("예약이 있는 업무는 다음 시각을 함께 보여 준다", Date.parse(start?.schedule?.audit?.next_at) > Date.now()
+    && start.schedule.audit.last_at === null && start.schedule.audit.stopped === false, JSON.stringify(start?.schedule));
   const checkApply = (name, ctx) => attempt(() => inW(W1, () =>
     record.call(name, ctx, { ...change, revision: beforeRev, apply: true })));
   const beforeRev = (await list()).revision;
@@ -123,6 +125,8 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   // 업무를 보관하거나 예약을 떼어 자동 정지 상태까지 지우지 않는다.
   const audit="agent:writer:audit";
   await sql(W1,"UPDATE org_cron SET enabled=false,fail_streak=5,auto_disabled_at=now() WHERE id=$1",[audit]);
+  const halted=(await list()).schedule?.audit;
+  chk("연속 실패로 멈춘 예약은 다음 시각 없이 멈췄다고 보여 준다",halted?.stopped===true && halted.next_at===null,JSON.stringify(halted));
   const hold=await set({cron:""},{duty:"audit",revision:(await list()).revision});
   const blocked=await sql(W1,"SELECT enabled,auto_disabled_at IS NOT NULL AS stopped FROM org_cron WHERE id=$1",[audit]);
   chk("실패로 멈춘 예약을 떼었다 붙여 다시 켤 때는 담당자의 확인을 기다린다",
@@ -165,5 +169,36 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
     const repaired=await define(W1,{key:legacy,stage:"working",routines:[{...routine,execution:{readOnly:true}}]});
     chk("기존 조합을 끌 수 있고, 다시 켜려면 충돌을 해소해야 한다",
       broken.code==="invalid" && /읽기 전용/.test(broken.msg) && repaired.status==="applied",[broken,repaired.status]);
+  }
+  {
+    const who="sp", id="other", path="/api/ui/record/agents/"+id;
+    const member=await inW(W1,()=>mintToken({ userId:who,memberId:who,scopes,label:"device-cli" },"pgt"));
+    const current=async()=> (await rest(member.token,"GET",path+"/duties")).json;
+    const changeBy=async(person,patch,opts={})=> {
+      const revision=(await current())?.revision;
+      return attempt(()=>inW(W1,()=>record.call("agent_duty_set",
+        {surface:"web",member:person,asker:person,admin:person==="boss"},
+        {agent:id,duty:first.key,reason:"예약 요청 확인",apply:true,revision,patch,...opts})));
+    };
+    const preview=await rest(member.token,"POST",path+"/duty/preview",{duty:first.key,patch:{asked_by:"me"}});
+    const foreign=await rest(member.token,"POST",path+"/duty/preview",{duty:first.key,patch:{asked_by:"boss"}});
+    const spoof=await callIt(credential,"agent_duty_preview",{agent:key,duty:first.key,patch:{asked_by:"me"}});
+    chk("화면과 도구가 확인한 본인만 예약의 요청 계정을 지정한다",preview.status===200 &&
+      preview.json?.after?.asked_by===who && foreign.status>=400 && !spoof.ok && !(await current())?.duties?.[0]?.asked_by,
+      [preview.status,foreign.status,spoof.ok]);
+    const start=await changeBy(who,{asked_by:"me"});
+    const own=(await current())?.duties?.[0]?.asked_by;
+    const clear=await changeBy("boss",{asked_by:null});
+    const reset=(await current())?.duties?.[0]?.asked_by;
+    chk("권한 있는 관리자도 다른 계정을 대입하지 않고 요청 계정을 해제할 수 있다",
+      start.out?.status==="applied" && own===who && clear.out?.status==="applied" && !reset,
+      [start.code,start.out?.status,own,clear.code,clear.out?.status,reset]);
+    const undo=await changeBy("boss",undefined,{undo:clear.out?.change_request_id});
+    chk("이전 변경을 되돌려도 타인의 예약 계정은 되살리지 않는다",
+      undo.out?.status==="unchanged" && !(await current())?.duties?.[0]?.asked_by,[undo.code,undo.out?.status]);
+    const selectAgain=await changeBy(who,{asked_by:"me"});
+    const restore=await changeBy(who,undefined,{undo:selectAgain.out?.change_request_id});
+    chk("계정 지정을 되돌리면 요청자가 비어 있던 상태로 돌아간다",
+      restore.out?.status==="applied" && !(await current())?.duties?.[0]?.asked_by,[restore.code,restore.out?.status]);
   }
 });

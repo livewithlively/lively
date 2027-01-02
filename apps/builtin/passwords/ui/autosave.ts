@@ -6,7 +6,7 @@
 //   3) (#6211) 이 컴퓨터에 저장해 둔 로그인이 서버 목록에 없으면(컴퓨터가 연결 전이라 올리기가 막혔던 것) 컴퓨터를 연결하고 올린다 —
 //      앱을 켤 때 한 번 · 저장한 메타 올리기가 막힐 때. 종전엔 막힌 것을 조용히 삼켜, 그 컴퓨터에만 로그인이 있고 목록은 0개였다(sync.ts 머리말).
 import { toast } from '@lively/ui';
-import { currentWorkspace, featureOn, state } from '@lively/shell';
+import { currentWorkspace, featureOn, productOn, state } from '@lively/shell';
 import { registerLocalMeta, vaultBridge } from './api.js';
 import { syncVaultMail } from './pair.js';
 import { autosaveContext, type MeLike } from './context.js';
@@ -25,7 +25,7 @@ export function startVaultAutosave(): void {
     void registerLocalMeta(p.meta, p.sig).then(() => announceChanged()).catch(() => { void listThisComputer(p.meta.member, true); });
   });
   const sync = (): void => {
-    const c = autosaveContext(state.me as MeLike | null, featureOn('vault'), currentWorkspace());
+    const c = autosaveContext(state.me as MeLike | null, featureOn('vault') && productOn(state.me, 'passwords'), currentWorkspace());
     const key = c.on ? `${c.member}|${c.ws}` : 'off';
     if (key === lastKey) return;
     lastKey = key;
@@ -75,7 +75,7 @@ function startMailLoop(): void {
     if (mailBusy) return;   // 창에 돌아온 것(focus)과 시간이 겹치면 한 번만 — 타이머가 둘로 갈라지지 않게
     mailBusy = true;
     window.clearTimeout(mailTimer);
-    const c = autosaveContext(state.me as MeLike | null, featureOn('vault'), currentWorkspace());
+    const c = autosaveContext(state.me as MeLike | null, featureOn('vault') && productOn(state.me, 'passwords'), currentWorkspace());
     let wait = MAIL_EVERY_MS;
     if (!c.on) wait = MAIL_IDLE_MS;
     else {

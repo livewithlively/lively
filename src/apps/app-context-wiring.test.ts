@@ -76,7 +76,7 @@ t("C6 범위를 못 지키는 도구 목록 — 실제 도구를 가리키고 ·
     "org_distill_duty_preview", "org_distill_duty_category_preview", "org_distill_duty_tune", "org_distill_duty_list",
     "org_manager_findings", "org_manager_finding_report", "org_manager_finding_resolve", "org_manager_findings_apply", "org_classifier_list",
     "org_token_mint_self", "org_token_mint", "device_approve", "app_server_token_mint", "broker_run", "delegate_run", "delegate_logs", "delegate_status",
-    "cron_set", "cron_run_now", "cron_list", "me_liv_open", "project_chat_turn", "project_chat_get",
+    "cron_set", "cron_run_now", "cron_list", "me_liv_open",
     "collect_claude_run", "collect_claude_run_get", "collect_unit_listing", "org_collector_preview", "org_connector_run_log", "org_slack_collect_set", "org_slack_disconnect", "org_google_collect",
     "me_welcome_apply", "me_welcome_progress", "me_liv_session"];   // (#6237) 분석 문(me_welcome_analyze · _read)은 걷었다 — 남은 처음 설정 문
   for (const name of mustDeny) {
@@ -98,7 +98,7 @@ t("C7 실행 모듈을 직접 불러오는 능력 파일 — 그 파일의 도�
   const files = walk(new URL("../../src/capabilities/", import.meta.url)).filter((f) => SPAWN_IMPORT.test(readFileSync(f, "utf8")));
   const tools = files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(TOOL_NAME)].map((m) => ({ f: f.replace(/^.*\/src\//, ""), name: m[1] })));
   //  배선 — 지금 아는 실행 입구가 이 센서스에 든다(정규식이 조용히 아무것도 못 잡으면 시험이 헛돈다)
-  for (const name of ["delegate_run", "project_chat_turn", "me_liv_open", "collect_claude_run"]) {   // (#6237) me_welcome_analyze 는 걷었다
+  for (const name of ["delegate_run", "me_liv_open", "collect_claude_run"]) {   // (#6237) me_welcome_analyze 는 걷었다
     assert.ok(tools.some((x) => x.name === name), `센서스가 실행 입구를 못 봤다: ${name} (파일 ${files.length}개)`);
   }
   const open = tools.filter((x) => appContextUnsafeWhy(x.name) === null);

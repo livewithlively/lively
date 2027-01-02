@@ -3,13 +3,18 @@
 //  중앙화한다(드리프트 방지 — entity 만 호출자가 지정). org/store 의 사람-쓰기 audit(tokenHashPrefix/req_ip)은
 //  컬럼 셋이 달라 별도 유지.
 //  (구 src/db/write.ts — 소비자가 전부 v6 스토어라 v6/ 로 이관했다(#1313 R24). src/db/ 는 db_query 방화벽 스택 전용.)
+import { dataStores, registeredTable } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { one } from "../db/client.js";
 import type pg from "pg";
 
 // 쓰기 호출 맥락 — actor(누가)·source(어느 채널). v6 스토어 공통(구 5곳 중복 정의 통합).
 //  reason = 이 쓰기를 한 까닭(사람이 읽는 한 줄). 감사에는 싣지 않고, 외부 PM 으로 닫힘을 내보낼 때 코멘트 근거로 쓴다.
-export type WriteCtx = { actor?: string | null; source?: string; reason?: string | null };
+export type WriteCtx = {
+  actor?: string | null; source?: string; reason?: string | null;
+  /** 서버가 확인한 원인만 전달한다. 감사 원문과 사건 입력에는 사용자 자격을 직렬화하지 않는다. */
+  origin?: { user?: import("../context.js").LivelyUser; runId?: string; jobId?: number; scheduled?: boolean };
+};
 
 // 삭제 스냅샷(org_content_audit before)으로부터 행 재적재 — knowledge/category/project 복원 공통 골격.
 //  keyCol 로 존재검사(이미 있으면 거부=복원 대상 아님), cols 순서로 placeholder INSERT, RETURNING 으로 after 반환.
@@ -28,7 +33,7 @@ export async function restoreSnapshot<T>(
   const colList = cols.split(",").map((c) => c.trim()).filter((c) => c in before);
   const placeholders = colList.map((_, i) => `$${i + 1}`).join(", ");
   const values = colList.map((c) => before[c] ?? null);
-  return one(db,
+  return one(registeredTable(db,table,["knowledge","category","project","source","team"]),
     `INSERT INTO ${table}(${colList.join(", ")}) VALUES(${placeholders}) RETURNING ${cols}`, values) as Promise<T>;
 }
 
@@ -55,13 +60,22 @@ export async function auditOrgContent(
   entity: string, entityKey: string, op: string, before: unknown, after: unknown,
   ctx?: WriteCtx, channelOverride?: string, db: Pick<pg.PoolClient, "query"> = itemsPool,
 ): Promise<void> {
+  await insertContentAudit(entity,entityKey,op,before,after,ctx,channelOverride,db);
+}
+
+// 복원 자료는 이 트랜잭션에서 만든 정확한 감사 번호를 참조한다. 같은 시간·같은 이름의 다른 삭제와 섞이지 않는다.
+export async function insertContentAudit(
+  entity: string, entityKey: string, op: string, before: unknown, after: unknown,
+  ctx: WriteCtx | undefined, channelOverride: string | undefined, db: Pick<pg.PoolClient,"query">,
+): Promise<string> {
   const source = ctx?.source ?? null;
   const channel = normalizeAuditChannel(channelOverride ?? source);
-  await db.query(
+  const saved = await dataStores.auth(db).query(
     `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, channel, actor_kind)
-     VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9)`,
+     VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9) RETURNING id::text`,
     [entity, entityKey, op,
      before == null ? null : JSON.stringify(before),
      after == null ? null : JSON.stringify(after),
      ctx?.actor ?? null, source, channel, actorKindOf(source)]);
+  return saved.rows[0]?.id;
 }

@@ -4,6 +4,7 @@
 //  사무실 맥에서 끈 것이 노트북에선 그대로 뜬다 — 사람은 "껐는데 뜬다"로 읽는다. 읽음 상태를 사람 단위로
 //  옮긴 것과 같은 이유다(#1571: "읽음은 사람 단위 사실이지 기기 단위가 아니다").
 //  설정하는 자리도 웹 [내 정보 ▸ 알림] 한 곳이고, 앱은 이 값을 **읽기만** 한다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
 import { normalizeAppMutes } from "../apps/notify-policy.js";   // #4769 앱마다 끈 알림
 
@@ -48,7 +49,7 @@ export async function setNotifyPrefs(memberId: string, patch: NotifyPrefsPatch):
   const cur = await getNotifyPrefs(me);
   //  #4769 apps 도 부분 갱신 — 보낸 앱만 바뀐다. true 를 보내면 그 앱의 끔이 풀린다(normalize 가 true 를 지운다).
   const next = normalize({ ...cur, ...patch, apps: { ...cur.apps, ...(patch.apps || {}) } });
-  await q(itemsPool,
+  await q(dataStores.notifications(itemsPool),
     `INSERT INTO member_notify_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
     [me, JSON.stringify(next)]);

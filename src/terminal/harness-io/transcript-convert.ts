@@ -21,6 +21,7 @@
 //   줄인 것은 어디서 다시 읽는지(원본 파일 경로)를 마지막 안내에 적는다.
 import crypto from "node:crypto";
 import type { ChatLine } from "./chat-line.js";
+import { INJECTED_RE } from "../terminal-transcript.js";
 
 /** 이 하네스의 형식으로 **쓸 수** 있다(실측한 것만). */
 export const CONVERT_TARGETS: readonly string[] = ["claude", "codex"];
@@ -93,31 +94,45 @@ function capInput(input: unknown, max: number): unknown {
  *  버리는 것: 주입(isMeta) · 곁가지(isSidechain) · 하네스가 만든 압축 요약(원문이 앞에 그대로 있다) · 생각 ·
  *   «한도에 닿았습니다» 같은 하네스의 오류 줄(isApiErrorMessage — 새 AI 가 제 한도로 읽는다).
  */
-export function collectItems(lines: readonly ChatLine[]): ConvertItem[] {
+export function collectItems(lines: readonly ChatLine[], agentChange = false): ConvertItem[] {
   const out: ConvertItem[] = [];
-  const say = (k: "user" | "ai", ts: string, text: string): void => { if (text.trim()) out.push({ k, ts, text: clipMiddle(text.trim(), CAP[k]) }); };
+  const say = (k: "user" | "ai", ts: string, text: string): void => {
+    const value = text.trim();
+    if (!value) return;
+    // 담당이 바뀌면 대화창에서 숨기는 자동 지시·알림과 하네스가 사용자 줄에 쓴 지시를 넘기지 않는다.
+    if (agentChange && k === "user" && (INJECTED_RE.test(value) ||
+      /^(#\s*AGENTS\.md instructions\b|<(?:environment_context|recommended_plugins|permissions instructions|skills_instructions)>)/i.test(value))) return;
+    // 담당 변경은 화면의 문답을 옮긴다. 도구·내부 기록은 제외하고 각 발화는 그대로 둔다.
+    out.push({ k, ts, text: agentChange ? value : clipMiddle(value, CAP[k]) });
+  };
   for (const line of lines) {
     const o = line as any;
     if (!o || typeof o !== "object" || o.isSidechain === true || o.isMeta === true || o.isCompactSummary === true) continue;
     const ts = String(o.timestamp || "");
+    if (agentChange && (o.type === "user" || o.type === "attachment") &&
+        (o.origin?.kind && o.origin.kind !== "human" || o.turnOrigin && o.turnOrigin !== "human" ||
+         o.promptSource === "system" || o.attachment?.origin?.kind && o.attachment.origin.kind !== "human")) continue;
     if (o.type === "attachment") {                                  // claude — 일하는 중에 사람이 친 말은 이 줄로만 남는다(chat-line thinQueued)
       const a = o.attachment;
       if (a?.type === "queued_command" && a.isMeta !== true && (a.commandMode === undefined || a.commandMode === "prompt")) say("user", ts, humanText(textOf(a.prompt)));
       continue;
     }
+    if (agentChange && o.message?.role && o.message.role !== o.type) continue;
     const content = o.message?.content;
     if (o.type === "user") {
       if (typeof content === "string") { say("user", ts, humanText(content)); continue; }
       if (!Array.isArray(content)) continue;
       for (const b of content) {
-        if (b?.type !== "tool_result") continue;
+        if (agentChange || b?.type !== "tool_result") continue;
         out.push({ k: "result", ts, id: String(b.tool_use_id ?? ""), text: clipMiddle(textOf(b.content), CAP.result), error: b.is_error === true });
       }
       say("user", ts, humanText(textOf(content.filter((b: any) => b?.type !== "tool_result"))));
-    } else if (o.type === "assistant" && o.isApiErrorMessage !== true && Array.isArray(content)) {
+    } else if (o.type === "assistant" && o.isApiErrorMessage !== true) {
+      if (typeof content === "string") { say("ai", ts, content); continue; }
+      if (!Array.isArray(content)) continue;
       for (const b of content) {
         if (b?.type === "text") say("ai", ts, String(b.text ?? ""));
-        else if (b?.type === "tool_use") out.push({ k: "call", ts, id: String(b.id ?? ""), name: String(b.name || "tool"), input: capInput(b.input ?? {}, CAP.input) });
+        else if (!agentChange && b?.type === "tool_use") out.push({ k: "call", ts, id: String(b.id ?? ""), name: String(b.name || "tool"), input: capInput(b.input ?? {}, CAP.input) });
       }
     }
   }
@@ -320,7 +335,7 @@ export function toClaudeTranscript(items: readonly ConvertItem[], o: WriteOpts):
       push("user", it.ts, { role: "user", content: [{ type: "tool_result", tool_use_id: idOf(it.id), content, ...(it.error ? { is_error: true } : {}) }] });
     }
   }
-  push("user", (o.now ?? new Date()).toISOString(), { role: "user", content: o.note }, { isMeta: true });
+  if (o.note) push("user", (o.now ?? new Date()).toISOString(), { role: "user", content: o.note }, { isMeta: true });
   return out.map((l) => JSON.stringify(l)).join("\n") + "\n";
 }
 
@@ -373,7 +388,7 @@ export function toCodexRollout(items: readonly ConvertItem[], o: WriteOpts): str
     }
     last = ts;
   }
-  line(born, "response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: o.note }] });
+  if (o.note) line(born, "response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: o.note }] });
   const usage = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: tokens };
   line(born, "event_msg", { type: "token_count", info: { total_token_usage: usage, last_token_usage: usage, model_context_window: null }, rate_limits: null });
   end();
@@ -386,16 +401,19 @@ export interface Converted { convId: string; body: string; report: FitReport; it
 
 /** 모은 항목 → 옮겨 갈 하네스의 대화 파일. 옮길 말이 한마디도 없으면 null(빈 대화를 «이어졌다» 고 말하지 않게 부르는 쪽이 멈춘다). */
 export function convertItems(raw: readonly ConvertItem[], o: {
-  to: string; fromLabel: string; toLabel: string; cwd: string; sourceFile?: string | null; earlierFiles?: readonly string[]; skippedBytes?: number; budget?: number; now?: Date; convId?: string;
+  to: string; fromLabel: string; toLabel: string; cwd: string; agentChange?: boolean; sourceFile?: string | null; earlierFiles?: readonly string[]; skippedBytes?: number; budget?: number; now?: Date; convId?: string;
 }): Converted | null {
   if (!canConvertTo(o.to)) throw new Error(`대화 기록을 ${o.to} 형식으로 쓸 수 없습니다`);
-  const paired = pairItems(raw);
-  const fit = fitItems(paired.items, o.budget);
+  // 새 담당은 대화창에 보이던 문답만 이어받는다. 같은 담당의 하네스 전환에서는 기존 도구 기록을 보존한다.
+  const paired = pairItems(o.agentChange ? raw.filter(it => it.k === "user" || it.k === "ai") : raw);
+  // 새 담당의 대화 파일은 화면에서도 과거 문답을 대신한다. 실행 도구 전환용 축약을 적용하지 않는다.
+  if (o.agentChange && o.skippedBytes) throw new Error("대화 일부만 읽어 담당을 변경할 수 없습니다.");
+  const fit = fitItems(paired.items, o.agentChange ? Infinity : o.budget);
   const says = fit.items.filter((x) => x.k === "user" || x.k === "ai").length;
   if (!says) return null;
   const lastUser = paired.items.reduce((a, it, i) => (it.k === "user" ? i : a), -1);
   const unanswered = lastUser >= 0 && !paired.items.slice(lastUser + 1).some((it) => it.k === "ai");
-  const note = convertNote({ fromLabel: o.fromLabel, toLabel: o.toLabel, sourceFile: o.sourceFile, earlierFiles: o.earlierFiles, skippedBytes: o.skippedBytes, report: fit.report, openCalls: paired.openCalls, unanswered });
+  const note = o.agentChange ? "" : convertNote({ fromLabel: o.fromLabel, toLabel: o.toLabel, sourceFile: o.sourceFile, earlierFiles: o.earlierFiles, skippedBytes: o.skippedBytes, report: fit.report, openCalls: paired.openCalls, unanswered });
   const convId = o.convId ?? (o.to === "codex" ? uuidV7(o.now?.getTime()) : crypto.randomUUID());
   const w: WriteOpts = { convId, cwd: o.cwd, note, now: o.now };
   return { convId, body: o.to === "codex" ? toCodexRollout(fit.items, w) : toClaudeTranscript(fit.items, w), report: fit.report, items: fit.items.length, says, openCalls: paired.openCalls, unanswered };

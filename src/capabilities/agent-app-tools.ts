@@ -13,7 +13,8 @@ const path="/api/ui/record/agents/:agent/app-tools";
 const target={agent:z.string().trim().min(1).max(40)};
 const stamp=z.string().regex(/^[a-f0-9]{24}$/);
 const edit={...target,revision:stamp,release:stamp,app:z.string().trim().min(1).max(100),allow:z.boolean(),
-  reason:z.string().trim().min(1).max(500).refine(s=>!s.includes("\0"))};
+  tools:z.array(z.string().min(1).max(128)).max(2048).optional(),assets:z.array(z.string().min(1).max(256)).max(512).optional(),
+  inherit:z.boolean().optional(),reason:z.string().trim().min(1).max(500).refine(s=>!s.includes("\0"))};
 function parse<T extends z.ZodRawShape>(shape:T,raw:unknown) {
   const value=z.object(shape).strict().safeParse(raw);
   if(!value.success) throw new HttpError(400,"에이전트와 앱, 변경할 권한을 확인해 주세요.");

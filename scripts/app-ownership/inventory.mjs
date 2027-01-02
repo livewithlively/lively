@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appWrites, checkOwners, indexTargets, risks } from "./ownership.mjs";
+import { appWrites, checkOwners, indexTargets, nativeWrites, risks } from "./ownership.mjs";
 import { scanSource } from "./scan.mjs";
 
 const read = path => readFileSync(path, "utf8");
@@ -19,7 +19,10 @@ export function walk(root, dir, visit) {
 }
 
 export function collect(root, cloud = null) {
-  const features = [], sql = [], schedules = [], unresolved = [], apps = [];
+  const features = [], sql = [], schedules = [], unresolved = [], apps = [], mutations = [];
+  const stores = new Map([...read(join(root, "src/db/data-stores.ts")).matchAll(/(\w+):\s*store\("([^"]+)"\)/g)]
+    .map(m => [m[1], m[2]]));
+  if (!stores.size) throw new Error("표별 저장소 등록을 찾지 못했습니다.");
   const registry = json(join(root, "src/capabilities/surface-snapshot.json"));
   const routes = [...read(join(root, "web/v2/apps.ts")).matchAll(/^\s*\{\s*key:\s*'[^']+',.*?\broute:\s*'([^']+)'/gm)].map(m => m[1]);
   if (read(join(root, "web/v2/main.ts")).includes("'home'")) routes.push("home");
@@ -27,7 +30,8 @@ export function collect(root, cloud = null) {
     if (!app.isDirectory() || app.name === "node_modules") continue;
     const file = "apps/builtin/" + app.name + "/lively-app.json";
     const data = json(join(root, file));
-    const route = data.system?.route?.split("/")[1] ?? data.system?.renderer;
+    const parts = data.system?.route?.split("/");
+    const route = (parts?.[1] === "app" ? parts[2] : parts?.[1]) ?? data.system?.renderer;
     if (route) routes.push(route);
     apps.push({ id: data.id, version: data.version, route: data.system?.route, file });
     for (const table of data.data?.tables ?? []) {
@@ -37,7 +41,7 @@ export function collect(root, cloud = null) {
     for (const tool of data.mcp_tools ?? []) features.push({ file, name: tool.name, extra: true });
   }
   function scan(file, text) {
-    const found = scanSource(file, text);
+    const found = scanSource(file, text, file.startsWith("src/") ? row => mutations.push(row) : undefined);
     for (const row of found.features) features.push({ file, ...row, extra: extraProvider.test(file) });
     for (const row of found.sql) sql.push({ file, ...row });
     for (const row of found.schedules) schedules.push({ file, ...row });
@@ -46,7 +50,7 @@ export function collect(root, cloud = null) {
   walk(root, "src", scan);
   walk(root, "apps/builtin", scan);
   if (cloud) walk(cloud, "control/src", scan);
-  return { registry, features, sql, schedules, unresolved, apps, routes: [...new Set(routes)].sort() };
+  return { registry, features, sql, schedules, unresolved, apps, stores, mutations, routes: [...new Set(routes)].sort() };
 }
 
 export function report(owners, input, managed) {
@@ -56,7 +60,7 @@ export function report(owners, input, managed) {
   const names = new Set([...surface.keys(), ...features.filter(row => row.extra).map(row => row.name)]);
   const appKeys = apps.map(app => app.id);
   const index = indexTargets(owners);
-  const issues = [];
+  const issues = nativeWrites(owners, input.stores, input.mutations ?? []);
   // 폴더는 직접 쓰기 검사, manifest의 id는 앱 설치에 쓰인다. 두 이름이 같아야 담당이 일치한다.
   const seen = new Set();
   for (const app of apps) {

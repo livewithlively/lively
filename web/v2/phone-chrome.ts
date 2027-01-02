@@ -3,6 +3,7 @@ import { phoneDocumentId, phoneNative, phoneSearchState } from './phone-native.j
 import type { icon } from './icons.js';
 import type { DockPage } from './phone-dock.js';
 import { closeCtxMenu, ctxSheetScrim } from './ctx-menu.js';
+import { docFullPane } from './doc-full.js';
 
 type Controls = { workspace: HTMLElement; profile: HTMLElement; menu: HTMLElement; apps: HTMLElement; aside: HTMLElement };
 function hex(value: string, fallback: string): string {
@@ -54,7 +55,9 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     //  태블릿 배치로 선 폭(펼친 화면을 세로로 쥐었을 때)에서는 터미널도 시계 아래에서 시작한다 — 그 배치의 머리줄은 시계 자리를 비우지 않는다.
     const terminal = shown && !!root.querySelector('.v2-tabpane:not([hidden]) .sc-wrap.sc-mode-term');
     const page = shown && !side ? [...document.querySelectorAll<HTMLElement>(FULLPAGE)].filter(onScreen).pop() || null : null;
-    covered = !!page;
+    //  문서만 크게 보기(#7089) — 상단 바와 탭 막대를 함께 걷는다. 옆 열에 선 막대도 걷는다: 사람이 막대까지 치우고 문서만 보겠다고 누른 것이다.
+    const doc = shown ? docFullPane() : null, fullDoc = doc && onScreen(doc) ? doc : null;
+    covered = !!page || !!fullDoc;
     const headerVisible = !suspended && shown && (side || !terminal) && !covered && root.isConnected;
     // Toggle in the same task as the page change: waiting for the next ACK painted the web header for a few frames.
     wantsHeader = headerVisible;
@@ -65,7 +68,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     const dialog = [...document.querySelectorAll<HTMLElement>(DIALOGS)].filter(onScreen).pop() || null;
     const r = dock.getBoundingClientRect();
     // A rising sheet does not cover the dock on its first frame, so hit-testing alone would miss it.
-    const dockWanted = !suspended && !sheet && (side ? shown && root.isConnected : phone.matches && r.width > 0 && r.height > 0);
+    const dockWanted = !suspended && !sheet && !fullDoc && (side ? shown && root.isConnected : phone.matches && r.width > 0 && r.height > 0);
     const dockVisible = dockWanted && (side || buttons.every((button) => {
       const b = button.getBoundingClientRect(); const top = document.elementFromPoint(b.x + b.width / 2, r.y + r.height / 2);
       // No element at all: the dock is outside the viewport while the web view is being resized. Keep the last answer.
@@ -85,7 +88,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
       dim: headerVisible ? dimOf(dialog || menuScrim) : null,
       header: {
         //  앱은 이 색으로 시계 줄까지 칠한다 — 화면을 통째로 바꿨으면 그 화면의 바탕을 잇는다.
-        background: hex(page ? getComputedStyle(page).backgroundColor : style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#0B7F6D' : '#D0F5EB'),
+        background: hex(page || fullDoc ? getComputedStyle((page || fullDoc)!).backgroundColor : style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#0B7F6D' : '#D0F5EB'),
         workspace: { name: controls.workspace.querySelector('.v2-mws-name')?.textContent || '워크스페이스', face: face(controls.workspace.querySelector<HTMLElement>('.v2-mws-face')) },
         profile: { name: controls.profile.getAttribute('aria-label') || '내 프로필', face: face(controls.profile.querySelector<HTMLElement>('.pava')),
           ...(menu ? { menu: { title: menu.title, subtitle: menu.subtitle, items: menu.items.map(({ action, title, symbol }) => ({ action, title, symbol })) } } : {}) },

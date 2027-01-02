@@ -106,7 +106,9 @@ test("W5 링크 착지 화면 — 못 찾으면 옛 링크 풀기를 물어 새 
 test("W6 새 표 — 스키마 체인에 등록(소스 표 뒤) · db_query 로는 못 읽는다(잠긴 폴더 안 이름이 남는다)", () => {
   const schema = read("src/v6/schema.ts");
   const fn = schema.slice(schema.indexOf("export async function initV6Schema"));
-  const chain = [...fn.matchAll(/await (initV6\w+)\(pool\)/g)].map((m) => m[1]);
+  const chain = [...fn.matchAll(/await (initV6\w+)\(schemaClient\("v6\/[\w-]+",\s*itemsPool\)\)/g)].map((m) => m[1]);
+  assert.ok(chain.includes("initV6GraphSource"));
+  assert.match(fn, /initV6FileMove\(schemaClient\("v6\/file-move",\s*itemsPool\)\)/);
   assert.ok(chain.includes("initV6FileMove"), "스키마 체인에 없다 — 새 표가 안 생긴다");
   assert.ok(chain.indexOf("initV6FileMove") > chain.indexOf("initV6GraphSource"), "신규 조각은 기존 조각 뒤(순서 규약)");
   assert.equal(isSystemDeniedTable("file_move"), true);

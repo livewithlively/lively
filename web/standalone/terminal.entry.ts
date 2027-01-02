@@ -3,5 +3,5 @@
 import { boot } from './terminal.js';
 import { installPhoneSave } from './phone-save.js';
 
-installPhoneSave();   // #6565 아이폰 앱 — 파일 탐색기의 내려받기를 바깥 화면이 저장한다
+installPhoneSave();   // 휴대폰 앱 — 파일 탐색기의 내려받기를 바깥 화면이 저장한다
 boot();

@@ -10,15 +10,19 @@
 //    행(projRow)이 만든 상태 컨트롤은 이 Map 을 캡처해 두고 나중에 읽는다. `new Map(...)` 으로 갈아끼우면
 //    이미 그려진 행들이 옛 Map 을 계속 보게 돼 리스트 이름·커스텀 상태 어휘가 옛 값으로 굳는다.
 //
-//  web/ 는 브라우저 ESM 이라 그대로 import 하면 core.js 의 문서 리스너가 터진다 → 컴파일 산출물
-//  (public/app/dash/*.js)에서 함수 선언 한 덩어리만 잘라 평가한다(terminal-mouse-stale.test.mjs 와 같은 수법).
+//  브라우저 전용 앱을 직접 불러오지 않고 해당 원본을 컴파일한 결과
+//  (apps/builtin/dashboard/ui/*.ts)에서 함수 선언 한 덩어리만 잘라 평가한다(terminal-mouse-stale.test.mjs 와 같은 수법).
 //  이 두 함수가 '순수하게 ctx 만 만지는' 상태로 남아야 한다는 것도 그래서 여기서 함께 강제된다.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import ts from "typescript";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const compiled = file => ts.transpileModule(readFileSync(join(root, file), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
 
 // 함수 선언 한 덩어리만 추출 — 중괄호 깊이로 끝을 찾는다(정규식으로 끝을 맞추려 들면 본문의 } 를 만나 깨진다).
 function extractFn(src, file, name) {
@@ -36,8 +40,8 @@ let pass = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
 
 // ── ① 필터 칩 노드 identity ──
-const sessFile = "public/app/dash/widget-sessions.js";
-const sessSrc = readFileSync(join(root, sessFile), "utf8");
+const sessFile = "apps/builtin/dashboard/ui/widget-sessions.ts";
+const sessSrc = compiled(sessFile);
 const paintSrc = extractFn(sessSrc, sessFile, "sessPaintFilterChip");
 // 배선 확인 — 추출이 죽어 있으면(빈 함수) 아래 표가 통과하면서 아무것도 안 본다.
 assert.ok(paintSrc.length > 120, "sessPaintFilterChip 추출이 비었습니다 — 관측 장치가 죽은 채 표만 통과하는 걸 막는다");
@@ -91,8 +95,8 @@ assert.equal(ctx.chipsEl.firstChild, chipNode, "되붙일 때도 새 노드가 �
 ok("①-4 재부착 가드는 죽은 코드가 아니다(밀려나면 되붙음)");
 
 // ── ② listById Map 참조 유지 ──
-const projFile = "public/app/dash/widget-projects.js";
-const projSrc = readFileSync(join(root, projFile), "utf8");
+const projFile = "apps/builtin/dashboard/ui/widget-projects.ts";
+const projSrc = compiled(projFile);
 const refillSrc = extractFn(projSrc, projFile, "projRefillListById");
 assert.ok(refillSrc.length > 60, "projRefillListById 추출이 비었습니다");
 assert.doesNotMatch(refillSrc, /new Map/, "listById 를 새로 만들면 이미 그려진 행이 옛 Map 을 계속 본다 — 계약②");

@@ -14,8 +14,9 @@
 //   사람이 고른 폴더는 그 사람의 판단이라 대신 누르지 않는다(대화창의 '확인 대기' 배너가 Enter 를 대신 눌러 준다).
 import { SHELL_CMDS } from "./phase.js";
 import { harnessIo } from "./harness-io/adapter.js";
+import { codexComposerState, codexIo } from "./harness-io/codex.js";
 import { tmux, isTmuxCallCutOff } from "./tmux-exec.js";
-import { sendKeysToSession, SendKeysNotStarted, sendKeyToSession, sendDownToSession, pastesFor, oneLineOf, startsWithKey, type SendKeysOpts } from "./send-keys.js";
+import { sendKeysToSession, SendKeysNotStarted, sendKeyToSession, sendDownToSession, pastesFor, oneLineOf, startsWithKey, codexNotice, type SessionInput, type SendKeysOpts } from "./send-keys.js";
 import { inputHolds, submitGuard, SUBMIT_POLL_MS } from "./submit-check.js";   // #4818 — 넣은 뒤 입력칸에 우리 글이 남았나
 
 export type FirstPromptStep = "wait" | "accept-trust" | "dismiss-update" | "send" | "give-up";
@@ -211,7 +212,7 @@ export interface FirstPromptRuntime {
   peek: (id: string) => Promise<{ pane: string; paneCmd: string }>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
-  /** `opts.paste` — 붙여넣기로 싣는다(#4818 · send-keys 규약 ⑤ — Claude Code 만) */
+  /** 일반 키 입력과 붙여넣기, 코덱스 자동 안내를 구분한다. */
   send: (id: string, text: string, opts?: SendKeysOpts) => Promise<void>;
   trustKeys: TrustKeys;
 }
@@ -349,7 +350,12 @@ export async function injectFirstPromptWithRuntime(
       continue;
     }
     if (step === "send") {
-      try { await runtime.send(id, text, pastesFor(harness) ? { paste: true } : undefined); }
+      const notice = codexNotice(harness, text);
+      if (notice && !codexReady(seen.pane, seen.paneCmd)) {
+        await runtime.sleep(booting ? pollMs : HOLD_POLL_MS);
+        continue;
+      }
+      try { await runtime.send(id, text, notice ? { codexNotice: true } : pastesFor(harness) ? { paste: true } : undefined); }
       catch (e) {
         //  #6728 — 세션 확인에서 멈췄으면 **한 글자도 안 갔다**(SendKeysNotStarted). 다시 화면부터 보고 넣는다. 종전엔 여기서 지시를 버렸다.
         //   글자를 싣다 멈춘 실패는 그대로 던진다 — 다시 치면 두 번 간다.
@@ -360,6 +366,7 @@ export async function injectFirstPromptWithRuntime(
         continue;
       }
       if (harness === "claude") await watchSubmit(id, text, runtime);
+      if (notice) await checkCodexNotice(id, text, runtime);
       return true;
     }
     await runtime.sleep(booting ? pollMs : HOLD_POLL_MS);
@@ -376,6 +383,48 @@ export function claudeInputReady(pane: string): boolean {
   return hold === "empty" || hold === "other";
 }
 
+// #7101. 준비된 입력칸과 과거 대화 모두 ›로 시작할 수 있다. 번호 메뉴와 작업 중 표시는 제외한다.
+function shellForeground(command: string): boolean {
+  const name = command.trim().split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");
+  return SHELL_CMDS.has(name) || /^(cmd|powershell|pwsh)$/.test(name);
+}
+
+function codexReady(pane: string, command: string): boolean {
+  return !shellForeground(command) && codexIo.screen?.(tailOf(pane)) === "ready" && codexComposerState(pane) === "empty";
+}
+
+// 윈도우 코덱스 0.180.0에서 Enter가 줄바꿈이 된 경우만 복구한다.
+// 두 번 모두 현재 입력칸 전체와 끝의 빈 줄이 일치해야 한다. 본문을 다시 넣지는 않는다.
+async function checkCodexNotice(id: string, text: string, runtime: FirstPromptRuntime): Promise<void> {
+  const line = oneLineOf(text);
+  for (let n = 0; n < 2; n++) {
+    await runtime.sleep(SUBMIT_POLL_MS);
+    const seen = await runtime.peek(id).catch(() => null);
+    if (!seen || shellForeground(seen.paneCmd) || !codexNoticeLeft(seen.pane, line)) return;
+  }
+  await runtime.trustKeys.enter(id).catch(() => {});
+}
+
+function codexNoticeLeft(pane: string, line: string): boolean {
+  const rows = pane.split("\n").map(row => row.trimEnd());
+  let start = rows.length - 1;
+  while (start >= 0 && !/^›(?: |$)/.test(rows[start])) start--;
+  const rule = /^─{3,}$/;
+  if (start < 1 || !rule.test(rows[start - 1]) || codexIo.screen?.(rows.slice(Math.max(0, start - 3))) !== "ready") return false;
+  let rest = line;
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) return !rest && rule.test(rows[i + 1] ?? "");
+    if (i !== start && !row.startsWith("  ")) return false;
+    const part = row.slice(2);
+    // 화면 끝에서 사라진 공백 한 칸만 허용한다. 문장 안의 공백을 지워서 비교하지 않는다.
+    if (i !== start && rest.startsWith(" ") && !rest.startsWith(part)) rest = rest.slice(1);
+    if (!part || !rest.startsWith(part)) return false;
+    rest = rest.slice(part.length);
+  }
+  return false;
+}
+
 /** 입력창을 기다리며 들고 있는 지시 — 세션마다 한 줄(먼저 온 말이 먼저 들어간다). */
 const holding = new Map<string, Promise<void>>();
 
@@ -386,21 +435,25 @@ const holding = new Map<string, Promise<void>>();
  *  (실측 2026-12-20, Claude Code 2.1.353: 폴더 신뢰 창에서 글은 사라지고 Enter 가 «No, exit» 을 눌러 세션이 꺼졌다).
  *  · 보이면 종전대로 곧바로 치고 `sent`. 아니면 뒤에서 들고 있다가 보이면 넣고 `held`(부른 쪽을 막지 않는다 — RPC 상한이 짧다).
  *  · 창에는 대신 답하지 않는다 — 사람이 터미널에서 고르면 그 뒤에 들어간다.
- *  · Claude Code 세션(`paste`)만이다 — 다른 하네스는 입력칸 문법을 모른다. 키로 시작하는 글(설정 명령)도 종전대로(확인창은 #4772 가 본다).
- *  · 화면을 못 읽으면 종전대로 친다 — 세션이 없으면 그 실패가 부른 쪽에 그대로 간다.
+ *  · Claude Code와 코덱스 자동 안내에 적용한다. 다른 입력과 설정 명령은 종전대로 보낸다.
+ *  · 코덱스 자동 안내는 입력칸을 읽을 수 없으면 기다린다. Claude Code는 화면을 못 읽으면 종전대로 친다 — 세션이 없으면 그 실패가 부른 쪽에 그대로 간다.
  *    단 **시간 초과로 끊긴** 것이면 안 친다(#6728): 느린 컴퓨터일 뿐이고, 막 되살린 세션이면 입력창 전이라 친 글이 흔적 없이 사라진다. 들고 있는다.
  *  ⚠ 설정 명령은 줄을 서지 않는다 — 들고 있는 말보다 먼저 들어갈 수 있다(종전과 같다).
  *  ⚠ 들고 있는 말은 이 프로세스의 메모리에만 있다 — 그사이 노드 에이전트가 다시 뜨면 잃는다.
  */
 export async function sendWhenInputReady(
-  id: string, text: string, paste: boolean,
+  id: string, text: string, input: SessionInput,
   runtime: FirstPromptRuntime = { peek, sleep, now: Date.now, send: sendKeysToSession, trustKeys: TMUX_TRUST_KEYS },
 ): Promise<"sent" | "held"> {
+  const notice = codexNotice(input, text);
+  const paste = input === "claude";
+  const ready = notice ? codexReady : claudeInputReady;
   const type = async (): Promise<void> => {
-    await runtime.send(id, text, { paste });
-    void guardAfterSend(id, text, paste, runtime);   // #4852 — 넣은 뒤 입력칸을 지킨다(뒤에서)
+    await runtime.send(id, text, notice ? { codexNotice: true } : { paste });
+    if (notice) void checkCodexNotice(id, text, runtime);
+    else void guardAfterSend(id, text, paste, runtime);
   };
-  if (!paste || startsWithKey(text)) { await type(); return "sent"; }
+  if ((!notice && !paste) || startsWithKey(text)) { await type(); return "sent"; }
   const ahead = holding.get(id);
   if (!ahead) {
     const t0 = runtime.now();
@@ -408,14 +461,14 @@ export async function sendWhenInputReady(
     const seen = await runtime.peek(id).catch((e) => { slow = isTmuxCallCutOff(e); return null; });
     slow ||= runtime.now() - t0 > SLOW_PEEK_MS;
     //  보는 사이에 다른 말이 줄을 섰으면 그 뒤에 선다.
-    if (!slow && !holding.has(id) && (!seen || claudeInputReady(seen.pane))) {
+    if (!slow && !holding.has(id) && (seen ? ready(seen.pane, seen.paneCmd) : !notice)) {
       try { await type(); return "sent"; }
       catch (e) { if (!(e instanceof SendKeysNotStarted && isTmuxCallCutOff(e.cause))) throw e; }   // 한 글자도 안 갔고 느렸을 뿐이다 — 들고 있는다
     }
   }
   const mine = (holding.get(id) ?? Promise.resolve()).then(async () => {
     const sends = patience(runtime.now, FIRST_PROMPT_PEEK_GRACE_MS);
-    while (await waitInputReady(id, runtime)) {
+    while (await waitInputReady(id, runtime, ready)) {
       try { await type(); return; }
       catch (e) { if (!(e instanceof SendKeysNotStarted) || sends.miss(e) !== null) throw e; }   // 한 글자도 안 갔다 — 화면부터 다시 본다(#6728)
       await runtime.sleep(HOLD_POLL_MS);
@@ -427,7 +480,7 @@ export async function sendWhenInputReady(
 }
 
 /** 입력창이 **두 번 이어서** 보일 때까지 기다린다(한 번은 창이 뜨기 직전의 화면일 수 있다). 시한이 지나거나 세션이 사라지면 false. */
-async function waitInputReady(id: string, runtime: FirstPromptRuntime): Promise<boolean> {
+async function waitInputReady(id: string, runtime: FirstPromptRuntime, isReady: (pane: string, command: string) => boolean): Promise<boolean> {
   const t0 = runtime.now();
   let ready = 0;
   const peeks = patience(runtime.now, FIRST_PROMPT_PEEK_GRACE_MS);
@@ -436,7 +489,7 @@ async function waitInputReady(id: string, runtime: FirstPromptRuntime): Promise<
     let lost = false;
     const seen = await runtime.peek(id).then((s) => { peeks.ok(); return s; }, (e) => { lost = peeks.miss(e) !== null; return null; });
     if (lost) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — 세션 화면을 읽을 수 없다.`); return false; }
-    ready = seen && claudeInputReady(seen.pane) ? ready + 1 : 0;
+    ready = seen && isReady(seen.pane, seen.paneCmd) ? ready + 1 : 0;
     if (ready >= 2) return true;
     if (now - t0 > FIRST_PROMPT_HOLD_MS) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — ${Math.round(FIRST_PROMPT_HOLD_MS / 60_000)}분 동안 입력창이 안 떴다.`); return false; }
     await runtime.sleep(ready || now - t0 < FIRST_PROMPT_BOOT_MS ? 400 : HOLD_POLL_MS);

@@ -1,5 +1,6 @@
 // 승격 요청 큐 CRUD(#1750) — org_promotion_request 의 순수 DB 층. 실행(원격 발행)은 capability 가 한다(여기선 상태만).
 //  개인 워크스페이스의 사람/AI 가 지식·프로젝트를 연결한 팀으로 올리려 할 때 한 행이 선다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 
 export interface PromotionRow {
@@ -36,7 +37,7 @@ export async function upsertPendingPromotion(p: {
       WHERE member_id=$1 AND link_scope=$2 AND kind=$3 AND target_ref=$4 AND state='pending'`,
     [p.member_id, p.link_scope, p.kind, p.target_ref])).rows[0] as PromotionRow | undefined;
   if (existing) return { row: existing, existed: true };
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `INSERT INTO org_promotion_request(member_id, link_scope, kind, target_ref, title, note, remote_category, requested_by, requested_via, actor_kind)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ${COLS}`,
     [p.member_id, p.link_scope, p.kind, p.target_ref, p.title ?? null, p.note ?? null, p.remote_category ?? null,
@@ -73,7 +74,7 @@ export async function setPromotionState(
   if (state === "done" || state === "failed") sets.push("done_at=now()");
   if (patch?.result !== undefined) { params.push(JSON.stringify(patch.result)); sets.push(`result=$${params.length}::jsonb`); }
   if (patch?.error !== undefined) { params.push(patch.error === null ? null : String(patch.error).slice(0, 1000)); sets.push(`error=$${params.length}`); }
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE org_promotion_request SET ${sets.join(", ")} WHERE id=$1 AND member_id=$2 RETURNING ${COLS}`, params);
   return (r.rows[0] as PromotionRow) ?? null;
 }

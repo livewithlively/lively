@@ -192,6 +192,7 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_agent_run ADD COLUMN IF NOT EXISTS work JSONB`);
   await pool.query(`ALTER TABLE org_agent_run ADD COLUMN IF NOT EXISTS relay JSONB`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_work_idx ON org_agent_run((work->>'agentKey'), id DESC) WHERE work IS NOT NULL`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_task_proof_idx ON org_agent_run((work->'taskProof'->>'id'),ended_at DESC,id DESC) WHERE work ? 'taskProof' AND ended_at IS NOT NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_conv_idx ON org_agent_run(conversation_id, id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_open_idx ON org_agent_run(conversation_id, state) WHERE ended_at IS NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_requester_idx ON org_agent_run(requester_member, id DESC) WHERE requester_member IS NOT NULL`);

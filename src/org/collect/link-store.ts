@@ -26,6 +26,7 @@
 //   · 메일함 글 속 링크는 적지 않는다(알림·바깥 발신자의 링크가 계획 칸을 채우지 않게).
 //   · 링크 주소는 이 표에만 둔다(조회 방화벽 — db/firewall.ts). 밖으로는 그 사람의 앱별 개수만 낸다.
 //  ⚠ 한계(확인 읽기와 같다): 자료가 모이기 **전**의 단위 · 새 노션 페이지 단위는 그 사람 실행의 원문만으로 «확인된 구성원» 이 된다(지킬 자료가 없다).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
@@ -81,7 +82,7 @@ async function purgeOldLinks(nowMs: number): Promise<void> {
   const k = currentTenant()?.id ?? "-";
   if (nowMs - (lastPurge.get(k) ?? 0) < 3600_000) return;
   lastPurge.set(k, nowMs);
-  await itemsPool.query(`DELETE FROM collect_link WHERE last_seen_at < now() - make_interval(days => $1::int)`, [LINK_KEEP_DAYS])
+  await dataStores.brain(itemsPool).query(`DELETE FROM collect_link WHERE last_seen_at < now() - make_interval(days => $1::int)`, [LINK_KEEP_DAYS])
     .catch((e) => logger.warn({ err: (e as Error)?.message }, "[collect-link] 오래된 링크 줄을 못 지웠다 — 다음에 다시"));
 }
 
@@ -108,7 +109,7 @@ export async function recordLinks(member: string, unit: { id: number; app: strin
       const target = readTargets.get(key) ?? (threadKey ? readTargets.get(threadKey) : undefined);
       const triedNow = target == null && (tried.has(key) || (!!threadKey && tried.has(threadKey)));
       const state = linkState(l.app, target != null);
-      await itemsPool.query(
+      await dataStores.brain(itemsPool).query(
         `INSERT INTO collect_link(app, ref, kind, url, channel, thread, from_unit_id, member_id, state, read_at, target_unit_id, ${tc.tries}, ${tc.at})
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9, CASE WHEN $9 = 'read' THEN now() END, $10, CASE WHEN $11 THEN 1 ELSE 0 END, CASE WHEN $11 THEN now() END)
          ON CONFLICT (app, ref, from_unit_id) DO UPDATE SET
@@ -182,11 +183,11 @@ export async function pendingLinksFor(member: string, apps: readonly string[], l
 /** 링크 읽음 표시 — 그 대상을 가리키는 그 사람의 줄 전부(어느 단위에서 봤든). 슬랙은 같은 스레드를 가리키는 메시지 링크도. */
 async function markRead(member: string, r: Pick<LinkedRead, "app" | "ref" | "thread" | "link">, targetUnitId: number): Promise<void> {
   if (r.app === "notion") {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE collect_link SET state = 'read', read_at = now(), target_unit_id = $3 WHERE app = 'notion' AND ref = $1 AND member_id = $2 AND state <> 'read'`,
       [r.ref, member, targetUnitId]);
   } else {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE collect_link SET state = 'read', read_at = now(), target_unit_id = $4
         WHERE app = 'slack' AND member_id = $3 AND state <> 'read' AND (ref = $1 OR (channel = $2 AND thread = $5))`,
       [r.link.ref, r.ref, member, targetUnitId, r.thread ?? ""]);
@@ -197,9 +198,9 @@ async function markRead(member: string, r: Pick<LinkedRead, "app" | "ref" | "thr
 async function markTried(member: string, r: Pick<LinkedRead, "app" | "ref" | "thread" | "link">, provider: CollectProvider): Promise<void> {
   const tc = TRY_COLS[provider];
   if (r.app === "notion") {
-    await itemsPool.query(`UPDATE collect_link SET ${tc.tries} = ${tc.tries} + 1, ${tc.at} = now() WHERE app = 'notion' AND ref = $1 AND member_id = $2 AND state = 'pending'`, [r.ref, member]);
+    await dataStores.brain(itemsPool).query(`UPDATE collect_link SET ${tc.tries} = ${tc.tries} + 1, ${tc.at} = now() WHERE app = 'notion' AND ref = $1 AND member_id = $2 AND state = 'pending'`, [r.ref, member]);
   } else {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE collect_link SET ${tc.tries} = ${tc.tries} + 1, ${tc.at} = now()
         WHERE app = 'slack' AND member_id = $3 AND state = 'pending' AND (ref = $1 OR (channel = $2 AND thread = $4))`, [r.link.ref, r.ref, member, r.thread ?? ""]);
   }

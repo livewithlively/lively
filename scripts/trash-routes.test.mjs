@@ -21,7 +21,7 @@ const ok = (cond, what) => { assert.ok(cond, what); pass++; };
 const eq = (got, want, what) => { assert.deepEqual(got, want, what); pass++; };
 
 const { trashBadgeN } = await import(new URL("../public/app/lib/trash-badge.js", import.meta.url));
-const { extraCountsOf, fileTrashRootOf, fileTrashUrl, srcItems, knowItems, auditProjItems } =
+const { extraCountsOf, fileTrashRootOf, fileTrashUrl, srcItems, knowItems, categoryItems, auditProjItems } =
   await loadAppModule("apps/builtin/trash/ui/tabs.ts", { "@lively/shell": `export const NO_PROJECT_NAME = ${JSON.stringify(NO_PROJECT_NAME)}` });
 
 // ── 배지 (B1~B5) ───────────────────────────────────────────────────────────
@@ -39,12 +39,12 @@ const deleted = [
   D("category", "5", "2026-09-13T05:00:00Z"),
 ];
 const files = [F(1, "2026-09-20T01:00:00Z"), F(2, "2026-09-19T01:00:00Z", { root: "personal", project_id: null }), F(0, "2026-09-18T01:00:00Z"), F(3, "2026-09-17T01:00:00Z", { root: "shared", project_id: null })];
-eq(extraCountsOf(deleted, files), { knowledge: 2, project: 1, source: 1, files: 3 }, "B4 탭과 같은 잣대 — 잠긴 줄·깨진 id(abc·0)·카테고리는 안 센다");
+eq(extraCountsOf(deleted, files), { knowledge: 2, category: 1, project: 1, source: 1, files: 3 }, "B4 분류를 포함하고 잠긴 줄·깨진 id(abc·0)는 안 센다");
 {
   //  ★불변식 — 배지의 모집단 = 탭 숫자의 모집단. 화면이 그리는 탭 숫자를 같은 재료로 다시 세어 맞춘다.
   const sess = 4, trashedProj = 2;
-  const tabs = { sess, proj: trashedProj + auditProjItems(deleted).length, src: srcItems(deleted, files).length, know: knowItems(deleted).length };
-  eq(trashBadgeN(sess + trashedProj, extraCountsOf(deleted, files)), tabs.sess + tabs.proj + tabs.src + tabs.know, "B5 ★배지 = 네 탭의 합");
+  const tabs = { sess, proj: trashedProj + auditProjItems(deleted).length, src: srcItems(deleted, files).length, know: knowItems(deleted).length, category: categoryItems(deleted).length };
+  eq(trashBadgeN(sess + trashedProj, extraCountsOf(deleted, files)), tabs.sess + tabs.proj + tabs.src + tabs.know + tabs.category, "B5 배지는 다섯 탭의 합");
 }
 
 // ── 어느 폴더의 파일인가 (R1~R6) ────────────────────────────────────────────
@@ -96,7 +96,7 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
 {
   const hard = webFiles.filter((f) => /\/api\/ui\/v6\/projects\/'\s*\+[^;\n]*\+\s*'\/delete'/.test(read(f)));
   eq(hard, [], "W3 ★웹 어디서도 프로젝트 하드 삭제(/projects/:id/delete)를 부르지 않는다");
-  const callers = ["web/projects/rows.ts", "web/projects/selection.ts", "web/projects/detail-sections.ts", "web/dash/widget-projects.ts", "web/v2/proj-settings.ts", "apps/builtin/archive/ui/app.ts"];
+  const callers = ["web/projects/rows.ts", "web/projects/selection.ts", "web/projects/detail-sections.ts", "apps/builtin/dashboard/ui/widget-projects.ts", "web/v2/proj-settings.ts", "apps/builtin/archive/ui/app.ts"];
   eq(callers.filter((f) => !/trashProjectFlow\(|trashProjectsFlow\(/.test(read(f))), [], "W3b 프로젝트를 지우던 여섯 입구가 전부 공용 휴지통 흐름을 탄다");
   ok(/fetchProjectTrashPreview\(/.test(read("web/session-actions.ts")) && !/liveN: 0, othersLive: 0/.test(read("web/v2/proj-settings.ts")), "W3c 확인창은 서버가 센 세션 수로 말한다 — 0 을 박아 두지 않는다");
   //  주석을 걷고 본다 — 이 파일은 «종전엔 deleteProject 였다» 고 이력을 적어 둔다(주석에 남은 이름에 걸리면 거짓 빨강이다).
@@ -111,7 +111,7 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
 //  W5·W11 — 휴지통에 있는 세션은 클래식 목록에 서지 않는다.
 {
   ok(/const sessions = notTrashed<any>\(/.test(read("web/terminal/routes.ts")), "W5a AI 세션 탭");
-  ok((read("web/dash/widget-sessions.ts").match(/notTrashed<any>\(/g) || []).length >= 2, "W5b 대시보드 위젯(첫 로드·다시 받기 둘 다)");
+  ok((read("apps/builtin/dashboard/ui/widget-sessions.ts").match(/notTrashed<any>\(/g) || []).length >= 2, "W5b 대시보드 위젯(첫 로드·다시 받기 둘 다)");
   ok(/trashed_at\?: string \| null \}\)\.trashed_at\)/.test(read("web/sessions.ts")), "W5c 세션 이력 앱");
   const pr = read("src/project/project-routes.ts");
   ok(/dropTrashedRows\(rows, await trashMapFor\(/.test(pr), "W11 프로젝트 상세의 세션 칸(서버가 걷는다)");
@@ -149,22 +149,20 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   const sec = read("src/org/store/sections.ts");
   const fn = sec.slice(sec.indexOf("export async function deleteSection"));
   ok(/await deleteK6\(section, \{ actor: actor \?\? null, source \}\)/.test(fn) && /audit\("org_section", section, "delete"/.test(fn) && !/DELETE FROM knowledge/.test(fn), "W9 ★섹션 삭제는 지식과 같은 길 — 휴지통 ▸ 지식 탭에 선다(org_section 감사도 유지)");
-  ok(/휴지통 ▸ 지식 탭/.test(read("web/admin-injection.ts")) && /휴지통의 지식에서 되살릴 수 있습니다/.test(read("web/v2/me-auto.ts")), "W9b 두 화면이 어디서 되살리는지 말한다");
+  ok(/confirm\([^;]+‘컴퍼니 브레인’ 휴지통의 ‘지식’ 탭/.test(read("web/admin-injection.ts")) && !/\/api\/ui\/org|section\/delete/.test(read("web/v2/me-auto.ts")), "W9b 주입 문서 삭제를 맡은 한 화면에서 복원 위치를 알리고, 전체 설정에는 별도 삭제 경로가 없다");
 }
-//  W10 — 사이드바 두 자리.
+//  W10 — 휴지통 개수. 사이드바는 그리지 않는다(발치 도크는 #5568, 옛 트리 행은 #6933 에서 걷었다).
 {
   const side = read("web/v2/side.ts");
-  //  #5568 — 발치 도크는 걷었다(휴지통은 앱이 됐다). 숫자를 그리는 자리는 트리 행 하나다.
-  ok((side.match(/trashBadgeN\(/g) || []).length === 1 && (side.match(/, trashExtraCounts\(\)\)/g) || []).length === 1, "W10 ★트리 행이 네 탭의 합을 그린다(발치 도크는 #5568 에서 걷었다)");
-  ok(/watchTrashCounts\(redraw\)/.test(side), "W10b 서버 몫이 도착하면 다시 그린다");
+  ok(!/trashBadgeN\(|trashExtraCounts\(|watchTrashCounts\(/.test(side), "W10 그리지 않는 숫자를 받아 오지도, 그 때문에 다시 그리지도 않는다");
   const trash = read("apps/builtin/trash/ui/app.ts");
   const sources = read("apps/builtin/trash/ui/sources.ts");
-  ok(/createTrashSources\(api, setTrashCounts\)/.test(trash) && /sources\.invalidate\(\)/.test(trash), "W10b-2 화면이 공용 배지 갱신과 목록 무효화를 원본별 조회에 연결한다");
-  ok(/if \(!failed\.size\) setTrashCounts\(extraCountsOf\(extras\.deleted, extras\.files\)\)/.test(sources) && /failed\.set\(origin,/.test(sources) && /entries<TrashedFile>\('file',/.test(sources) && /invalidateTrashCounts\(\)/.test(trash), "W10c 파일이나 다른 원본의 목록을 못 받았으면 일부만 센 값을 배지에 주지 않는다");
+  ok(/createTrashSources\(api, setTrashCounts, Date\.now, tabs\)/.test(trash) && /sources\.invalidate\(\)/.test(trash), "W10b-2 원본 앱 범위로 조회하고 공용 배지와 목록을 갱신한다");
+  ok(/if \(!wanted && !failed\.size\) setTrashCounts\(extraCountsOf\(extras\.deleted, extras\.files\)\)/.test(sources) && /failed\.set\(origin,/.test(sources) && /entries<TrashedFile>\('file',/.test(sources) && /invalidateTrashCounts\(\)/.test(trash), "W10c 일부 원본만 열었거나 목록 조회가 실패하면 불완전한 개수를 공용 배지에 주지 않는다");
 }
 //  W12 — 클래식 다섯 화면이 공용 흐름을 탄다.
 {
-  const five = ["web/terminal/session-list.ts", "web/terminal/routes.ts", "web/dash/widget-sessions.ts", "web/dash/widget-sessions-popovers.ts", "web/projects/detail-terminal.ts"];
+  const five = ["web/terminal/session-list.ts", "web/terminal/routes.ts", "apps/builtin/dashboard/ui/widget-sessions.ts", "apps/builtin/dashboard/ui/widget-sessions-popovers.ts", "web/projects/detail-terminal.ts"];
   eq(five.filter((f) => !/retireSessions?\(/.test(read(f))), [], "W12 클래식 다섯 화면의 [종료]·[지우기]가 retireSession(s) 를 탄다");
   ok(!/복원 목록에서 지우기/.test(five.map(read).join("\n")), "W12b 「복원 목록에서 지우기」라는 이름은 사라졌다 — 그 자리는 「휴지통으로」");
 }

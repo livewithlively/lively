@@ -4,12 +4,13 @@ import { dockerJobResources, type DockerCapDeps } from "./docker-resources.js";
 
 const MiB = 1048576, sid = "job-7-0123abcd", name = `lvly-${sid}`;
 /** docker CLI와 그 컨테이너의 cgroup을 흉내 낸다. */
-function box(o: { max?: number; used?: number; pid?: string; at?: string | null } = {}) {
+function box(o: { free?: number; max?: number; used?: number; pid?: string; at?: string | null } = {}) {
   const f: Record<string, string> = { "memory.max": String((o.max ?? 1024) * MiB), "memory.high": "max", "cpu.max": "max 100000", "cpu.stat": "usage_usec 0", "memory.events": "oom_kill 0" };
   const use = (mb: number) => { f["memory.current"] = String(mb * MiB); f["memory.stat"] = "active_file 0\ninactive_file 0"; };
   use(o.used ?? 200);
   const calls: string[] = [];
   const d: DockerCapDeps = {
+    totalMb: () => 4096, availableMb: async () => o.free ?? 3072,
     cgroupOf: async () => o.at === undefined ? "/system.slice/docker-abc.scope" : o.at,
     read: async (path) => { assert.match(path, /^\/sys\/fs\/cgroup\/system\.slice\/docker-abc\.scope\//); return f[path.split("/").pop()!] ?? null; },
     docker: async (args) => {
@@ -38,6 +39,12 @@ test("도커로 도는 작업도 같은 컨테이너에서 늘리고, 반환하�
   assert.deepEqual([back.status, back.cpus, back.memMb], ["applied", null, 1024], "작업이 자기 상한을 풀 수 없다");
   assert.deepEqual([b.calls[0], b.calls.at(-1)], ["pause", "unpause"], "낮추는 동안만 멈춘다");
   assert.equal((await b.act({ action: "resize", memMb: 2049 })).reason, "memory-ceiling");
+});
+
+test("호스트 여유 메모리가 부족하면 도커 상한을 바꾸지 않는다", async () => {
+  const b = box({ free: 1200 });
+  const up = await b.act({ action: "resize", memMb: 1100 });
+  assert.deepEqual([up.status, up.reason, b.calls], ["capacity", "node-memory", []]);
 });
 
 test("멈춰 둔 사이에 더 쓰고 있으면 상한을 두고 다시 돌린다", async () => {

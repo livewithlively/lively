@@ -331,6 +331,8 @@
     padding: 6px 8px calc(6px + var(--sa-b, env(safe-area-inset-bottom))); gap: 6px; }
   /* #6197 — --sa-b: 세션 화면 액자 안이면 바깥이 잰 아래 시스템 막대 높이(session-chat.ts). 안드로이드 앱 웹뷰는 액자에 env() 를 0 으로 준다. */
   #mdock[hidden] { display: none; }
+  html.sc-reading #mdock { display: none; }
+  html.sc-reading #main { padding-bottom: var(--sa-b, env(safe-area-inset-bottom)); }
   .mkeys { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 1px; }
   .mkeys::-webkit-scrollbar { display: none; }
   .mkey { flex: none; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;

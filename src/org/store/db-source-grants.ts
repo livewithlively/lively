@@ -4,6 +4,7 @@
 //  옛 구성원(역할 없음)은 이 표를 보지 않는다. 종전 그대로 db scope 가 전 소스를 연다(context.ts canAccessDbSource).
 //
 //  팀으로 지정하면 팀 구성원 변경이 곧 접근권한 변경이다 — 팀 편집은 관리자 전용이 된다(v6/team-store.ts anyTeamGrant 가 이 표도 센다).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { canAccessDbSource, type LivelyUser } from "../../context.js";
 import { SELF_SOURCE } from "../../db/self-source.js";
@@ -46,7 +47,7 @@ export async function setDbSourceGrants(source: string, subjects: readonly DbSou
   const clean = normalizeSubjects(subjects);
   // 회수만 허용될 때는 같은 문장 안에서 새 대상이 있는지 판정한다. 회수 도중
   // 다른 요청이 지운 대상을 다시 추가하거나, 거절할 요청의 일부만 반영하지 않는다.
-  const r = await itemsPool.query(
+  const r = await dataStores.connect(itemsPool).query(
     `WITH want AS (SELECT * FROM unnest($2::text[], $3::text[]) AS u(k, i)),
           missing AS (SELECT w.* FROM want w WHERE NOT EXISTS(
             SELECT 1 FROM org_db_source_grant g WHERE g.source=$1 AND g.subject_kind=w.k AND g.subject_id=w.i)),
@@ -68,7 +69,7 @@ export async function setDbSourceGrants(source: string, subjects: readonly DbSou
 export async function addDbSourceMembers(source: string, memberIds: readonly string[], actor: string | null): Promise<number> {
   const ids = [...new Set(memberIds.map((x) => String(x ?? "").trim()).filter(Boolean))];
   if (!source || !ids.length) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.connect(itemsPool).query(
     `INSERT INTO org_db_source_grant(source, subject_kind, subject_id, granted_at, granted_by)
        SELECT $1, 'member', i, now(), $3 FROM unnest($2::text[]) AS u(i)
         WHERE NOT EXISTS(SELECT 1 FROM org_db_source_grant g WHERE g.source=$1 AND g.subject_kind='member' AND g.subject_id=u.i)
@@ -78,7 +79,7 @@ export async function addDbSourceMembers(source: string, memberIds: readonly str
 
 /** 소스를 지울 때 그 소스의 지정도 지운다(이름을 다시 쓴 새 소스가 옛 지정을 물려받지 않게). */
 export async function clearDbSourceGrants(source: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM org_db_source_grant WHERE source=$1`, [source]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM org_db_source_grant WHERE source=$1`, [source]);
 }
 
 /**

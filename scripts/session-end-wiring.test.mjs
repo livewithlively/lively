@@ -99,12 +99,10 @@ test("K2 행 자료(mergeSessions)가 꺼진 박스에만 겉모습을 정한다
   assert.match(v, /if \(!s\.alive && r\.observed !== false\) \{ s\.stopDot = stoppedDotKey\(r, now\); s\.stopPast = stoppedIsPast\(r\); \}/);
 });
 
-test("K3 트리·[AI 세션] 줄도 같은 규칙 — 점은 stopDot · 흐림은 stopPast · 카드 머리 요약에 오류", () => {
+test("K3 [AI 세션] 줄도 같은 규칙 — 점은 stopDot · 흐림은 stopPast · 카드 머리 요약에 오류", () => {
   const s = read("web/v2/side.ts");
   assert.match(s, /const st = !pastRow \? \(isDotState\(s\.stateKey\) \? s\.stateKey : ''\) : \(s\.stopDot \|\| ''\);/);
   assert.match(s, /past: pastRow && s\.stopPast !== false,/);
-  assert.match(s, /const cls = rowDotCls\(pastRow && s\.stopDot \? s\.stopDot : s\.stateKey\);/);
-  assert.match(s, /\(dimRow \? ' past' : ''\)/);
   assert.match(s, /const x = part\('error', 'err'\);/);
 });
 
@@ -131,8 +129,11 @@ test("K5 오류 점 모양(CSS) — 트리 점·카드 요약·**홈·카드 줄
   for (const k of S.DOT_STATES) assert.match(css, new RegExp(`\\.v2-app-inst-st\\[data-st="${k}"\\]`), `홈 줄 점 규칙 없음: ${k}`);
 });
 
-test("K6 트리 프로젝트 줄 요약 — 접힌 프로젝트도 꺼진 세션의 «확인 필요»·«오류» 를 센다", () => {
-  const b = fn(read("web/v2/side.ts"), "sumEl");
-  assert.match(b, /if \(s\.stopDot === 'waiting'\) att\.wait\+\+; else if \(s\.stopDot === 'error'\) att\.err\+\+;/);
-  assert.match(b, /part\(att\.err, 'err', '오류'\)/);
+test("K6 카드 머리 요약 — 접힌 프로젝트도 꺼진 세션의 «확인 필요»·«오류» 를 말한다", () => {
+  const s = read("web/v2/side.ts");
+  const b = fn(s, "grpSums");
+  assert.match(b, /part\('waiting', 'wait'\)/);
+  assert.match(b, /part\('error', 'err'\)/);
+  //  줄의 상태(status)는 꺼진 세션이면 stopDot 이고(K3), 카드는 그 줄들의 상태를 센다.
+  assert.match(s, /if \(r\.status\) g\.counts\[r\.status\.key\] = \(g\.counts\[r\.status\.key\] \|\| 0\) \+ 1;/);
 });

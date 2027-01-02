@@ -14,11 +14,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 assert.equal(process.platform, "win32", "진짜 psmux 가 있는 윈도우에서만 돈다");
 const self = fileURLToPath(import.meta.url), src = (f) => pathToFileURL(path.join(path.dirname(self), "..", "src", f)).href;
-//  이 잡은 패키지를 받지 않는다. 노드가 src 의 .ts 를 그대로 읽게 하고, 판을 띄우는 데 쓰지 않는 패키지 셋은 무엇을 불러도 저를 돌려주는 빈 것으로 바꾼다.
+//  이 잡은 패키지를 받지 않는다. 노드가 src 의 .ts 를 그대로 읽게 하고, 판을 띄우는 데 쓰지 않는 패키지 넷은 무엇을 불러도 저를 돌려주는 빈 것으로 바꾼다.
 const TS_HOOKS = `import fs from "node:fs"; import { registerHooks, stripTypeScriptTypes } from "node:module"; import { fileURLToPath } from "node:url";
-const NONE = 'const any = new Proxy(class {}, { get: (t, k) => (k === "prototype" || typeof k === "symbol" ? t[k] : k === "then" ? undefined : any), apply: () => any, construct: () => any }); export default any; export const spawn = any;';
+const NONE = 'const any = new Proxy(class {}, { get: (t, k) => (k === "prototype" || typeof k === "symbol" ? t[k] : k === "then" ? undefined : any), apply: () => any, construct: () => any }); export default any; export const spawn = any, loadModule = any, parseSync = any;';
 registerHooks({
-  resolve: (s, c, next) => (/^(pg|pino|node-pty)$/.test(s) ? { url: "none:", shortCircuit: true } : next(/^\\.{1,2}\\//.test(s) && c.parentURL?.endsWith(".ts") ? s.replace(/\\.js$/, ".ts") : s, c)),
+  resolve: (s, c, next) => (/^(pg|pino|node-pty|libpg-query)$/.test(s) ? { url: "none:", shortCircuit: true } : next(/^\\.{1,2}\\//.test(s) && c.parentURL?.endsWith(".ts") ? s.replace(/\\.js$/, ".ts") : s, c)),
   load: (u, c, next) => (u === "none:" ? { format: "module", source: NONE, shortCircuit: true }
     : u.endsWith(".ts") ? { format: "module", source: stripTypeScriptTypes(fs.readFileSync(fileURLToPath(u), "utf8"), { mode: "transform" }), shortCircuit: true } : next(u, c)),
 });`;

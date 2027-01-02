@@ -20,7 +20,7 @@ test("15행 · 목록 안의 op 는 전부 세션 op 다", () => {
 test("16행 · 노드 전용·미지의 op 는 세션 op 가 아니다", () => {
   const notSession = [
     "fsLs", "fsRead", "fsWrite", "fsMkdir", "prompts",
-    "runTask", "watchTask", "tailTask",
+    "runWork", "stopWork", "runAction", "watchTask", "tailTask",
     "startWorker", "stopWorker", "workerStatus", "stageWorkerChunk",
     "provision", "provisionStatus",
     "chatSend", "chatAnswer", "chatTranscript",

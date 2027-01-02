@@ -1,8 +1,10 @@
 // delivery ▸ harness-assets — 스킬·서브에이전트·슬래시커맨드 CRUD + 개인 오버라이드(runtime 권한).
+import { dataStores } from "../../db/data-stores.js";
 import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
+import { withProvider } from "../../apps/provider.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import path from "node:path";
 import { DEFAULT_SKILLS } from "../../org/delivery/default-content.js"; // #878 시딩 스킬 편집 경고(seed_warning)
@@ -118,7 +120,7 @@ export async function setAssetOwner(table: "org_harness_asset" | "org_hook", id:
   let before: string | null = null;
   try {
     before = ((await itemsPool.query(`SELECT agent_key FROM ${table} WHERE id = $1`, [id])).rows[0]?.agent_key as string | null | undefined) ?? null;
-    await itemsPool.query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
+    await dataStores.agents(itemsPool).query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
   } catch (e) {
     if ((e as { code?: string })?.code === "42703") throw new HttpError(409, "주인 에이전트 칸이 아직 없습니다(배포 중) — 잠시 뒤 다시 보내 주세요");
     throw e;
@@ -132,10 +134,10 @@ export const harnessAssetsCapabilities: Capability[] = [
   //  훅과 같은 runtime 자산군이나 멤버 디스크에 파일로 materialize(하네스가 스캔해야 발견). 회수=fail-OPEN(capability —
   //  게이트웨이 블립에 스킬 상실 방지), 위험 enforcement 는 paired_hook(fail-CLOSED 런너)이 담당. 멤버 fetch=org_runner_assets(별도).
   restRuntime("org_harness_assets", "스킬·서브에이전트·커맨드 목록",
-    "조직 스킬·서브에이전트·슬래시커맨드 전체(본문 포함) — runtime 권한 전용. 멤버 materializer fetch 는 org_runner_assets(별도).",
+    "조직 스킬·서브에이전트·슬래시커맨드 전체(본문 포함) — runtime 권한 전용. 멤버 materializer fetch 는 org_runner_assets(별도). provider_title 은 이 항목을 기본으로 제공하는 앱의 이름이다.",
     [{ method: "GET", paths: ["/api/ui/org/harness-assets"], parse: () => ({}) }],
     // #4970 — 잠긴 연결 스킬은 DB 행이 무엇이든 코드 본문으로 보인다(화면 = 실제 배포본). locked_asset_ids 로 프론트가 read-only·배지를 그린다.
-    async () => ({ assets: effectiveAssets(await listOrgHarnessAssets()), locked_asset_ids: lockedSkillIds(), risk_policy: await harnessAssetRiskPolicy(), meaning: MEANING["harness-asset"] })),
+    async () => ({ assets: withProvider(effectiveAssets(await listOrgHarnessAssets())), locked_asset_ids: lockedSkillIds(), risk_policy: await harnessAssetRiskPolicy(), meaning: MEANING["harness-asset"] })),
   restRuntime("org_harness_asset_upsert", "스킬·서브에이전트·커맨드 추가·수정",
     "구성원 하네스에 배포되는 스킬/서브에이전트/커맨드를 저장한다(runtime). 본문은 멤버 디스크에 materialize 되며 스킬은 도구·셸 실행권한을 가질 수 있다(위험 통제=짝훅).",
     [{ method: "POST", paths: ["/api/ui/org/harness-asset"], parse: (req) => req.body ?? {} }],
@@ -277,7 +279,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       const kind = typeof input.kind === "string" && input.kind ? input.kind : undefined;
       const memberId = user?.userId || null;
       // #4970 — 잠긴 연결 스킬은 DB 행(켜짐·대상·개인 설정)과 무관하게 이 게이트웨이 판(매니지드/셀프호스트)으로 **항상** 내려간다.
-      const assets = withLockedAssets(await listEnabledAssets(harness, kind, memberId), { harness, kind });
+      const { productChoices } = await import("../../apps/product-choices.js");
+      const [choices,rows] = await Promise.all([productChoices(),listEnabledAssets(harness, kind, memberId)]);
+      const assets = withLockedAssets(rows, { harness, kind }).filter(a=>choices.asset(a.kind,a.id));
       return { assets: assets.map((a) => ({
         id: a.id, kind: a.kind, harness: a.harness, description: a.description,
         body: a.body, frontmatter: a.frontmatter, content_hash: a.content_hash, paired_hook_id: a.paired_hook_id,

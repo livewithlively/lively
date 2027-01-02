@@ -5,7 +5,7 @@
 //   · 외부 앱 연결 상태 한 줄씩(서버 org_connect_status 그대로) — 상세는 [외부 앱 연결] 현황판
 //  셸에 내장한 칸이다(조직 앱이 아니다) — 사용 동의 없이 리브 세션에 늘 붙는다. 리브가 사람에게 건 요청(자격·객관식·올리기)은 이 칸이 아니라
 //   어느 세션에나 서는 곁칸 «요청» 탭에 뜬다(#5713 — session-ask-pane.ts).
-//  이름: «리브» 는 워크스페이스 담당자만 가리킨다. 프로젝트 곁칸의 옛 «리브»(프로젝트 대화)는 «프로젝트 대화» 다(panes-parts.ts PART_DEFS).
+//  이름: «리브» 는 워크스페이스 담당자만 가리킨다.
 //  ⚠ 부품은 «지금 보는 세션의 것»(#1819) — document 이벤트를 걸지 않는다. 리브에게 건네는 말은 리브 세션으로만 간다(세션 id 로 찾는다).
 import { el, toast } from '../core.js';
 import { fillConnectApps, livLetterBox, pokeLivStatus, watchLivStatus, type LivHooks } from '../liv-cards.js';

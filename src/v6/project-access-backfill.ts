@@ -21,6 +21,7 @@
 //
 //  되돌리는 단추는 없다 — 닫힌 프로젝트는 만든 사람이 프로젝트 화면의 [공유]에서 하나씩 «전체 공개» 로 바꾼다. 그래서 확인을 받는다.
 //  ⚠ updated_at 을 건드리지 않는다(목록의 «최근 수정» 순서를 뒤섞지 않는다).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q, withTx } from "../db/client.js";
 import { actorKindOf, normalizeAuditChannel, type WriteCtx } from "./content-audit.js";
 import { invalidateVisibilityCache } from "./visibility.js";
@@ -77,7 +78,7 @@ export async function closeExistingOpenProjects(ctx?: WriteCtx): Promise<{ conve
       `SELECT p.id FROM project p WHERE ${OPEN_ROW} AND ${OWNER_ACTIVE} ORDER BY p.id FOR UPDATE OF p`)).rows.map((r) => Number(r.id));
     if (!ids.length) return { converted: 0, members_added: 0 };
     //  일하던 사람 — setProjectAccess 와 같은 규칙을 여러 프로젝트에 한 번에. node = 그 프로젝트의 태스크 · 서브태스크(뿌리 id 를 달고).
-    const added = await c.query(
+    const added = await dataStores.projects(c).query(
       `WITH node AS (
          -- 프로젝트 행 자신도 담당자를 가진다(최상위 태스크로 쓰는 워크스페이스) — 뿌리부터 훑는다.
          SELECT r.id AS root, r.id, r.assignee FROM project r WHERE r.id = ANY($1::int[])
@@ -103,9 +104,9 @@ export async function closeExistingOpenProjects(ctx?: WriteCtx): Promise<{ conve
         WHERE w.member_id <> '' AND w.member_id IS DISTINCT FROM p.created_by
           AND (NOT w.check_member OR EXISTS (SELECT 1 FROM org_member m WHERE m.id = w.member_id))
        ON CONFLICT (project_id, member_id) DO NOTHING`, [ids]);
-    await c.query(`UPDATE project SET invite_only = true WHERE id = ANY($1::int[])`, [ids]);
+    await dataStores.projects(c).query(`UPDATE project SET invite_only = true WHERE id = ANY($1::int[])`, [ids]);
     const source = ctx?.source ?? null;
-    await c.query(
+    await dataStores.auth(c).query(
       `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, channel, actor_kind)
        SELECT 'project', x.id::text, 'set_access', '{"invite_only": false}'::jsonb, '{"invite_only": true, "reason": "backfill"}'::jsonb, $2, $3, $4, $5
          FROM unnest($1::int[]) AS x(id)`,

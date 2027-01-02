@@ -61,7 +61,10 @@ export interface AccountPicker {
 export const primaryLogins = (memberId: string): Account[] => (["anthropic", "openai"] as const).map((provider) => ({ kind: "login", provider, id: memberId }));
 const listed = (r: AccountRow, ref: string | null = null): Listed => ({ kind: r.kind, provider: r.provider, id: r.id, owner: r.owner, ref });
 
-export function createPicker(d: PickDeps): AccountPicker {
+type PoolDeps = Pick<PickDeps, "workspaceRows" | "ownedRows" | "assignedRows" | "oldChoice" | "keysSetting" | "activeHuman" | "seatOn" | "workspaceKey">;
+
+/** 실행과 사전 검사에서 같은 후보군을 만든다. 로그인 상태 조회·실행 계정 선택에 의존하지 않는다. */
+export function createPoolReader(d: PoolDeps): AccountPicker["pools"] {
   /** 그 사람의 계정 — 정한 차례대로. 차례를 정하지 않은 것은 뒤에 선다. */
   async function mineOf(memberId: string): Promise<Listed[]> {
     if (!(await d.activeHuman(memberId))) return [];
@@ -93,6 +96,12 @@ export function createPicker(d: PickDeps): AccountPicker {
     //  API 키는 관리자가 켠 곳에서만 쓴다. 정하지 않았으면 — 구독을 지정해 둔 에이전트는 막혀도 키로 넘어가지 않았으니 그대로 두고, 나머지는 지금처럼 등록한 키를 쓴다.
     return { pools: { mine, assigned, workspace }, keys: set ?? !old };
   }
+
+  return pools;
+}
+
+export function createPicker(d: PickDeps): AccountPicker {
+  const pools = createPoolReader(d);
 
   async function state(c: Candidate): Promise<AccountState> {
     const a = c.account, block = await d.block(a);

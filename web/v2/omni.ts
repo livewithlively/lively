@@ -43,8 +43,7 @@ import { presetSvcKey } from '../svc-icons.js';
 import { svcLogo } from '../svc-logos.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
-import { appHref, embedUrl, visibleApps } from './apps.js';
-import { appMatches } from '../lib/app-match.js';   // #4233 옛 이름으로도 찾는다(런치패드와 같은 잣대)
+import { appHref, embedUrl, foundScreen, searchedApps } from './apps.js';
 import { sessText } from './side.js';
 import { projName, findSessByConv, isTrashedSess, isMineSess, myRecentSess, type Sess, type V2Data } from './views.js';
 import { showCtxMenu, ctxIsOpen, closeCtxMenu } from './ctx-menu.js';   // 기간 고르기 — 화면 어디서나 같은 메뉴 한 벌(#3784)
@@ -1024,9 +1023,11 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     }
     if (kindOn('app')) {
       const nq = q.toLowerCase();
-      out.push(...visibleApps().filter((a) => appMatches(a, nq)).slice(0, 4)
-        .map((a) => ({ kind: 'app' as const, key: 'a:' + a.key, title: a.title, sub: a.desc, href: appHref(a), label: '화면',
-          pv: { t: 'text' as const, lines: [a.desc, '이 화면을 엽니다.'] } })));
+      out.push(...searchedApps(nq).slice(0, 4).map((a) => {
+        const sub = foundScreen(a, nq) || a.desc;
+        return { kind: 'app' as const, key: 'a:' + a.key, title: a.title, sub, href: appHref(a, nq), label: '화면',
+          pv: { t: 'text' as const, lines: [sub, '이 화면을 엽니다.'] } };
+      }));
       //  프로젝트 리스트 · 폴더(보드의 묶음) · 분류 — 이름으로(#4530: 종전엔 찾을 수 없었다).
       for (const l of (d.lists || []).filter((x) => matchAll(String(x.name || ''), terms)).slice(0, 4)) {
         out.push({ kind: 'app', key: 'l:' + l.id, title: String(l.name), sub: '프로젝트 리스트', href: '#/projects2/l/' + l.id, label: '리스트', pv: { t: 'list', id: Number(l.id) } });

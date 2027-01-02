@@ -95,7 +95,7 @@ function field(title: string, help: string[], control: HTMLElement, hint?: HTMLE
  *  caps = 지금 고른 AI 가 세 승인 방식을 argv 로 말할 수 있나(#5321). 못 하는 칸을 고르면 그 사실을 힌트로 적는다.
  */
 export interface ApproveCaps { hasAutoApprove: boolean; hasAutoMode: boolean; hasAskMode: boolean }
-export function openSessionDefaults(opts: { caps: ApproveCaps; tools?: { view: HTMLElement; save: (mode: string) => boolean; dispose: () => void } }): Promise<boolean> {
+export function openSessionDefaults(opts: { caps: ApproveCaps; tools?: { view: HTMLElement; save: (mode: string) => boolean; preview?: (mode: string) => boolean; dispose: () => void } }): Promise<boolean> {
   return new Promise((resolve) => {
     const d = sessionDefaults();
     let done = false;
@@ -136,7 +136,8 @@ export function openSessionDefaults(opts: { caps: ApproveCaps; tools?: { view: H
     const cancel = el('button', { class: 'btn btn-ghost', type: 'button', text: '취소', onclick: () => finish(false) }) as HTMLButtonElement;
     const save = el('button', { class: 'btn btn-primary', type: 'button', text: '저장', onclick: () => {
       if (opts.tools && !opts.tools.save(mode)) return;
-      saveSessionDefaults({ mode, approve, writeVis: visSel.value });
+      if (d.mode !== mode || d.approve !== approve || d.writeVis !== visSel.value)
+        saveSessionDefaults({ mode, approve, writeVis: visSel.value });
       finish(true);
     } }) as HTMLButtonElement;
     const close = el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', glyph: '✕', onclick: () => finish(false) });
@@ -149,7 +150,9 @@ export function openSessionDefaults(opts: { caps: ApproveCaps; tools?: { view: H
         field('실행 승인', HELP.approve, okSeg.el, okHint),
         visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null,
         opts.tools?.view ?? null),
-      el('div', { class: 'v2-def-acts' }, cancel, save));
+      el('div', { class: 'v2-def-acts' },
+        opts.tools?.preview ? el('button', { class: 'btn btn-ghost', type: 'button', text: '실행 전 확인',
+          onclick: () => opts.tools?.preview?.(mode) }) : null, cancel, save));
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box);
     back.addEventListener('click', (e) => { if (e.target === back) finish(false); });
     const onKey = (ev: KeyboardEvent): void => {

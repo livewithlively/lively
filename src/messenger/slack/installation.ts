@@ -1,5 +1,6 @@
 // 메신저 설치 — 슬랙(#6668). 다리 한 줄을 열어 어댑터와 신원 찾기를 만든다. 소켓이 붙어 있지 않아도(다른 프로세스가 쥐었거나 HTTP 로 받는 다리) 열린다 —
 //  답을 보이는 일은 받는 연결과 무관하다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
@@ -45,7 +46,7 @@ export async function slackBotOf(row: BridgeRow, token: string): Promise<BotIden
 function noteProblem(id: string, why: string): void {
   const r = receiverOf(id);
   if (r) { setError(r, why); return; }
-  void itemsPool.query(`UPDATE org_slack_bridge SET status = status || jsonb_build_object('last_error', $2::text, 'last_error_at', $3::text) WHERE id = $1`, [id, why.slice(0, 300), new Date().toISOString()])
+  void dataStores.connect(itemsPool).query(`UPDATE org_slack_bridge SET status = status || jsonb_build_object('last_error', $2::text, 'last_error_at', $3::text) WHERE id = $1`, [id, why.slice(0, 300), new Date().toISOString()])
     .catch((e) => logger.warn({ bridge: id, err: shortError(e) }, "[messenger] 다리 상태를 적지 못했다"));
 }
 

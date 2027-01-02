@@ -7,6 +7,7 @@
 //   knowledge_save body_md 같은 대형 페이로드는 잘려 들어가(통계용엔 충분), 시크릿 평문은 마스킹된다.
 //
 //  ⚠ 외부 통신 툴은 인자 '값'을 저장하지 않는다(#1082) — 아래 '외부 통신 툴 레지스트리' 참조.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { redactDeep, redactString } from "../ingest/redact.js";
 import { scrubSqlLiterals } from "../../db/sql-scrub.js";
@@ -297,11 +298,11 @@ export function logToolCall(rec: ToolCallRecord): void {
   const durationMs = Number.isFinite(rec.durationMs) ? Math.round(rec.durationMs) : null;
   //  작업 번호 칸은 실을 때만 적는다 — 롤 창(칸이 아직 없다)에 다른 호출 기록이 «없는 칸» 으로 깨지지 않게. 에이전트 호출의 기록은 그동안 칸 없이 다시 적는다.
   const base = [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null];
-  const plain = (): Promise<unknown> => itemsPool.query(
+  const plain = (): Promise<unknown> => dataStores.auth(itemsPool).query(
     `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`, base);
   const write = rec.agentJob != null
-    ? itemsPool.query(
+    ? dataStores.auth(itemsPool).query(
       `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app, agent_job)
        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)`, [...base, rec.agentJob])
       .catch((err) => ((err as { code?: string })?.code === "42703" ? plain() : Promise.reject(err)))

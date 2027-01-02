@@ -4,11 +4,12 @@ import { isDeepStrictEqual } from "node:util";
 import { appInstallations, getAppVersionHead } from "../../org/store/apps.js";
 import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
-import { resolveDeclarations } from "../../apps/app-contributions.js";
-import { editTrigger, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { DUTY_TRIGGERS_MAX } from "../../agent-runtime/duty-format.js";
+import { blockedCalls, clearBlocked } from "../../agent-runtime/blocked-calls.js";
+import { appTitle, editTrigger, productSource, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
-import { managedAgent, dutyRevision, previewWorkDecision } from "./self-duty.js";
+import { managedAgent, dutyRevision, previewWorkDecision, workPermissions } from "./self-duty.js";
 import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, RecordError, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
 export async function publishedSource(id: string, q?: Q, lock = false): Promise<SourceApp | null> {
@@ -19,7 +20,7 @@ export async function publishedSource(id: string, q?: Q, lock = false): Promise<
   const head = await getAppVersionHead(app.id, app.published_version_no!, q?.tx);
   return head ? {...asPublished(app, head), installed_at:app.installation} : null;
 }
-const requesters = (agent: Row) => effectiveRequesters(agent.requesters, agent.app_id ?? null, "agent-record");
+const requesters = (agent: Row) => effectiveRequesters(agent.requesters);
 const active = (agent: Row) => ["learning", "probation", "working"].includes(agent.stage);
 type Entry = TriggerRow & { app_install: string };
 const get = (q: Q, agent: string, key: string): Promise<Entry | null> =>
@@ -82,8 +83,9 @@ async function triggerLocked(q:Q, agent:Row, before:Entry | null, next:Change) {
     [agent.key,next.spec.app,next.spec.kind,next.spec.name,next.spec.duty]));
 }
 
+/** 앱이 보내는 요청은 맡을 업무가 하나여야 한다. 기본 앱의 검토는 구성원이 화면에서 담당을 고르므로 여럿이 받을 수 있다. */
 function requestIdentity(next: Change): string | null {
-  return next.spec.kind === "request" && next.spec.enabled && !next.archived
+  return next.spec.kind === "request" && !productSource(next.spec.app) && next.spec.enabled && !next.archived
     ? "app-request:" + next.spec.app + ":" + next.spec.name : null;
 }
 
@@ -103,6 +105,9 @@ async function checkReceiver(q:Q, agent:Row, next:Change, lock:boolean) {
 export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: readonly Change[] = [], previous?: Row) {
   const duties = ((agent.routines ?? []) as Routine[]).filter(d => d.enabled !== false && (!duty || d.key === duty));
   if (!duties.length || !active(agent)) return;
+  for (const d of duties) if (d.task_id && !(await (await import("../../agent-runtime/event-queue.js")).canWorkOnTask(agent.key,d.task_id))) {
+    fail("forbidden","이 담당이 맡을 수 있는 과업을 지정해 주세요.");
+  }
   // 승인 대기 중 에이전트의 모델이 바뀔 수 있으므로 확정할 때 상속 결과를 다시 검사한다.
   for (const d of duties) if (duty || d.execution?.readOnly || d.execution?.model || d.execution?.hooks?.length) checkedWorkSettings(agent,d,undefined,previous);
   if (!(await q.one("SELECT to_regclass('agent_work_trigger') IS NOT NULL AS ready"))?.ready) return;
@@ -126,7 +131,7 @@ export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: 
 // 미리보기와 실제 등록은 가상의 변경 후 업무에서 똑같이 계산한다. 다른 업무의
 // 호출을 가져오거나 같은 규칙을 두 번 쓰는 것은 업무를 기록하기 전에 거절한다.
 export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown, self:boolean, restoring:boolean) {
-  if (!active(agent) || !Array.isArray(raw) || !raw.length || raw.length>24) return fail("invalid","함께 바꿀 호출 규칙을 확인해 주세요.");
+  if (!active(agent) || !Array.isArray(raw) || !raw.length || raw.length>DUTY_TRIGGERS_MAX) return fail("invalid","함께 바꿀 호출 규칙을 확인해 주세요.");
   const changes:Change[] = [], preview:Row[] = [], requests=new Set<string>();
   let locked=false;
   for (const item of raw) {
@@ -155,23 +160,39 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
   return {changes,preview,locked};
 }
 
-async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
+export async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean, sample?:unknown):Promise<Row> {
+  const slack = await import("./slack-rule.js");
+  if (slack.isSlackRule(i.trigger)) return slack.changeSlackRule(q,c,i,preview,sample);
   const agent = await managedAgent(q,c,i.agent,preview ? "preview" : "write");
   if (!active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
   const before = await get(q,agent.key,String(i.trigger ?? ""));
-  const next = await validated(q,agent,before,i);
-  if (before && isDeepStrictEqual(before.spec,next.spec) && before.archived === next.archived && before.app_install === next.app_install) {
+  const existing=preview && sample!==undefined && before && i.undo===undefined && i.remove===undefined &&
+    (i.patch===undefined || (i.patch && typeof i.patch==="object" && !Array.isArray(i.patch) && !Object.keys(i.patch).length));
+  const next = await validated(q,agent,before,existing && before ? {...i,patch:before.spec} : i);
+  const self = !!c.agent && !!c.self_run && !c.steered_by;
+  const unchanged = !!before && isDeepStrictEqual(before.spec,next.spec)
+    && before.archived === next.archived && before.app_install === next.app_install;
+  const trial:Row={};
+  if (preview && sample!==undefined) {
+    const parsed=signalSample.safeParse(sample);
+    if (!parsed.success || next.archived) return fail("invalid","시험할 사건의 번호와 필드를 확인해 주세요.");
+    const {simulateSignal}=await import("../../agent-runtime/event-queue.js");
+    // 구독 시작일은 저장된 판에서만 이어진다. 새 판은 지금 저장했을 때처럼 검사한다.
+    trial.simulation=await simulateSignal({...next,revision:unchanged ? next.revision : next.revision+1,agent_key:agent.key,stage:agent.stage,locked:false,
+      routines:agent.routines ?? [],requesters:agent.requesters,sponsor_member:agent.sponsor_member},
+      c.member ?? "",{...parsed.data,name:next.spec.name,kind:next.spec.kind},self ? "receipt" : "sender");
+  }
+  if (before && unchanged) {
     return { decision: "unchanged", status: "unchanged", revision: before.revision,
-      ...(preview ? { before: before.spec, after: next.archived ? null : next.spec, ...await previewSettings(q,inheritedSettings(agent,next.spec)) } : {}) };
+      ...(preview ? { ...trial,before: before.spec, after: next.archived ? null : next.spec, ...await previewSettings(q,inheritedSettings(agent,next.spec)) } : {}) };
   }
   const check = c.agent ? await gate(q, agent,"authority",{ change:true }) : null;
   if (check?.tier === "forbidden") return fail("forbidden", "호출 규칙을 변경할 수 없습니다.");
-  const self = !!c.agent && !!c.self_run && !c.steered_by;
   let why = check?.right?.tier === "pre_approval" ? "책임자가 사전 승인을 설정했습니다." : null;
   if (self && await triggerLocked(q,agent,before,next)) why="사람이 중지한 호출입니다.";
   await checkReceiver(q,agent,next,false);
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(agent.sponsor_member) : null;
-  if (preview) return { decision: await previewWorkDecision(q, c, agent, i.apply, by),
+  if (preview) return { ...trial,decision: await previewWorkDecision(q, c, agent, i.apply, by),
     ...await previewSettings(q,inheritedSettings(agent,next.spec)), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
   if (typeof i.reason !== "string" || !i.reason.trim()) return fail("reason_required", "호출 규칙을 바꾸는 이유를 적어 주세요.");
   const response = await propose(q,c,{
@@ -225,9 +246,17 @@ async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string)
     revision=EXCLUDED.revision,spec=EXCLUDED.spec,app_install=EXCLUDED.app_install,locked=EXCLUDED.locked,
     archived=EXCLUDED.archived,updated_by=EXCLUDED.updated_by,updated_at=now()
     RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,author]);
-  await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
-    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting')`,[agent.key,next.key]);
+  await tellStopped(await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
+    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting') RETURNING id,to_jsonb(agent_event_queue)->'origin'->>'source' AS source`,[agent.key,next.key]));
+  if (before && (before.archived !== next.archived || before.app_install !== next.app_install ||
+      (["app","kind","name","duty"] as const).some(k => before.spec[k] !== next.spec[k]))) await clearBlocked(q,agent.key,[next.key]);
   return { before: before ?? null, after:after ?? fail("invalid","호출 규칙을 저장하지 못했습니다.") };
+}
+
+/** 담당이나 규칙이 바뀌어 취소된 검토를 맡긴 사람에게 알린다. origin은 표를 고치기 전에는 없는 칸이라 행 전체에서 꺼내 읽는다. */
+async function tellStopped(rows:Record<string,any>[]) {
+  const ids=rows.filter(r=>r.source==="person").map(r=>String(r.id));
+  if (ids.length) (await import("../../agent-runtime/review-request.js")).tellStoppedLater(ids);
 }
 
 // 있어도 켜져 있지 않은 업무로 대기 신호를 넘기지 않는다. 보관한 업무가 같은 이름으로 새로 생겨도 예전 호출은 켜지지 않는다.
@@ -239,31 +268,44 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
     await q.all(`UPDATE agent_work_trigger SET locked=locked OR $2, revision=revision+1, updated_at=now(),
       spec=jsonb_set(spec,'{enabled}','false'::jsonb) WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'
       AND ($2 OR NOT (spec->>'duty'=ANY($3::text[])))`,[agent.key,retired,duties]);
-    await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
-      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,running]);
+    await tellStopped(await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
+      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[]))) RETURNING id,to_jsonb(agent_event_queue)->'origin'->>'source' AS source`,[agent.key,retired,running]));
     await q.all("RELEASE SAVEPOINT stop_agent_triggers");
   } catch (e) {
     if ((e as {code?:string}).code !== "42P01") throw e;
     await q.all("ROLLBACK TO SAVEPOINT stop_agent_triggers");
   }
+  if (retired) await clearBlocked(q,agent.key);
 }
 
 export function registerTriggerTools(def: Def) {
+  def("agent_retirement",{kind:"read",surfaces:["web"]},async (q,c,i) => {
+    const agent=await managedAgent(q,c,i.agent,"read");
+    return (await import("./handover.js")).retirementImpact(q,c,agent);
+  });
+  def("agent_connection_set",{kind:"write",surfaces:["web"]},async (q,c,i) =>
+    (await import("./handover.js")).setConnection(q,c,{agent:i.agent,connection:i.connection,
+      revision:i.revision,enabled:i.enabled,reason:i.reason}));
+  def("agent_handover",{kind:"write",surfaces:["web"]},async (q,c,i) =>
+    (await import("./handover.js")).handover(q,c,i.agent,i.successor,i.revision,i.connections,i.reason));
   const read = { kind: "read", surfaces: ["mcp","web"] } as const;
   def("agent_triggers",read,async (q,c,i) => {
     const agent = await managedAgent(q,c,i.agent,"read");
-    const triggers = await q.all(`SELECT key,revision,spec,locked,archived,updated_at FROM agent_work_trigger
+    const triggers = await q.all(`SELECT key,revision,spec,locked,archived,updated_at,app_install FROM agent_work_trigger
       WHERE agent_key=$1 ORDER BY key`,[agent.key]);
     const sources = [];
     for (const r of requesters(agent)) if (r.kind === "app" && r.id) {
       const app = await publishedSource(r.id,q);
       if (!app) continue;
-      const { events, requests } = resolveDeclarations(app.manifest);
-      if (events.length || requests.length) sources.push({ app:r.id, events, requests });
+      const { events, requests } = signalCatalog(app);
+      if (events.length || requests.length) sources.push({ app:r.id, title:appTitle(app), events, requests });
     }
     const schedules = ((agent.routines ?? []) as Routine[]).filter(d => d.cron).map(d => ({ duty:d.key, cron:d.cron, enabled:d.enabled }));
-    return { agent:agent.key, editable:active(agent), triggers, sources, schedules };
+    const {connections,revision} = await (await import("./handover.js")).retirementPlan(q,c,agent,triggers);
+    const slack = await (await import("./slack-rule.js")).slackRules(q,c,agent);
+    return { agent:agent.key, ...await workPermissions(q,c,agent), triggers, slack, sources, schedules, connections,connection_revision:revision,
+      blocked:await blockedCalls(q,agent.key,triggers.filter(t => !t.archived).map(t => t.key)) };
   });
-  def("agent_trigger_preview",read,(q,c,i) => changeTrigger(q,c,i,true));
+  def("agent_trigger_preview",read,(q,c,i) => changeTrigger(q,c,i,true,i.sample));
   def("agent_trigger_set",{kind:"write",surfaces:read.surfaces},(q,c,i) => changeTrigger(q,c,i,false));
 }

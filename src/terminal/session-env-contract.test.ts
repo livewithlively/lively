@@ -262,11 +262,11 @@ assert.equal(envKeepPolicy("LIVELY_SESSION_REPORT_ID"), "never", "격리 전에 
 assert.equal(envKeepPolicy("LIVELY_NO_AUTO_UPDATE"), "never", "격리 경계를 통과한 실행기 안에서만 임시 설정의 자동 갱신을 막는다");
 assert.equal(envKeepPolicy("LIVELY_SESSION_HISTORY_ROOT"), "never", "기록 원본 위치는 사용자 전환 전에 물려받지 않는다");
 const sessionSource = src(SESSIONS_TS);
-assert.match(sessionSource, /let endReportShared = !!osUser && !assetScope;[\s\S]*?end_report_shared: endReportShared,[\s\S]*?endReportShared = !hookToken;/,
+assert.match(sessionSource, /let endReportShared = !!osUser && !assetScope && !own;[\s\S]*?end_report_shared: endReportShared,[\s\S]*?own = null; endReportShared = true;[\s\S]*?endReportShared = !hookToken;/,
   "전용 자격을 실제로 발급하지 않은 실행에서만 멤버 공용 로그인을 쓴다");
 assert.equal(sessionSource.match(/"LIVELY_ASSET_SCOPE="/g)?.length, 1, "환경 변수는 비격리 분기에서만 만든다");
 assert.doesNotMatch(sessionSource, /-e", "LIVELY_SESSION_ASSET_FILE=/);
-assert.match(sessionSource, /sessionHomeLaunch\(view, boxed, reportAttempt, isolatedReportId\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
+assert.match(sessionSource, /sessionHomeLaunch\(view, \[\.\.\.boxed, \.\.\.model\], reportAttempt, isolatedReportId\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
   "격리된 멤버와 세션 컨테이너는 모두 전환이 끝난 뒤 같은 설정 폴더를 쓴다");
 assert.match(sessionSource, /end_report_id: endReportId \|\| undefined,[\s\S]*?let isolatedReportId = endReportId;[\s\S]*?isolatedReportId \|\|= hookReportId\(hook\);[\s\S]*?"LIVELY_SESSION_REPORT_ID=" \+ \(endReportId \|\| hookReportId\(hookToken\)\)/,
   "중앙 세션의 판 표식 또는 노드의 전용 훅 자격에 묶인 공개 번호를 그 실행에만 넘긴다");

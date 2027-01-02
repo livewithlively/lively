@@ -22,9 +22,10 @@
 //  웹·MCP 표면이고, 진짜 경계는 §4.7 OS 강제(setfacl)가 따로 닫는다. 그렇다고 이 층이 무의미하진 않다:
 //  대시보드 위젯의 '클릭 두 번' 노출과 MCP 를 통한 AI 의 무심한 열람·반출이 실제 사고 경로였다.
 //  #4687 — 셸이 **뜨는 순간**에 작업 폴더를 판정한다: 세션을 새로 열거나 다시 열 때(복원·복제·이어받기 — 모두
-//  createSession)와 중앙에서 위탁 워커를 띄울 때(spawnTaskSession), 작업 폴더가 안 보이거나 그 아래에 못 보는 곳이
+//  createSession)와 중앙에서 위탁의 작업 폴더를 정할 때(tasks.prepareTaskPlace), 작업 폴더가 안 보이거나 그 아래에 못 보는 곳이
 //  있으면 띄우지 않는다(sessionCwdRefusal · 게이트웨이 능력 assertSessionCwdVisible). 띄우는 순간의 판정이라 그 뒤의
 //  변화(공개범위 변경 등)는 이 판정이 다루지 않는다. 노드(사람 컴퓨터) 세션은 그 컴퓨터의 경로라 대상이 아니다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -289,7 +290,7 @@ export function sessionCwdRefusal(gate: SharedFolderGate, rootKey: string, subpa
 
 /**
  * 게이트웨이 능력 `assertSessionCwdVisible`(LivelyUser 를 받는다)의 본체 — 열람 신원(viewer)으로 판정한다.
- *  세션 만들기(createSession)와 중앙 위탁 워커(spawnTaskSession)가 작업 폴더를 정한 뒤 · 폴더를 만들기 전에 부른다.
+ *  세션 만들기(createSession)와 중앙 위탁(tasks.prepareTaskPlace)이 작업 폴더를 정한 뒤 · 폴더를 만들기 전에 부른다.
  *  관리자도 우회하지 않는다(v2) — 긴급열람(effectiveViewer)만 sharedFolderGate 안에서 통과한다.
  *  판정 불가(DB 장애)면 sharedFolderGate 가 던진다 → 셸을 안 띄운다(fail-closed, 위 게이트와 같은 자세).
  *  거절은 남긴다(라우트의 wrap 은 4xx 를 안 남긴다) — «왜 세션이 안 열리나» 를 따라갈 수 있게. 숨은 이름은 남기지 않는다.
@@ -411,13 +412,13 @@ export async function setSharedFolderAcl(
   const actor = ctx?.actor ?? null;
   const uniq = [...new Set((members || []).map((m) => String(m).trim()).filter(Boolean))];
   await withTx(async (c) => {
-    await c.query(`
+    await dataStores.storage(c).query(`
       INSERT INTO shared_folder_acl(path, visibility, updated_by, updated_at) VALUES($1,$2,$3,now())
       ON CONFLICT (tenant_id, path) DO UPDATE SET visibility = EXCLUDED.visibility, updated_by = EXCLUDED.updated_by, updated_at = now()`,
     [path, visibility, actor]);
-    await c.query(`DELETE FROM shared_folder_member WHERE path = $1`, [path]);
+    await dataStores.storage(c).query(`DELETE FROM shared_folder_member WHERE path = $1`, [path]);
     for (const m of uniq) {
-      await c.query(
+      await dataStores.storage(c).query(
         `INSERT INTO shared_folder_member(path, subject_kind, member_id) VALUES($1,'member',$2)`, [path, m]);
     }
   });
@@ -448,8 +449,8 @@ export async function renameSharedFolderAclPrefix(fromRel: string, toRel: string
     // 목적지에 이미 ACL 이 있으면(지웠다 같은 이름으로 다시 만든 폴더 등) PK 충돌이 나므로 먼저 치운다.
     //  ⚠ 옮길 원본과 겹치는 경로는 빼고 지운다 — 안 그러면 지금 옮기려는 행을 먼저 지워 잠금이 통째로 사라진다.
     const targets = [...sources].map((p) => to + p.slice(from.length)).filter((p) => !sources.has(p));
-    if (targets.length) await c.query(`DELETE FROM shared_folder_acl WHERE path = ANY($1::text[])`, [targets]);
-    const upd = await c.query(
+    if (targets.length) await dataStores.storage(c).query(`DELETE FROM shared_folder_acl WHERE path = ANY($1::text[])`, [targets]);
+    const upd = await dataStores.storage(c).query(
       //  오프셋을 JS 에서 세지 않는다 — from.length 는 UTF-16 코드유닛인데 substring 은 **문자** 단위라
       //  이모지가 든 폴더명에서 어긋나 경로가 잘린다. 같은 쪽(PG)에서 세게 한다.
       `UPDATE shared_folder_acl SET path = $1 || substring(path from length($2) + 1) WHERE path = $2 OR path LIKE $3 ESCAPE '\\'`,

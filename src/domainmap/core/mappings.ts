@@ -1,5 +1,6 @@
 // 매핑 행 단위 큐레이션 3종 — 이 파일의 모든 함수는 매핑 1행을 다룬다(merge 의 대량 이동은
 // domains.ts 소유). store-core.mjs 의 confirm/reject/reassignMapping verbatim 이식.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, one, q, withTx } from "../db.js";
 import { httpErr, type Actor, type CurationResult } from "./types.js";
 import { logChange } from "./changelog.js";
@@ -12,7 +13,7 @@ export async function confirmMapping(id: number, actor: Actor): Promise<Curation
   if (!ex) throw httpErr(404, "no such mapping: " + id);
   const before = { status: ex.status, origin: ex.origin };
   const after = { status: "confirmed", origin: "human" };
-  await pool.query("UPDATE mapping SET status=$1,origin=$2,updated_at=$3 WHERE id=$4", ["confirmed", "human", now(), id]);
+  await dataStores.brain(pool).query("UPDATE mapping SET status=$1,origin=$2,updated_at=$3 WHERE id=$4", ["confirmed", "human", now(), id]);
   const cid = await logChange(pool, {
     repoId: ex.repo_id, entityType: "mapping", entityId: id, op: "update", actor,
     before, after, note: "human confirm assignment",
@@ -26,7 +27,7 @@ export async function rejectMapping(id: number, actor: Actor): Promise<CurationR
   if (!ex) throw httpErr(404, "no such mapping: " + id);
   const before = { status: ex.status, origin: ex.origin };
   const after = { status: "rejected", origin: "human" };
-  await pool.query("UPDATE mapping SET status=$1,origin=$2,updated_at=$3 WHERE id=$4", ["rejected", "human", now(), id]);
+  await dataStores.brain(pool).query("UPDATE mapping SET status=$1,origin=$2,updated_at=$3 WHERE id=$4", ["rejected", "human", now(), id]);
   const cid = await logChange(pool, {
     repoId: ex.repo_id, entityType: "mapping", entityId: id, op: "update", actor,
     before, after, note: "human reject assignment",
@@ -90,10 +91,10 @@ export async function setCodeUnitMapping(args: SetMappingArgs): Promise<{ id: nu
     let id: number, action: string;
     const evidence = args.evidence.slice(0, 4000);
     if (ex) {
-      await client.query("UPDATE mapping SET status=$1, origin=$2, confidence=$3, evidence=$4, updated_at=now() WHERE id=$5", [status, origin, confidence, evidence, ex.id]);
+      await dataStores.brain(client).query("UPDATE mapping SET status=$1, origin=$2, confidence=$3, evidence=$4, updated_at=now() WHERE id=$5", [status, origin, confidence, evidence, ex.id]);
       id = ex.id; action = "update";
     } else {
-      const r = await one(client, `INSERT INTO mapping(repo_id,target_kind,target_id,category_id,origin,confidence,status,evidence,created_at,updated_at)
+      const r = await one(dataStores.brain(client), `INSERT INTO mapping(repo_id,target_kind,target_id,category_id,origin,confidence,status,evidence,created_at,updated_at)
         VALUES($1,'code_unit',$2,$3,$4,$5,$6,$7,now(),now()) RETURNING id`, [repo.id, cu.id, cat.id, origin, confidence, status, evidence]);
       id = r.id; action = "insert";
     }

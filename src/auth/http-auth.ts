@@ -106,7 +106,7 @@ export function sessionOrBearer(verifier: BearerVerifier, opts: { appServer?: bo
   return (req, res, next) => {
     const sid = parseSessionCookie(req.headers.cookie);
     if (!sid) { bearer(req, res, next); return; }
-    userFromSession(sid).then((found) => {
+    userFromSession(sid, { strict: true }).then((found) => {
       if (found) {
         //  #6238 AI 웹 칸에서 온 세션 — 화면은 그대로 쓰되 «사람만» 판정(tokenSource === "session")에서는 사람이 아니다.
         const user = surfaceMarked(found, req.headers);
@@ -115,6 +115,10 @@ export function sessionOrBearer(verifier: BearerVerifier, opts: { appServer?: bo
       } else {
         bearer(req, res, next);
       }
-    }).catch(() => bearer(req, res, next));
+    }).catch(() => {
+      if (req.headers.authorization) { bearer(req, res, next); return; }
+      // 로그인이 끝난 것이 아니라 확인하지 못한 것이다. 401 로 답하면 화면이 로그인 창으로 넘어간다.
+      res.status(503).set("Retry-After", "2").json({ error: "로그인을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요." });
+    });
   };
 }

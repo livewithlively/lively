@@ -5,21 +5,22 @@
 //   · AI 세션  = 세션 목록의 «따로 버린» 세션(org_session_trash, 묶음 표식 없음)
 //   · 프로젝트 = project.trashed_at(세션까지 통째로 돌아온다) ＋ 감사 스냅샷의 project(옛 길로 지운 것 — 이름·본문만 돌아온다)
 //   · 자료     = 파일을 지워 숨김 자리에 보관한 자료(파일까지 돌아온다) ＋ 감사 스냅샷의 source(본문만 돌아온다)
-//   · 지식     = 감사 스냅샷의 knowledge
+//   · 지식·분류 = 감사 스냅샷의 knowledge와 category를 각각 제 탭에 표시한다.
 //  «얼마나 돌아오나» 가 출처마다 달라서, 합치되 출처(origin)를 줄마다 들고 다닌다 — 화면이 그 차이를 말해야 한다(#1582).
 
 import { NO_PROJECT_NAME, type TrashExtraCounts } from '@lively/shell';
 
-export type TrashTab = 'sess' | 'proj' | 'src' | 'know';
+export type TrashTab = 'sess' | 'proj' | 'src' | 'know' | 'category';
 
 export const TRASH_TABS: ReadonlyArray<{ key: TrashTab; label: string; unit: string; back: string }> = [
   { key: 'sess', label: 'AI 세션', unit: '세션', back: '되돌리기' },
   { key: 'proj', label: '프로젝트', unit: '프로젝트', back: '복원' },
   { key: 'src', label: '자료', unit: '자료', back: '복원' },
   { key: 'know', label: '지식', unit: '지식', back: '복원' },
+  { key: 'category', label: '분류', unit: '분류', back: '복원' },
 ];
 
-export const isTrashTab = (v: unknown): v is TrashTab => v === 'sess' || v === 'proj' || v === 'src' || v === 'know';
+export const isTrashTab = (v: unknown): v is TrashTab => TRASH_TABS.some(t => t.key === v);
 
 /** GET /api/ui/deleted 의 한 줄(감사 스냅샷 휴지통). locked = 공개범위 제한으로 관리자에게 메타만 보이는 줄. */
 export interface DeletedEntry {
@@ -109,6 +110,9 @@ export function srcItems(deleted: ReadonlyArray<DeletedEntry>, files: ReadonlyAr
 export const knowItems = (deleted: ReadonlyArray<DeletedEntry>): DeletedEntry[] =>
   deleted.filter((d) => d.entity === 'knowledge' && !d.locked).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
+export const categoryItems = (deleted: ReadonlyArray<DeletedEntry>): DeletedEntry[] =>
+  deleted.filter((d) => d.entity === 'category' && !d.locked).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+
 /** 옛 길(하드 삭제)로 지운 프로젝트·태스크 — 이름·본문만 되살릴 수 있는 줄. level 이 없으면 프로젝트로 본다(옛 스냅샷). */
 export const auditProjItems = (deleted: ReadonlyArray<DeletedEntry>): DeletedEntry[] =>
   deleted.filter((d) => d.entity === 'project' && !d.locked).sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -143,13 +147,14 @@ export function matchesQuery(q: string, ...hay: Array<string | null | undefined>
   return hay.some((h) => String(h || '').toLowerCase().includes(needle));
 }
 
-export interface TabCounts { sess: number; proj: number; src: number; know: number }
+export type TabCounts = Record<TrashTab, number>;
 
 /** 휴지통 화면의 목록에서 «나머지 절반» 을 센다 — 탭 숫자와 같은 잣대(잠긴 줄·깨진 id 는 안 센다). */
 export function extraCountsOf(deleted: ReadonlyArray<DeletedEntry>, files: ReadonlyArray<TrashedFile>): TrashExtraCounts {
   const src = srcItems(deleted, files);
   return {
     knowledge: knowItems(deleted).length,
+    category: categoryItems(deleted).length,
     project: auditProjItems(deleted).length,
     source: src.filter((x) => x.origin === 'audit').length,
     files: src.filter((x) => x.origin === 'file').length,

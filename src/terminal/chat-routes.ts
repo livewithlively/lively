@@ -190,12 +190,14 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   const seat = `${currentTenant()?.id ?? ""}|${id}`, last = action === "interrupt" ? stops.get(seat) : undefined, again = !!last && came < last.at + STOP_AGAIN_MS;
   logger.info({ id, userId: uid, action, again, waitMs: Date.now() - came, ...from }, "세션에 키를 누른다");
   if (again) { await last.done; return key; }
-  if (action !== "interrupt") { stops.delete(seat); await press(); return key; }   // 승인 · 거부로 다시 돌기 시작한 것을 멈추는 것은 새 멈춤이다
+  //  하네스는 사람이 멈춘 것을 알려 오지 않는다(#6706). 거부도 도구 하나가 아니라 그 턴을 멈춘다.
+  const watchStop = (): void => { void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ }); };
+  if (action !== "interrupt") { stops.delete(seat); await press(); if (action === "deny") watchStop(); return key; }   // 승인 · 거부로 다시 돌기 시작한 것을 멈추는 것은 새 멈춤이다
   const stop = { at: Infinity, done: press() };   // 누르는 동안 들어온 것도 같은 멈춤이다
   stops.set(seat, stop);
   try { await stop.done; stop.at = Date.now(); } catch (err) { stops.delete(seat); throw err; }
   setTimeout(() => { if (stops.get(seat) === stop) stops.delete(seat); }, 60_000).unref();
-  void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
+  watchStop();
   return key;
 }
 

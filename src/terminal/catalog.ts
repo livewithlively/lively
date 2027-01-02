@@ -6,6 +6,7 @@ import type { SessionStopNote } from "../sessions/session-state.js";   // #4695 
 import type { SessionEndForRow } from "../sessions/session-end.js";   // #4783 — 타입만(같은 이유)
 import type { ReportedState } from "./phase.js";
 import path from "node:path";
+import { MODEL_LIST, splitModel } from "../node/model-line.js";   // #6830 — import 0 인 잎
 import { nodeCodexBin } from "./node-codex-bin.js";
 import os from "node:os";
 import { CLAUDE_AI_CONNECTORS_OFF_ENV, CODEX_APPS_OFF_ARGV } from "./claude-ai-connectors-off.js";   // #4427 · #6302 — import 0 인 잎(대화 런타임과 한 벌)
@@ -189,15 +190,8 @@ export interface Harness {
    *  되려면 세 칸(확인·오토·자동) 모두 argv 로 말해야 한다.
    */
   askModeArgv?: string[];
-  /** 모델마다 허용 추론강도가 다를 때 UI가 잘못된 조합을 만들지 않게 하는 표. 미지정 모델은 --effort 전체 선택지를 쓴다. */
+  /** 모델마다 허용 추론강도가 다를 때 UI가 잘못된 조합을 만들지 않게 하는 표(계열 이름으로 찾는다 — harness-models modelEfforts). 미지정 모델은 --effort 전체 선택지를 쓴다. */
   effortsByModel?: Record<string, string[]>;
-  /**
-   * 그 회사가 **없앤 모델** → 대신 쓰라고 정한 모델(#6830). 없앤 이름은 --model 선택지에서 뺀다 — 무인 실행은 그것만으로 기본값을 쓴다(automationFlags).
-   *  그런데 저장해 둔 세션 설정(세션 복제 · 상시 세션 · 프로젝트의 실행 기본값)과 지난 대화에는 그 이름이 남아 있다. 그 이름으로 세션을
-   *  만들거나 그 모델로 끝난 대화를 이어 열면 대신할 모델로 연다(harness-models currentModel). 표에 없으면 «허용 목록에 없습니다» 로
-   *  세션이 열리지 않는다. 에이전트 설정과 위탁에 적힌 이름도 바꾼다(movedModel).
-   */
-  movedModels?: Record<string, string>;
   // #1516 런처 안내의 하네스별 부분(harnessFailNotice 가 읽는다 — 문구를 그 함수에 하드코딩하지 않는다).
   //  · loginCmd: 비정상 종료의 주원인이 '자격 만료'이고 **셸에서 한 줄로** 복구되는 하네스(codex)만. 있으면
   //    안내가 재시작 대신 이 명령을 준다.
@@ -319,36 +313,25 @@ export const HARNESSES: Harness[] = [
     //  (#5321) 확인 후 실행 — 승인 검토자를 사람으로 못 박는다(config.toml 의 approvals_reviewer 가 auto_review 여도 이 세션은 묻는다).
     //   실측(codex-cli 0.166.0): /status 가 «Approve for me» ↔ 기본을 이 키로 가른다.
     askModeArgv: ["-c", 'approvals_reviewer="user"'],
-    // 2026-08-24 Codex CLI 0.149.1 기준 현행 카탈로그. gpt-5.5를 기본 표기로 남기면
-    // 새 세션 화면에서 5.6 계열을 애초에 고를 수 없어, 실제 설치본보다 UI가 뒤처진다.
     // default 의 뜻(#3778 개정) — 새 세션 화면이 **이 값을 골라 둔다**(그리고 그대로 넘긴다). 종전엔 표기용이라
     //  화면이 «AI 기본값» 이라고만 적었는데, 그러면 무엇으로 열리는지 사람이 알 수가 없었다(원준 2026-09-09).
     //  ⚠ 낡은 문자열에 사용자가 묶이는 것은 여전히 막는다 — 화면은 이 값을 **기억에 저장하지 않는다**(사람이
     //   직접 고른 값만 저장). 그래서 codex 가 기본을 올려 이 줄을 고치면, 손대지 않은 사람은 그대로 따라온다.
     flags: [
-      // 중앙 세션 이미지와 함께 갱신한다 — `codex debug models` 실측(0.172.0 2026-11-24 · 2026-12-06 gpt-6.2-sol · 0.180.0 2026-12-29).
-      //  ⚠ 모델은 codex 를 올리지 않아도 OpenAI 서버가 새로 내려준다(0.172.0 그대로 6.2-sol 이 생겼다 — 맥미니 models_cache.json 실측).
-      //   이 줄은 손으로 적는 표라 새 모델이 나올 때마다 뒤처진다(11-04 6.1 추가 → 11-06 중앙 0.157.1 이 몰라 뺌 → 11-24 다시 넣음 → 12-06 6.2).
-      //  ⚠ 없어지기도 한다 — OpenAI 가 2026-12-02 에 고르는 목록에서 gpt-5.6-sol · gpt-5.6-terra 를 뺐고, ChatGPT 로그인으로 그 이름을 주면
-      //   «The 'gpt-5.6-sol' model is not supported when using Codex with a ChatGPT account.» 로 곧바로 끝난다(실측 2026-12-29, 0.180.0 exec · TUI).
-      //   그 이름이 AUTOMATION_DEFAULTS.codex 여서, ChatGPT 로그인으로 도는 무인 작업은 모델을 따로 정하지 않으면 모두 실패했다(#6830).
-      //   뺀 이름은 아래 movedModels 에 적는다.
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"], default: "gpt-6-sol" },
+      // 모델은 **버전을 뺀 이름(계열)** 으로 적는다 — 버전은 실행할 때 그 자리의 codex 가 «지금 쓸 수 있다» 고 답한 목록에서 고른다(#6830, node/model-line.ts).
+      //  이 표는 그 목록을 아직 모를 때만 쓴다. 아는 컴퓨터에서는 화면도 검사도 그 컴퓨터의 목록을 따른다(harness-models.ts).
+      //  ⚠ 버전을 적지 마라. 새 모델은 codex 를 올리지 않아도 생기고(2026-12-06 gpt-6.2-sol) 있던 모델은 말없이 없어진다(2026-12-02 gpt-5.6-sol) —
+      //   적어 둔 표는 번번이 뒤처졌고, 없어진 이름이 무인 작업의 기본값이던 동안 그 작업이 모두 실패했다.
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-sol", "gpt-terra", "gpt-luna"], default: "gpt-sol" },
       // Codex CLI는 현재 launch-time reasoning effort를 config로 받는다. 일반 --effort 플래그가 아니라
       // session 생성기에서 별도 argv로 정규화한다. UI 계약은 다른 하네스와 동일하게 유지한다.
       { name: "--effort", label: "추론강도(effort)", desc: "", type: "select", choices: ["", "low", "medium", "high", "xhigh", "max", "ultra"], default: "medium" },
     ],
     effortsByModel: {   // `codex debug models` 의 supported_reasoning_levels(0.180.0 까지 같다)
-      "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
-      "gpt-6.1-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
-      "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
-      "gpt-6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
-      "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
-      "gpt-5.6-luna": ["low", "medium", "high", "xhigh", "max"],
+      "gpt-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "gpt-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "gpt-luna": ["low", "medium", "high", "xhigh", "max"],
     },
-    // 대신할 모델은 OpenAI 가 정한 짝이다(learn.chatgpt.com/docs/models). 그 문서는 2026-12-23 부터 쓰던 대화도 옮긴다고 하지만 CLI 0.180.0 으로
-    //  이어 연 대화는 옛 모델 그대로 매 턴 실패했다(실측 2026-12-29, resume · 터미널 화면). 그래서 이어 열 때도 우리가 바꾼다(sessions.ts).
-    movedModels: { "gpt-5.6-sol": "gpt-6.2-sol", "gpt-5.6-terra": "gpt-6.1-terra" },
     // #5332 실측(codex-cli 0.166.0, tmux) — 떠 있는 세션에서 그 자리에서 바뀐다(새 세션으로 넘길 일이 아니다):
     //   `/model gpt-6.1-sol`                  → «Model changed to gpt-6.1-sol medium for this session only» (강도는 그 모델 기본으로 되돌아간다)
     //   `/model --reasoning=xhigh`            → 모델은 그대로 강도만
@@ -389,12 +372,11 @@ export const HARNESSES: Harness[] = [
   },
   {
     // #1519 로 배선(훅·MCP·자산)은 이미 붙어 있는데 **웹 세션 카탈로그에만** 빠져 있던 자리(#1695).
-    // 2026-08-24 설치본 `opencode models` 실측의 기본 제공 모델. 계정별 추가 provider 모델은 이 목록에 없지만,
-    // 적어도 설치 직후 누구나 쓸 수 있는 모델은 상단에서 고를 수 있게 한다. 선택 뒤에는 새 OpenCode 프로세스로 핸드오프된다.
+    // 모델은 계열 이름이다(codex 의 머리말과 같다). 무료 모델은 몇 달이면 바뀐다 — 넉 달을 버틴 것만 적는다(`opencode models`: 2026-08-24 · 12-30 둘 다에 있다).
     key: "opencode", label: "OpenCode", bin: "opencode", provider: { id: "other", label: "그 밖의 제공자" },
     autoApproveFlag: "--auto",   // 실측(1.18.x --help): 명시 deny 가 아닌 권한을 자동 승인
     flags: [
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "opencode/big-pickle", "opencode/hy3-free", "opencode/mimo-v2.5-free", "opencode/muse-spark-1.2-contributor-free", "opencode/nemotron-3-ultra-free", "opencode/nemotron-3.5-lightning-free", "opencode/x-preview-f-free"] },
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "opencode/big-pickle", "opencode/muse-spark-contributor-free", "opencode/nemotron-ultra-free", "opencode/nemotron-lightning-free"] },
     ],
     // 셸에서 그대로 치는 명령은 **명령 줄**로 준다(복사해 붙여넣게) — claude 의 /login 은 TUI 안 입력이라 문장으로 둔다.
     failHint: ["로그인이 필요하다고 나오면 아래를 입력해 제공자를 고르세요:", "", "    opencode auth login"],
@@ -405,11 +387,10 @@ export const HARNESSES: Harness[] = [
     //  bin 은 key 와 다르다(agy). 안내·재시작 문구를 key 로 만들면 없는 명령을 안내하게 된다(harnessFailNotice 참조).
     key: "antigravity", label: "Antigravity", bin: "agy", provider: { id: "google", label: "Google Gemini" },
     autoApproveFlag: "--dangerously-skip-permissions",   // 실측(agy 1.1.13 --help)
-    // 모델은 `agy models` 실측 목록을 그대로 싣는다(2026-09-16 재실측: 3.8 계열이 생기고 3.5 계열은 목록에서 빠졌다).
-    // 없어진 모델을 남기면 고르는 즉시 실패하고, 새 모델을 안 넣으면 화면이 설치본보다 뒤처진다 — 둘 다 목록으로 맞춘다.
-    // codex 와 같은 이유로 빈 값(=하네스 기본)을 기본으로 두어 특정 문자열에 사용자를 묶지 않는다.
+    // 모델은 계열 이름이다(codex 의 머리말과 같다). 2026-12-30 `agy models` 가 준 전부다 — 앞의 표에 있던 이름(gemini-3.8-flash-high …)은 하나도 남아 있지 않았다.
+    // codex 와 달리 빈 값(=하네스 기본)을 기본으로 두어 특정 문자열에 사용자를 묶지 않는다.
     flags: [
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low", "gemini-3.7-flash-high", "gemini-3.7-flash-medium", "gemini-3.7-flash-low", "gemini-3.6-flash-high", "gemini-3.6-flash-medium", "gemini-3.6-flash-low", "gemini-3.1-pro-high", "gemini-3.1-pro-low", "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium"] },
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gemini-helium-xhigh", "gemini-helium-high", "gemini-helium-medium", "gemini-helium-low", "gemini-hydrogen-xhigh", "gemini-hydrogen-high", "gemini-hydrogen-medium", "gemini-hydrogen-low"] },
       { name: "--effort", label: "추론강도(effort)", desc: "", type: "select", choices: ["", "low", "medium", "high"], default: "medium" },   // claude 와 달리 3단계(실측)
     ],
     failHint: ["로그인이 필요하다고 나오면 화면에 뜨는 주소를 브라우저에서 열고, 함께 표시되는 코드를 입력하세요."],
@@ -437,10 +418,9 @@ export const HARNESSES: Harness[] = [
     // #1701 로 배선 완료(hook-file + config.toml 센티넬 + rules 주입) — 5번째 하네스.
     key: "grok", label: "Grok Build", bin: "grok", provider: { id: "xai", label: "xAI" },
     autoApproveFlag: "--always-approve",   // 실측(grok 1.0.3 --help; --yolo 는 별칭이지만 제품 표기가 always-approve)
-    // 2026-08-24 Grok Build 1.0.5 `grok models` 실측: 사용 가능·기본 모델 모두 grok-4.6 하나다.
-    // 더는 목록에 없는 4.5 를 남기면 선택 즉시 실패하므로 제거한다. 빈 값은 하네스 기본을 계속 따른다.
+    // 모델은 계열 이름이다(codex 의 머리말과 같다) — `grok models` 는 grok-4.6 과 grok-4.5 를 준다(2026-12-30).
     flags: [
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "grok-4.6"], default: "grok-4.6" },
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "grok"], default: "grok" },
       { name: "--effort", label: "추론강도(effort)", desc: "모델이 지원하는 단계만 적용됩니다", type: "select", choices: ["", "low", "medium", "high", "xhigh"] },
     ],
     failHint: ["로그인이 필요하다고 나오면 아래를 입력해 브라우저 없이 로그인하세요:", "", "    grok login --device-auth"],
@@ -491,9 +471,7 @@ export function sessionFlagDefaults(harnessKey: string, list: readonly Harness[]
 //
 //  · 대화 등급은 하네스마다 «새 세션 기본 위에 덮을 값» 만 적는다. 없으면 두 등급이 같다(올릴 것도 없다).
 //  · claude 만 나눈다. 모델 값이 하나뿐인 grok 은 나눌 이유가 없고, antigravity·opencode 는 떠 있는 채로 바꾸는 명령이 없다.
-//  · codex 는 #6302 부터 나눴다가(대화 gpt-5.6-sol → 증류 gpt-6-sol) 2026-12-29 에 합쳤다(#6830). gpt-5.6-sol 이 없어져 대화 등급으로 연
-//    세션이 첫 말부터 실패했고, 무인 자동화의 새 기본값(gpt-6.2-sol)을 대화 등급으로 두면 2턴에 오히려 옛 모델로 내려간다. 둘 다 새 세션 화면
-//    기본(gpt-6-sol · medium)이다. 그 전에 gpt-5.6-sol 로 열어 둔 리브 세션은 2턴 직전에 그대로 올라간다(livDistillRaise).
+//  · codex 는 #6302 부터 나눴다가 2026-12-29 에 합쳤다(#6830) — 대화 등급으로 두던 gpt-5.6-sol 이 없어졌다. 둘 다 새 세션 화면 기본이다.
 //    종전엔 «codex 는 판에 따라 다시 열어야 바뀐다(#5332)» 고 나누지 않았다 — 그건 0.157.1 의 사정이다. 0.166.0 부터 `/model <모델>
 //    --reasoning=<강도>` 가 그 자리에서 바뀌고(실측 · runtimeCmd 머리말) 중앙 세션 이미지는 0.172.0 이다. 그래서 스윕(second-turn-sweep)은
 //    **그 세션의 판**을 보고(codex-runtime-switch.codexSwitchPlan) 그 명령을 아는 판에서만 올린다 — 모르는 판·옛 판은 종전대로 올리지
@@ -523,7 +501,7 @@ export function livSessionFlags(harnessKey: string, tier: LivTier, list: readonl
 }
 
 /**
- * 2턴 직전에 떠 있는 리브 세션을 증류 등급으로 올릴 값 — 지금 세션 플래그(current)와 다른 축만.
+ * 2턴 직전에 떠 있는 리브 세션을 증류 등급으로 올릴 값 — 지금 세션 플래그(current)와 다른 축만. 버전만 다른 모델은 같은 것으로 본다.
  *  올릴 것이 없거나 그 하네스가 그 축을 떠 있는 채로 못 바꾸면(runtimeCmd 없음) 그 축은 뺀다. 순서는 모델 → 강도.
  *  ⚠ current 를 모르면(옛 세션 — 장부에 flags 없음) 올리지 않는다: #6080 이전에 연 리브 세션은 이미 증류 등급이다.
  */
@@ -535,7 +513,7 @@ export function livDistillRaise(harnessKey: string, current: Readonly<Record<str
   const out: Array<{ axis: "model" | "effort"; value: string }> = [];
   for (const [axis, flag] of [["model", "--model"], ["effort", "--effort"]] as const) {
     const v = want[flag];
-    if (!v || current[flag] === v || !h?.runtimeCmd?.[axis]) continue;
+    if (!v || splitModel(current[flag] ?? "").line === v || !h?.runtimeCmd?.[axis]) continue;
     out.push({ axis, value: v });
   }
   return out;
@@ -547,11 +525,12 @@ export function livDistillRaise(harnessKey: string, current: Readonly<Record<str
  *    강도가 그 모델의 기본으로 되돌아가서(실측 0.166.0 — codex runtimeCmd 머리말) 강도가 같아 보여도 함께 적어야 한다(#6302).
  *  · 그 밖은 축마다 한 줄(claude `/model` · `/effort` — 종전 그대로).
  *  set 은 명령이 실제로 바꾸는 축 전부다(부르는 쪽이 넣은 뒤 장부에 적는다 — 복원이 바꾼 값으로 다시 뜨게).
+ *  exact 는 계열 이름을 그 컴퓨터의 버전으로 바꾸는 일이다(#6830) — 떠 있는 하네스는 계열 이름을 모른다. 빈 글이면 그 축은 올리지 않는다.
  */
 export function livDistillCommands(harnessKey: string, current: Readonly<Record<string, string>> | null | undefined,
-  list: readonly Harness[] = HARNESSES): { cmds: string[]; set: Record<string, string> } {
-  const raise = livDistillRaise(harnessKey, current, list);
+  exact: (model: string) => string = (m) => m, list: readonly Harness[] = HARNESSES): { cmds: string[]; set: Record<string, string> } {
   const h = list.find((x) => x.key === harnessKey);
+  const raise = livDistillRaise(harnessKey, current, list).map((r) => (r.axis === "model" ? { ...r, value: exact(r.value) } : r)).filter((r) => r.value);
   if (!raise.length || !h?.runtimeCmd) return { cmds: [], set: {} };
   const model = raise.find((r) => r.axis === "model")?.value;
   const effort = raise.find((r) => r.axis === "effort")?.value ?? (model ? livSessionFlags(harnessKey, "distill", list)["--effort"] : undefined);
@@ -580,11 +559,11 @@ export function livDistillCommands(harnessKey: string, current: Readonly<Record<
 // 값의 근거(codex·antigravity 는 2026-09-16 #4008 · claude 는 2026-10-28 · 각 CLI 실측 목록과 대조):
 //  · claude      sonnet/high       — 2026-10-28 결정. #2467(8/31) 의 «증류는 소넷 고정 · effort high» 로 되돌렸다(#4008 에서 opus/low 였다).
 //                                    별칭 `sonnet` = 최신 Sonnet.
-//  · codex       gpt-6.2-sol/medium — 2026-12-29 에 gpt-5.6-sol 에서 바꿨다(#6830). OpenAI 가 gpt-5.6-sol 을 없애면서 대신 쓰라고 정한 모델이고,
-//                                    등록 에이전트의 Codex 실행(agent-jobs/runner.ts codexScheduleArgv)이 이미 쓰는 값이다. Codex CLI 0.166.0 부터 안다.
-//                                    ⚠ 이 이름도 언젠가 없어진다. 그때 이 값과 --model 선택지, movedModels 를 함께 고친다.
-//  · antigravity gemini-3.8-flash-high — 이 하네스는 모델 이름에 강도가 박혀 있고(`-high`) --effort 도 따로 받는다.
-//  · grok        grok-4.6/medium   — 지정 없음. `grok models` 에 모델이 하나뿐이라 그것 + 중간 강도로 둔다.
+//  · codex       gpt-sol/medium    — 사람이 정한 것은 gpt-5.6-sol 이었다. 그 모델이 없어져 계열로 적는다(#6830). 등록 에이전트의 Codex 실행도 같은 값이다(runner.ts codexScheduleArgv).
+//  · antigravity gemini-hydrogen-high — 사람이 정한 것은 gemini-3.8-flash-high 였다. 2026-12-30 에 Flash 계열이 목록에 없어, 구글이 «빠르고 믿을 만한 코딩» 이라고 적은 계열로 바꿨다.
+//                                    이 하네스는 모델 이름에 강도가 박혀 있고(`-high`) --effort 도 따로 받는다.
+//  · grok        grok/medium       — 지정 없음. 중간 강도로 둔다.
+//  claude 밖의 이름은 계열이다. 버전은 실행할 때 고른다(node/model-line.ts). 그 계열이 없는 자리에서는 모델을 정하지 않고 그 도구의 기본값으로 돈다.
 //
 // ⚠ **하네스가 정해진 뒤에** 대입해야 한다. 이 값들은 하네스마다 문법이 달라서(opus 는 codex 에서 무의미),
 //  하네스 해소 전에 flags 를 굳히면 harnessFlagArgs 가 choices 밖이라며 **조용히 버리고** 다시 CLI 기본으로
@@ -592,26 +571,28 @@ export function livDistillCommands(harnessKey: string, current: Readonly<Record<
 export interface AutomationRun { model: string; effort: string }
 export const AUTOMATION_DEFAULTS: Record<string, AutomationRun> = {
   claude: { model: "sonnet", effort: "high" },
-  codex: { model: "gpt-6.2-sol", effort: "medium" },
-  antigravity: { model: "gemini-3.8-flash-high", effort: "high" },
-  grok: { model: "grok-4.6", effort: "medium" },
+  codex: { model: "gpt-sol", effort: "medium" },
+  antigravity: { model: "gemini-hydrogen-high", effort: "high" },
+  grok: { model: "grok", effort: "medium" },
 };
 
-/** 그 하네스가 이 플래그로 받는 값인가(카탈로그 choices 가 정본). 빈 값은 '미지정'이라 false. */
-function flagAccepts(harnessKey: string, flag: string, value: string): boolean {
-  if (!value) return false;
-  const def = HARNESSES.find((h) => h.key === harnessKey)?.flags.find((f) => f.name === flag);
-  if (!def) return false;
-  return !def.choices || def.choices.includes(value);
+/**
+ * 그 하네스에 넘겨도 되는 모델 이름인가 — 선택지에 있거나, 목록을 물을 수 있는 하네스면 선택지와 **같은 계열**이다(#6830).
+ *  저장된 설정에는 버전이 든 이름이 남아 있다. 그 버전이 없어졌는지는 실행할 때 안다 — 거기서 같은 계열의 가장 새 것으로 바꾼다(node/model-line.ts).
+ */
+export function knowsModel(h: Pick<Harness, "key" | "flags">, name: string, listed: readonly string[] = []): boolean {
+  const choices = h.flags.find((f) => f.name === "--model")?.choices;
+  if (!choices) return false;
+  const names = [...choices, ...listed], { line } = splitModel(name);
+  return names.includes(name) || (Object.hasOwn(MODEL_LIST, h.key) && names.some((n) => !!n && splitModel(n).line === line));
 }
 
-/**
- * 없앤 모델이면 대신할 모델, 아니면 그대로(순수, #6830) — 에이전트 설정과 위탁에 적힌 모델이 지난다. 그대로 두면 그 실행이 매번 실패한다.
- *  세션은 그 컴퓨터의 목록까지 보고 정한다(harness-models currentModel).
- */
-export function movedModel(harnessKey: string, model: string): string {
-  const moved = HARNESSES.find((h) => h.key === harnessKey)?.movedModels;
-  return moved && Object.hasOwn(moved, model) ? moved[model]! : model;
+/** 그 하네스가 이 플래그로 받는 값인가(카탈로그가 정본). 빈 값은 '미지정'이라 false. */
+export function flagAccepts(harnessKey: string, flag: string, value: string): boolean {
+  if (!value) return false;
+  const h = HARNESSES.find((x) => x.key === harnessKey), def = h?.flags.find((f) => f.name === flag);
+  if (!h || !def) return false;
+  return !def.choices || def.choices.includes(value) || (flag === "--model" && knowsModel(h, value));
 }
 
 /**
@@ -799,8 +780,10 @@ export interface PreparedAppSession {
 export interface CreateInput {
   /** 새 대화에서 사람이 직접 고른 담당. 세션 권한은 만든 사람에게 그대로 둔다. */
   agentKey?: string;
+  sessionSettings?: import("../agent-runtime/entry-settings.js").SessionPreferences;
+  requestSettings?: import("../agent-runtime/entry-settings.js").RequestPreferences;
   /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
-  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "tools", string[]>>;
+  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "apps_off" | "tools", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
@@ -848,6 +831,8 @@ export interface CreateInput {
   // #4684 — 새 id 복원일 때 **옛 세션 id**. 옛 세션에 붙어 있던 앱을 새 세션으로 넘기고(org_session_app) 그 앱 폴더를 새 컨테이너에
   //  붙인다. 같은 id 복원(reuseId)은 기록이 그 id 에 그대로 있어 필요 없다. 게이트웨이 능력(sessionAppFolders)이 없으면(노드) 무시한다.
   carryAppsFrom?: string;
+  /** 이 대화를 이어 새 대화를 연다(복제, 다른 AI로 열기). 직접 고르지 않은 담당은 새 대화의 상태를 적을 때 원래 대화에서 옮긴다. */
+  carryHeldFrom?: string;
   // 이 세션을 만든 **상시세션(org_managed_session)의 id**. ensureManagedSession 만 넘긴다(사람·라우트 경로엔 없다).
   //  · #1059 E — 값이 있으면 desired-state DB 미러를 만들지 않는다(keep-alive 가 그 영속을 소유).
   //  · #2170 — 그 id 를 `@box_managed` 로 세션에 **박는다**. 정리기가 "내가 만든 세션"을 판정하는 유일한 근거다
@@ -876,6 +861,8 @@ export interface CreateInput {
   /** #6706 — 오래된 대화를 줄여서 열지 묻지 않고 그대로 이어 연다(RESUME_AS_IS_ENV). 라이블리가 넣은 말로 하던 일을 잇는 세션만 싣는다. 그 자리에는 고를 사람이
    *  없다. 이 칸을 모르는 옛 노드는 종전대로 묻는다. */
   resumeAsIs?: boolean;
+  /** #6830 — flags 가 저장해 둔 값이다(되살리기 · 복제 · 이동 · 상시 세션). 그 사이 없어진 모델이면 거절하지 않고 그것만 빼고 연다(launch-model.checkModel). */
+  savedFlags?: boolean;
   // #6053 — **복원 전용**: 이어받는(resume) codex 대화의 기록 파일 경로(그 세션 행의 transcript_path — 훅이 보고한 값).
   //  여럿이 쓰는 컴퓨터가 세션을 구성원별 CODEX_HOME 으로 띄우게 된 뒤(#6355), 그 전에 만든 대화의 기록은 그 컴퓨터의 기본
   //  codex 홈(~/.codex)에 남아 `codex resume <id>` 가 못 찾았다. 노드가 이 경로를 근거로 그 기록을 구성원 홈에 **복사**해 둔다

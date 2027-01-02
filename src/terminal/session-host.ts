@@ -42,7 +42,7 @@
 //  세션 **op**(생성·삭제·수정…)는 DB 표면을 끌어오므로 이 파일이 아니라 `session-ops.ts` 에 있다.
 //  그 둘을 한 파일에 두면 attach 워커가 op 층의 무게를 통째로 상속한다 — 층을 가른 이유가 그것이다.
 import { attachSession, killAttachedPtys, liveAttachCount } from "./terminal-pty.js";
-import type { AttachSocket } from "./terminal-pty.js";
+import type { AttachSessionOptions, AttachSocket } from "./terminal-pty.js";
 import { execTopology } from "../exec-topology.js";
 
 /**
@@ -83,6 +83,8 @@ export interface SessionHostOptions {
    *  이걸 빠뜨리면 **조용히 안 죽는 워커**가 된다(12행 시험이 그 동작을 고정한다).
    */
   onIdle?: () => void;
+  /** 터미널이 보낸 메시지를 그대로 함께 본다. `run` 으로 받은 컨텍스트 안에서 부른다. 노드의 것은 게이트웨이가 중계하며 보므로 주지 않는다. */
+  onMessage?: (id: string, raw: unknown) => void;
   /** 주기 보고 — 살아있는 attach 수(#687 누수 지표). 안 주면 타이머를 안 건다. */
   onStat?: (live: number) => void;
   idleExitMs?: number;
@@ -95,7 +97,7 @@ export interface SessionHostOptions {
    *  살림을 시험하려면 PTY 를 실제로 띄우지 않아야 한다. 코드베이스의 기존 규약과 같은 모양이다
    *  (`installAttachOwnedPids`·`installTenantSlugResolver` 도 같은 이유의 주입점이다).
    */
-  attachImpl?: (sock: AttachSocket, id: string) => void;
+  attachImpl?: (sock: AttachSocket, id: string, opts?: AttachSessionOptions) => void;
 }
 
 const IDLE_EXIT_MS = 60_000; // 세션이 0이 된 뒤 이만큼 조용하면 나간다(워커 누적 방지). 새 attach 오면 취소.
@@ -137,6 +139,7 @@ export class SessionHost {
    *
    * @param run 어댑터가 주는 컨텍스트 래퍼. fd 어댑터는 `withTenant(t, fn)`, WS 중계 어댑터는 그대로 실행.
    *            (이 모듈이 테넌시를 import 하지 않으려고 뒤집은 방향이다 — 머리말의 import 최소 규율.)
+   * @param opts attach 본체에 그대로 넘긴다. 노드의 입력은 게이트웨이가 중계하며 거르므로 노드는 주지 않는다.
    *
    * @returns **false = 이 호스트가 거절했다**(종료 중 — 소켓은 이미 닫았다). 어댑터는 그때 «열렸다» 가
    *          아니라 실패를 알려야 한다. 안 그러면 종료 창(SIGTERM~exit 사이 수백 ms)에 들어온 채널이
@@ -146,7 +149,7 @@ export class SessionHost {
    *  `ws.close()` 를 **동기로** 부르는데(스폰 반복 실패 쿨다운), 나중에 등록하면 그 close 를 놓쳐
    *  세션이 장부에 영원히 남는다(= 유휴 종료가 영영 안 걸린다).
    */
-  attach(sock: AttachSocket, id: string, run: (fn: () => void) => void = (fn) => fn()): boolean {
+  attach(sock: AttachSocket, id: string, run: (fn: () => void) => void = (fn) => fn(), opts?: Pick<AttachSessionOptions, "through">): boolean {
     if (this.stopped) { try { sock.close(); } catch { /* noop */ } return false; }
     this.cancelIdleExit();
     this.sessions.set(id, (this.sessions.get(id) ?? 0) + 1);
@@ -160,8 +163,10 @@ export class SessionHost {
       this.opts.onSessionEmpty?.(id);
       this.armIdleExit();
     });
+    const { onMessage } = this.opts;
+    if (onMessage) sock.on("message", (raw) => run(() => onMessage(id, raw)));
     const impl = this.opts.attachImpl ?? attachSession;
-    run(() => impl(sock, id));
+    run(() => impl(sock, id, opts));
     return true;
   }
 

@@ -10,6 +10,7 @@
 //  BG1~BG7 30초 넘는 도구(run.background — 결정 상민 2026-10-29): 백그라운드 작업(#4486)으로 돌리고 대신 기다림 — 가짜 Lambda 의 비동기 부르기가 이벤트를
 //   **진짜 검사 층의 작업 길**(claim · 결과 보고)로 넘긴다 · 진행 알림 · 못 끝나면 작업 번호 → app_job_get · 작업의 권한 상한(부른 연결의 권한).
 //  OW1~OW9 앱 서버가 보낸 본인 구독 실행(#1639): 도구를 부른 자리(사람 · 위탁 세션 · 작업 AI)가 부르기 · 작업 행에 남고, 앱이 그 돌기 신원으로 실제 app_ai_run 능력을 부를 때 판정이 그것을 읽는다.
+import "../../scripts/test-app-isolation.mjs";
 import "../../scripts/test-apps-root.mjs";   // #4778 앱 폴더 자리를 임시 폴더로
 import pg from "pg";
 import crypto from "node:crypto";
@@ -121,7 +122,7 @@ try {
   const { aiRunCapabilities } = await import(`${D}/capabilities/ai-runs.js`);
   const aiRunCap = aiRunCapabilities.find((c) => c.name === "app_ai_run");
   gw.post("/api/test/ai-runs", sessionOrBearer(verifier, { appServer: true }), async (req, res) => {
-    try { res.json(await aiRunCap.handler(req.body, req.auth?.extra, { source: "web" })); } catch (e) { res.status(e?.status ?? 500).json({ message: String(e?.message ?? e) }); }
+    try { res.json(await aiRunCap.handler(req.body, req.auth?.extra, { source: "web" })); } catch (e) { res.status(e?.status ?? 500).json({ message: String(e?.message ?? e), code:e?.body?.code }); }
   });
   registerMcpTransport(gw, bearerWithResourceMetadata(verifier));
   gwServer = http.createServer(gw);
@@ -232,10 +233,17 @@ try {
       }
       if (u.pathname === "/api/tools/own") {
         //  #1639 받은 돌기 신원으로 AI 실행을 보낸다 — 판정이 낸 상태 · 글을 그대로 돌려준다.
-        const r = await fetch(`${GW}/api/test/ai-runs`, { method: "POST", headers: { authorization: `Bearer ${fn.token}`, "x-lively-identity": id, "content-type": "application/json" },
-          body: J({ prompt: "내 질문", agent: true }) });
+        const ask = async agent => {
+          const r = await fetch(`${GW}/api/test/ai-runs`, { method: "POST", headers: { authorization: `Bearer ${fn.token}`, "x-lively-identity": id, "content-type": "application/json" },
+            body: J({ prompt: "내 질문", agent }) });
+          return { status:r.status, body:await r.json().catch(()=>null) };
+        };
+        const tool = await ask(true);
+        // 자동 도구 요청은 담당 검사에서 먼저 멈춘다. 단발 실행도 따로 보내 기존 구독 보호를 함께 확인한다.
+        const run = tool.status===409 && tool.body?.code==="agent_required"
+          ? {...await ask(false), blocked_tool:tool.body.code} : tool;
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(J({ run: { status: r.status, body: await r.json().catch(() => null) } }));
+        res.end(J({ run }));
         return;
       }
       if (u.pathname === "/api/tools/own-nested") {
@@ -584,7 +592,7 @@ try {
       && Array.isArray(jb1?.scope_ceiling) && ob1.me.body.scopes.every((x) => jb1.scope_ceiling.includes(x)), J({ me: ob1?.me, ceiling: jb1?.scope_ceiling }));
   await cap("me_app_grant").handler({ app_id: "wiki" }, P("carol"), ctx);   // E5e 가 거둔 동의를 되돌린다
   const Cb = await mcp(tok.carol);
-  const rb2 = await Cb.call("ask_bg", { q: "좁은 토큰" });
+  const rb2 = await Cb.call("ask_bg", { q: "좁은 토큰", lively_request_id: "limited-ask" });
   const ob2 = (() => { try { return JSON.parse(textOf(rb2)); } catch { return null; } })();
   chk("BG2 ★ 좁은 토큰(memory 하나)으로 background 도구 — 작업의 돌기 신원도 memory 를 넘지 않는다(동기 길과 같은 상한 · 구성원 · 동의가 더 넓어도)",
     !rb2.isError && ob2?.me?.body?.userId === "carol" && J(ob2?.me?.body?.scopes) === J(["memory"]) && J((await jobRows()).at(-1)?.scope_ceiling) === J(["memory"]), J({ rb2, me: ob2?.me }));
@@ -647,8 +655,8 @@ try {
   const childOf = (r) => { try { return JSON.parse(textOf(r)).child; } catch { return null; } };
   const meOf = (child) => child?.body?.result?.json?.me?.body;
   const Cc = await mcp(tok.carol);
-  const rs10 = await Cc.call("spawn_tool", {});
-  const rb10 = await Cc.call("spawn_bg", {});
+  const rs10 = await Cc.call("spawn_tool", { lively_request_id: "limited-child" });
+  const rb10 = await Cc.call("spawn_bg", { lively_request_id: "limited-child-bg" });
   await Cc.close();
   const ra10 = await A.call("spawn_tool", {});
   const [cs10, cb10, ca10] = [childOf(rs10), childOf(rb10), childOf(ra10)];
@@ -752,20 +760,25 @@ try {
   chk("OW5 모르는 세션에서 부른 도구 — 막는 쪽(403 · 표시 true)", ow5?.status === 403 && (await lastCallFlag()) === true, J(ow5));
   const ow5b = runOf(await Ax.call("own_tool"));
   chk("OW5b 외부 실행 id — 게이트웨이가 띄우지 않은 하네스라 사람으로 본다(판정을 지난다 · 표시 false)", passed(ow5b) && (await lastCallFlag()) === false, J(ow5b));
-  const ow6 = runOf(await Ah.call("own_bg"));
+  const jobsBefore = await itemsPool.query("SELECT id FROM org_app_job ORDER BY id");
+  const missingRequest = await Ah.call("own_bg");
+  const jobsAfter = await itemsPool.query("SELECT id FROM org_app_job ORDER BY id");
+  chk("OW6a 세션에 연결한 OAuth 변경 도구는 요청 번호가 없으면 작업을 만들지 않는다",
+    missingRequest.isError && codeOf(missingRequest) === "invalid_request_key" && J(jobsBefore.rows) === J(jobsAfter.rows));
+  const ow6 = runOf(await Ah.call("own_bg", { lively_request_id: "own.6" }));
   const ow6Flag = await lastJobFlag();
   chk("OW6 ★ background 도구(사람 세션) — 작업의 돌기 신원으로도 판정을 지난다 · 작업 표시 false", passed(ow6) && ow6Flag === false, J({ ow6, ow6Flag }));
-  const ow7 = runOf(await At.call("own_bg"));
+  const ow7 = runOf(await At.call("own_bg", { lively_request_id: "own.7" }));
   const ow7Flag = await lastJobFlag();
   chk("OW7 ★ background 도구(위탁 세션) — 작업 표시 true · 403", ow7?.status === 403 && /사람이 보는 세션/.test(ow7?.body?.message ?? "") && ow7Flag === true, J({ ow7, ow7Flag }));
-  const ow8Raw = await At.call("own_nested_bg");
+  const ow8Raw = await At.call("own_nested_bg", { lively_request_id: "own.8" });
   const ow8 = (() => { try { return JSON.parse(textOf(ow8Raw))?.child?.result?.json?.run ?? null; } catch { return null; } })();
   const nested = (await itemsPool.query(`SELECT depth, unattended FROM org_app_job ORDER BY id DESC LIMIT 2`)).rows;
   chk("OW8 ★ 위탁 세션 → 작업 → 앱이 시작한 다음 작업 — 표시를 물려받아 403(작업 하나로 표시를 벗지 못한다)",
     ow8?.status === 403 && nested[0]?.depth === 1 && nested.every((x) => x.unattended === true), J({ ow8, nested }));
-  await At.call("spawn_tool", {});
+  await At.call("spawn_tool", { lively_request_id: "spawn.8b" });
   const ow8b = await lastJobFlag();
-  await Ah.call("spawn_tool", {});
+  await Ah.call("spawn_tool", { lively_request_id: "spawn.8c" });
   const ow8c = await lastJobFlag();
   chk("OW8b ★ 위탁 세션 → 동기 도구 → 앱이 시작한 작업 — 부르기의 표시를 물려받는다 · 사람 세션의 동기 도구면 false", ow8b === true && ow8c === false, J({ ow8b, ow8c }));
   //  작업 AI 의 토큰 — 사람이 시킨 작업(앱 작업이 아니라 일반 토큰)의 AI 가 앱 도구를 거쳐 다시 구독을 돌리려는 길.
@@ -773,6 +786,8 @@ try {
   await itemsPool.query(`INSERT INTO org_agent_job(status, requester, account_kind, account_member, cwd, prompt, timeout_sec, mcp_token_hash) VALUES('running','alice','subscription','alice','/work/shared/project/1','일',600,$1)`, [jt.tokenHash]);
   const Aj = await mcp(jt.token);
   const ow9 = runOf(await Aj.call("own_tool"));
+  chk("OW9a 위탁·세션 미확인·앱 작업·하위 작업·작업 토큰의 도구 실행은 담당 지정 전까지 보류한다",
+    [ow4,ow5,ow7,ow8,ow9].every(o=>o?.blocked_tool==="agent_required"));
   chk("OW9 ★ 작업 AI 의 토큰으로 부른 도구 — 부르기 표시 true · 403(작업이 앱 도구를 거쳐 구독을 낳지 못한다)", ow9?.status === 403 && /사람이 보는 세션/.test(ow9?.body?.message ?? "") && (await lastCallFlag()) === true, J(ow9));
   await itemsPool.query(`DELETE FROM org_agent_job WHERE mcp_token_hash=$1`, [jt.tokenHash]);
   //  롤 창 — 표시 칸이 아직 없을 때: 표시 읽기는 false · 보통 부르기는 돈다 · 표시를 달 부르기만 실패한다(닫힘). 끝나면 같은 DDL 로 되돌린다.

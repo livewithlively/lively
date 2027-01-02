@@ -1,6 +1,6 @@
 // 실패 위탁 세션 회수(#1675 ①) — **보존에 상한을 씌운다.**
 //
-// 배경: 위탁 워커 세션은 작업이 끝나도 셸로 남는다(`tasks.ts` taskScript 의 `exec $SHELL`). 성공하면
+// 배경: 위탁 워커 세션은 작업이 실패하면 셸로 남는다(`work-pane.ts` 의 `exec $SHELL`). 성공하면
 //  스케줄러가 곧바로 정리하지만 **실패는 일부러 남겼다** — 웹터미널로 열어 그 자리에서 재현·검시하라고.
 //  의도된 설계이고 실제로 쓰인다(#1101·#1289 진단이 그 경로였다).
 //
@@ -35,6 +35,7 @@
 //  ⓑⓒ **백오프 + 재시도 상한 + 포기 마킹** — ⓐ 로 못 끝난 실패는 지수 백오프로 물러나고, 상한을 넘기면
 //    `session_reap_gave_up` 을 찍고 큐에서 뺀다 + 경보. ⓐ 만 고치면 **다음 미지의 영구 실패가 또 이틀을 돈다** —
 //    끝을 만드는 건 이쪽이다. 포기 마커는 `session_reaped` 와 **다른 칸**이다(걷었다고 거짓말하지 않는다).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { sendBoxAlert } from "../ops/alerts.js";
@@ -208,7 +209,7 @@ async function listUnreapedFailed(): Promise<FailedTaskRow[]> {
 /** 회수 완료 표시 — 다음 tick 이 같은 세션을 다시 걷지 않게. */
 async function markReaped(ids: number[]): Promise<void> {
   if (!ids.length) return;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET result = COALESCE(result,'{}'::jsonb) || '{"session_reaped":true}'::jsonb, updated_at=now()
       WHERE id = ANY($1::int[])`, [ids]);
 }
@@ -221,7 +222,7 @@ async function markReaped(ids: number[]): Promise<void> {
  *  쓰기 자체가 희소하므로(태스크당 총 10회 남짓) 비용은 무시할 수 있다.
  */
 async function markReapAttempt(id: number, fails: number, nextAt: string): Promise<void> {
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_task
         SET result = COALESCE(result,'{}'::jsonb) || jsonb_build_object('session_reap_fails', $2::int, 'session_reap_next_at', $3::text),
             updated_at = now()
@@ -233,7 +234,7 @@ async function markReapAttempt(id: number, fails: number, nextAt: string): Promi
  *  전자는 「없어졌다」, 이건 「못 걷었고 더는 안 해본다」다. 둘을 한 칸으로 뭉개면 사후에 구분이 불가능하다.
  */
 async function markReapGaveUp(id: number, fails: number, why: string): Promise<void> {
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_task
         SET result = COALESCE(result,'{}'::jsonb) || jsonb_build_object('session_reap_gave_up',
               jsonb_build_object('at', to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'fails', $2::int, 'why', $3::text)),

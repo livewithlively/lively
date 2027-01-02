@@ -72,7 +72,9 @@ try {
   await createNode({ id: "mini-shared", owner: OWNER, shared: true }, "pgt"); // 공유 노드
   await itemsPool.query(`UPDATE org_node SET agent_harnesses = ARRAY['claude','codex','shell'] WHERE id IN ('pc-owner','mini-shared')`);
 
-  const base = (over = {}) => ({ action: "agent_headless", interval_sec: 3600, params: { prompt: "p", node: "pc-owner", harness: "claude", ...over } });
+  await itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, stage) VALUES('np-helper', '담당', $1, $1, 'working')`, [OWNER]);
+
+  const base = (over = {}) => ({ action: "agent_headless", interval_sec: 3600, params: { prompt: "p", node: "pc-owner", harness: "claude", agent_key: "np-helper", ...over } });
 
   // S1
   let r = await call("cron_set", { id: "np-s1", ...base({ enabled_by: OTHER }) }, U(OWNER));

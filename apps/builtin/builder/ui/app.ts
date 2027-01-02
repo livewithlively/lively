@@ -14,7 +14,7 @@
 import {
   api, builderRoute, builderSeeRoute, builderSessionName, builderSessionWhat, type BuilderWhere, draftStageText, fetchAppVersions, hasScope, installedAppFace,
   isBuilderSession, isBuildingSession, isEditSessionLabel, padTileId, parseBuilderHash, parseBuilderRoute, purgeSessionRecord, readPadHidden, revertApp,
-  sessionTrashOp, studioRecBuildingFor, togglePadHidden, verJ, verName, versionNote,
+  appPropertiesButton, changeAppEnabled, confirmAppChange, openAppProperties, sessionTrashOp, studioRecBuildingFor, togglePadHidden, verJ, verName, versionNote,
 } from '@lively/shell';
 import { appGlassIcon, el, icon, toast } from '@lively/ui';
 import { PLACE, type StudioPlace } from './flow.js';
@@ -410,7 +410,8 @@ async function paintList(v: View, env: BuilderEnv, soft = false, fetch = !soft):
     el('span', { class: 'v2-bld-crumb', text: '내가 만든 앱 ' + mine.length + ' · 만들던 앱 ' + drafts.length }),
     el('span', { class: 'v2-studio-sp' }),
     team.length ? el('button', { class: 'btn btn-ghost', type: 'button', text: (v.teamOpen ? '팀원이 만든 앱 접기' : '팀원이 만든 앱 ' + team.length), onclick: () => { v.teamOpen = !v.teamOpen; refresh(); } }) : null,
-    el('button', { class: 'v2-bld-pri', type: 'button', onclick: () => { location.hash = builderRoute('new'); } }, icon('plus', 'v2-ic'), el('span', { text: '새 앱' }))]));
+    el('button', { class: 'v2-bld-pri', type: 'button', onclick: () => { location.hash = builderRoute('new'); } }, icon('plus', 'v2-ic'), el('span', { text: '새 앱' })),
+    appPropertiesButton('builder', '앱빌더')]));
   v.list.replaceChildren(...kids([
     sec('만들던 앱', '이어서 만들 수 있어요. 다른 컴퓨터에서도 보여요.', drafts.map(draftCard), '만들던 앱이 없어요. 「+ 새 앱」으로 시작해 보세요.'),
     sec('내가 만든 앱', '고치기 · 배포 설정 · 버전 되돌리기', mine.map((a) => appCard(a, true)), '아직 만든 앱이 없어요'),
@@ -515,41 +516,37 @@ function paintPanel(v: View, a: BApp | null, m: { id: string; name: string }, hi
   //  #4667 나만 보는 앱은 책임자 · 관리자가 지운다(/discard) · 공개한 앱은 관리자만(/remove). 지울 수 없는 사람에게는 단추를 안 보인다(감사 1-7 — 누르면 «바꾸지 못했어요» 만 떴다).
   const canDel = !a.builtin && (a.visibility === 'me' ? a.isOwner || admin : admin);
   const del = el('button', { class: 'btn btn-ghost btn-sm v2-bld-danger', type: 'button', text: '앱 지우기' }) as HTMLButtonElement;
-  del.onclick = () => {
-    //  지우면 그 앱의 앱빌딩 세션도 완전히 지운다 — 남겨 두면 세션 목록에서 «② 세부 기획» 의 만들던 앱으로 되살아났다(감사 1-2). 보통 AI 세션은 건드리지 않는다.
-    if (del.dataset.arm) {
-      delete del.dataset.arm; del.disabled = true;
-      void post(a.visibility === 'me' ? '/discard' : '/remove', {}, '「' + a.title + '」 앱을 지웠어요', async () => {
-        //  이 브라우저의 기록에 있는 세션은 앱빌더가 연 세션이라 그대로 지운다(셸 목록에서 잘렸어도 · 리뷰 N2). 앱의 만들기 세션은 앱빌딩 세션일 때만.
-        const sids = new Set(studioRecs().filter((r) => r.appId === a.id || r.draftId === a.id).map((r) => r.sid));
-        const own = await builderSessionOf(env, a.buildSession);
-        if (own) sids.add(own);
-        for (const sid of sids) {
-          deletedSids.add(sid); dropStudioRec(sid);
-          const w = await purgeBuildSession(env, sid).catch((e) => errText(e));
-          if (w) toast('앱은 지웠지만 앱빌딩 세션을 지우지 못했어요. ' + w, true);
-        }
-        setSel(v, '');
-      }).then((ok) => { if (!ok) { del.disabled = false; del.textContent = '앱 지우기'; } });
-      return;
-    }
-    del.dataset.arm = '1'; del.textContent = '한 번 더 누르면 지워져요'; window.setTimeout(() => { if (!del.dataset.arm) return; delete del.dataset.arm; del.textContent = '앱 지우기'; }, 4000);
+  const current = () => !v.closed && v.sel === a.id && vers.isConnected;
+  del.onclick = async () => {
+    if (!canDel || del.disabled) return;
+    del.disabled = true;
+    if (!await confirmAppChange(a, 'remove', current)) { del.disabled = false; return; }
+    void post(a.visibility === 'me' ? '/discard' : '/remove', {}, '「' + a.title + '」 앱을 지웠어요', async () => {
+      //  이 브라우저의 기록에 있는 세션은 앱빌더가 연 세션이라 그대로 지운다(셸 목록에서 잘렸어도 · 리뷰 N2). 앱의 만들기 세션은 앱빌딩 세션일 때만.
+      const sids = new Set(studioRecs().filter((r) => r.appId === a.id || r.draftId === a.id).map((r) => r.sid));
+      const own = await builderSessionOf(env, a.buildSession);
+      if (own) sids.add(own);
+      for (const sid of sids) {
+        deletedSids.add(sid); dropStudioRec(sid);
+        const w = await purgeBuildSession(env, sid).catch((e) => errText(e));
+        if (w) toast('앱은 지웠지만 앱빌딩 세션을 지우지 못했어요. ' + w, true);
+      }
+      setSel(v, '');
+    }).then((ok) => { if (!ok) { del.disabled = false; del.textContent = '앱 지우기'; } });
   };
   //  #4667 만든 사람 · 만들기 세션 · 책임자 · 공개 상태는 서버 기록이다(매니페스트 studio 칸이 아니라).
   const by = a.madeBy || '';
   const buildSid = myBuilderSession(env, a.buildSession) ? a.buildSession : '';
   const enabledTog = (): HTMLElement => {
-    const offAll = a.enabled && a.visibility === 'all';
-    const b = tog(a.enabled, a.enabled ? '켜 둠: 앱 찾기와 세션 위젯 목록에 보여요' : '꺼 둠: 아무도 열 수 없어요', () => {
-      if (offAll && !b.dataset.arm) {
-        b.dataset.arm = '1'; (b.querySelector('span') as HTMLElement).textContent = '한 번 더 누르면 꺼져요. 모든 사람이 이 앱을 못 쓰게 돼요.';
-        window.setTimeout(() => { if (!b.dataset.arm || !b.isConnected) return; delete b.dataset.arm; (b.querySelector('span') as HTMLElement).textContent = '켜 둠: 앱 찾기와 세션 위젯 목록에 보여요'; }, 4000);
-        return;
-      }
-      delete b.dataset.arm;
-      void post('/enabled', { enabled: !a.enabled }, a.enabled ? '껐어요' : '켰어요');
+    const toggle = tog(a.enabled, '앱 사용', async () => {
+      const control = toggle as HTMLButtonElement;
+      if (control.disabled) return;
+      control.disabled = true;
+      try {
+        if (await changeAppEnabled(a, !a.enabled, current)) refresh();
+      } finally { control.disabled = false; }
     });
-    return b;
+    return toggle;
   };
   const cur = a.visibility;
   const canFlip = cur === 'me' ? a.canPublish : a.canUnpublish;
@@ -558,7 +555,11 @@ function paintPanel(v: View, a: BApp | null, m: { id: string; name: string }, hi
       : '워크스페이스 모두가 써요.' + (a.canUnpublish ? ' 「나만」을 누르면 다른 사람은 더 이상 열 수 없어요.' : '');
   v.panel.replaceChildren(backToList(v),
     el('h3', { text: '「' + a.title + '」 배포 설정' }),
+    el('div', { class: 'v2-bld-row' }, el('span', { class: 'k', text: '앱 속성' }),
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '열기', 'aria-label': '앱 속성 열기',
+        onclick: () => openAppProperties({ kind: 'installed', id: a.id }, null) })),
     el('div', { class: 'v2-bld-row' }, el('span', { class: 'k', text: '누가 쓰나' }), seg([['me', '나만'], ['all', '워크스페이스 모두']], cur, async (k) => {
+      if (k === 'me' && !await confirmAppChange(a, 'restrict', current)) return;
       if (k === 'all' && !(await ensureAppServer(a.id))) return;   // #4484 서버가 있는 앱이면 공개할 판의 서버부터
       if (k === 'all' && !(await confirmPublish(a.id, { title: a.title }))) return;   // #4732
       void post('/visibility', { visibility: k }, k === 'all' ? '워크스페이스 모두에게 공개했어요' : '이제 나만 쓰는 앱이에요. 다른 사람은 더 이상 열 수 없어요.');

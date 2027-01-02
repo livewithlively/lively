@@ -1,5 +1,6 @@
 // db_query 접근 계층 5테이블 — org_db_source(데이터소스) · org_db_table_policy · org_db_column_mask(#186)
 //  · org_db_subject_key(P5 #746) · org_db_unmask_grant(P4 #746). (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { audit } from "./audit.js";
 
@@ -81,7 +82,7 @@ export async function upsertDbSource(s: DbSourceInput, actor?: string, source?: 
   const enabled = s.enabled ?? before?.enabled ?? true;
   const tableDefault = s.table_default ?? before?.table_default ?? "allow";
   const sort = s.sort ?? before?.sort ?? 0;
-  await itemsPool.query(
+  await dataStores.connect(itemsPool).query(
     `INSERT INTO org_db_source(name, driver, url, auth_mode, auth_ref, rls, max_rows, timeout_ms, note, enabled, table_default, sort, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,1,now(),$13)
      ON CONFLICT (tenant_id, name) DO UPDATE SET
@@ -101,7 +102,7 @@ export async function upsertDbSource(s: DbSourceInput, actor?: string, source?: 
 export async function removeDbSource(name: string, actor?: string, source?: string): Promise<void> {
   const before = await getDbSource(name);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_db_source WHERE name=$1`, [name]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM org_db_source WHERE name=$1`, [name]);
   await audit("org_db_source", name, "delete", before, null, actor, source);
 }
 
@@ -134,7 +135,7 @@ export async function listTablePolicies(source?: string): Promise<DbTablePolicyR
 
 export async function upsertTablePolicy(p: { source: string; table_name: string; mode: "allow" | "deny"; note?: string | null }, actor?: string): Promise<void> {
   const before = await itemsPool.query(`SELECT * FROM org_db_table_policy WHERE source=$1 AND table_name=$2`, [p.source, p.table_name]);
-  await itemsPool.query(
+  await dataStores.connect(itemsPool).query(
     `INSERT INTO org_db_table_policy(source, table_name, mode, note, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,1,now(),$5)
      ON CONFLICT (tenant_id, source, table_name) DO UPDATE SET
@@ -147,7 +148,7 @@ export async function upsertTablePolicy(p: { source: string; table_name: string;
 export async function removeTablePolicy(source: string, table_name: string, actor?: string): Promise<void> {
   const before = await itemsPool.query(`SELECT * FROM org_db_table_policy WHERE source=$1 AND table_name=$2`, [source, table_name]);
   if (!before.rows[0]) return;
-  await itemsPool.query(`DELETE FROM org_db_table_policy WHERE source=$1 AND table_name=$2`, [source, table_name]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM org_db_table_policy WHERE source=$1 AND table_name=$2`, [source, table_name]);
   await audit("org_db_table_policy", `${source}.${table_name}`, "delete", before.rows[0], null, actor, "web");
 }
 
@@ -160,7 +161,7 @@ export async function listColumnMasks(source?: string): Promise<DbColumnMaskRow[
 
 export async function upsertColumnMask(m: { source: string; table_name: string; column_name: string; style: DbColumnMaskRow["style"]; note?: string | null }, actor?: string): Promise<void> {
   const before = await itemsPool.query(`SELECT * FROM org_db_column_mask WHERE source=$1 AND table_name=$2 AND column_name=$3`, [m.source, m.table_name, m.column_name]);
-  await itemsPool.query(
+  await dataStores.connect(itemsPool).query(
     `INSERT INTO org_db_column_mask(source, table_name, column_name, style, note, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,$5,1,now(),$6)
      ON CONFLICT (tenant_id, source, table_name, column_name) DO UPDATE SET
@@ -173,7 +174,7 @@ export async function upsertColumnMask(m: { source: string; table_name: string; 
 export async function removeColumnMask(source: string, table_name: string, column_name: string, actor?: string): Promise<void> {
   const before = await itemsPool.query(`SELECT * FROM org_db_column_mask WHERE source=$1 AND table_name=$2 AND column_name=$3`, [source, table_name, column_name]);
   if (!before.rows[0]) return;
-  await itemsPool.query(`DELETE FROM org_db_column_mask WHERE source=$1 AND table_name=$2 AND column_name=$3`, [source, table_name, column_name]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM org_db_column_mask WHERE source=$1 AND table_name=$2 AND column_name=$3`, [source, table_name, column_name]);
   await audit("org_db_column_mask", `${source}.${table_name}.${column_name}`, "delete", before.rows[0], null, actor, "web");
 }
 
@@ -197,7 +198,7 @@ export async function listSubjectKeys(source?: string): Promise<DbSubjectKeyRow[
 
 export async function upsertSubjectKey(k: { source: string; table_name: string; column_name: string; note?: string | null }, actor?: string): Promise<void> {
   const before = await itemsPool.query(`SELECT * FROM org_db_subject_key WHERE source=$1 AND table_name=$2 AND column_name=$3`, [k.source, k.table_name, k.column_name]);
-  await itemsPool.query(
+  await dataStores.connect(itemsPool).query(
     `INSERT INTO org_db_subject_key(source, table_name, column_name, note, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,1,now(),$5)
      ON CONFLICT (tenant_id, source, table_name, column_name) DO UPDATE SET
@@ -210,7 +211,7 @@ export async function upsertSubjectKey(k: { source: string; table_name: string; 
 export async function removeSubjectKey(source: string, table_name: string, column_name: string, actor?: string): Promise<void> {
   const before = await itemsPool.query(`SELECT * FROM org_db_subject_key WHERE source=$1 AND table_name=$2 AND column_name=$3`, [source, table_name, column_name]);
   if (!before.rows[0]) return;
-  await itemsPool.query(`DELETE FROM org_db_subject_key WHERE source=$1 AND table_name=$2 AND column_name=$3`, [source, table_name, column_name]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM org_db_subject_key WHERE source=$1 AND table_name=$2 AND column_name=$3`, [source, table_name, column_name]);
   await audit("org_db_subject_key", `${source}.${table_name}.${column_name}`, "delete", before.rows[0], null, actor, "web");
 }
 
@@ -264,7 +265,7 @@ export async function createUnmaskGrant(g: {
   member_id: string; source: string; table_name: string; column_name?: string;
   reason?: string | null; approved_by?: string | null; expires_at?: string | null;
 }, actor?: string): Promise<DbUnmaskGrantRow> {
-  const r = await itemsPool.query(
+  const r = await dataStores.connect(itemsPool).query(
     `INSERT INTO org_db_unmask_grant(member_id, source, table_name, column_name, reason, approved_by, granted_by, expires_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
     [g.member_id, g.source, g.table_name.toLowerCase(), (g.column_name ?? "*").toLowerCase(),
@@ -279,7 +280,7 @@ export async function revokeUnmaskGrant(id: string, actor?: string): Promise<voi
   const before = await itemsPool.query(`SELECT * FROM org_db_unmask_grant WHERE id=$1`, [id]);
   if (!before.rows[0]) throw new Error(`언마스크 grant 없음: ${id}`);
   if ((before.rows[0] as DbUnmaskGrantRow).revoked_at) return; // 멱등
-  await itemsPool.query(`UPDATE org_db_unmask_grant SET revoked_at=now(), revoked_by=$2 WHERE id=$1`, [id, actor ?? null]);
+  await dataStores.connect(itemsPool).query(`UPDATE org_db_unmask_grant SET revoked_at=now(), revoked_by=$2 WHERE id=$1`, [id, actor ?? null]);
   const after = await itemsPool.query(`SELECT * FROM org_db_unmask_grant WHERE id=$1`, [id]);
   await audit("org_db_unmask_grant", String(id), "update", before.rows[0], after.rows[0], actor, "web");
 }

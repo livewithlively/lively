@@ -2,6 +2,7 @@
 //  화면을 안 보고 있으면 그냥 지나갔고, 나중에 "무슨 알림이 왔었지"를 물을 데가 없었다. 그래서 저장한다.
 //
 // 판정·정규화는 src/apps/notify-policy.ts(순수)가 하고, 여기는 저장·조회만 한다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import { IDENTITY_GLOBAL_DEFAULT_EXPR, TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
@@ -84,10 +85,10 @@ async function insertRow(db: Db, input: NotificationInput, eventId: string | nul
   const values = [crypto.randomUUID(), input.appId, input.memberId, input.title, input.body, input.href,
     input.dedupeKey, input.kind || "app", input.actor ?? null];
   const r = eventId === null
-    ? await db.query(
+    ? await dataStores.notifications(db).query(
       `INSERT INTO org_app_notification(id, app_id, member_id, title, body, href, dedupe_key, kind, actor)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, values)
-    : await db.query(
+    : await dataStores.notifications(db).query(
       `INSERT INTO org_app_notification(id, app_id, member_id, title, body, href, dedupe_key, kind, actor, event_id)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        ON CONFLICT (tenant_id, app_id, member_id, kind, event_id) WHERE event_id IS NOT NULL DO NOTHING
@@ -161,20 +162,20 @@ export async function unreadCount(memberId: string, opts: { scope?: NotifyScope 
 export async function markRead(memberId: string, ids?: readonly string[], opts: { scope?: NotifyScope } = {}): Promise<number> {
   if (ids && ids.length === 0) return 0;
   if (ids) {
-    const r = await itemsPool.query(
+    const r = await dataStores.notifications(itemsPool).query(
       `UPDATE org_app_notification SET read_at=now()
         WHERE member_id=$1 AND read_at IS NULL AND id = ANY($2::text[])`, [memberId, [...ids]]);
     return r.rowCount ?? 0;
   }
   const params: unknown[] = [memberId];
   const sw = scopeWhere(opts.scope ?? "inbox", params);
-  const r = await itemsPool.query(
+  const r = await dataStores.notifications(itemsPool).query(
     `UPDATE org_app_notification SET read_at=now() WHERE member_id=$1 AND read_at IS NULL AND ${sw}`, params);
   return r.rowCount ?? 0;
 }
 
 /** 앱을 지울 때 그 앱이 남긴 알림도 회수한다(설치 파이프라인의 역순 보상과 같은 결). */
 export async function deleteNotificationsForApp(appId: string): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_app_notification WHERE app_id=$1`, [appId]);
+  const r = await dataStores.notifications(itemsPool).query(`DELETE FROM org_app_notification WHERE app_id=$1`, [appId]);
   return r.rowCount ?? 0;
 }
