@@ -16,6 +16,7 @@ import { leaveAppScreen, openAppScreen } from '../app-ui.js';
 import { appPropertiesButton } from './app-properties.js';
 import { webTabIcon, webTabName } from './web-url.js';
 import { webTabs } from './web-tabstrip.js';
+import { askWhenSlow, findSiteIcon, onSiteIcon, siteIconFor } from './site-icons.js';
 import { webPageCard } from './web-page-card.js';
 import { pnIcon } from './panes-kit.js';
 import { confirmDialog } from '../ui-primitives.js';
@@ -87,16 +88,17 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   }) as HTMLButtonElement : null;
   let seq = 0;
   const byKey = (key: string): AppTab | undefined => tabs.find((t) => t.key === key);
-  const iconOf = (t: AppTab): string | null => webTabIcon(t.url, t.favicon);
+  const iconOf = (t: AppTab): string => siteIconFor(webTabIcon(t.url, t.favicon) || '');
   //  #7109 곁칸의 웹과 같은 탭 줄. AI 는 이 앱의 탭을 번호로 부르지 않으므로 번호를 적지 않는다.
   const wts = webTabs({
-    tabs: () => tabs.map((t) => ({ key: t.key, no: null, name: webTabName(t.title, t.url) || '새 탭', face: iconOf(t) || '' })),
+    tabs: () => tabs.map((t) => ({ key: t.key, no: null, name: webTabName(t.title, t.url) || '새 탭', face: iconOf(t) })),
     active: () => (passwordPanel ? null : active?.key ?? null),
     art: (key) => {
       const src = iconOf(byKey(key)!);
       if (!src) return pnIcon('globe', 'pn-i sm');
       const img = el('img', { src, alt: '', referrerpolicy: 'no-referrer', draggable: 'false' }) as HTMLImageElement;
-      img.addEventListener('error', () => img.replaceWith(pnIcon('globe', 'pn-i sm')), { once: true });
+      img.addEventListener('error', () => { img.replaceWith(pnIcon('globe', 'pn-i sm')); findSiteIcon(src); }, { once: true });
+      askWhenSlow(img, src);
       return img;
     },
     pick: (key) => { const t = byKey(key); if (t) select(t); },
@@ -105,6 +107,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     newTab: () => add(),
     near: () => !!root.clientWidth && root.clientWidth <= 480,
   });
+  const offSiteIcon = onSiteIcon(() => wts.sync());
   const strip = el('div', { class: 'v2-bs-strip' }, wts.el,
     el('span', { class: 'v2-bs-acts' },
       manage,
@@ -268,6 +271,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   if (opts.passwordRoute) showPasswords();
   return { root, destroy() {
     hidePasswords();
+    offSiteIcon();
     wts.destroy();
     for (const tab of tabs) tab.release();
     active = undefined;
