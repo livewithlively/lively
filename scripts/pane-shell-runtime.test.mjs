@@ -497,7 +497,7 @@ async function PAGE_MAIN() {
     n.knowledge = actTab('side') === '지식 2' && !document.querySelector('.pn-adraw');
     await openAdd(); await clickRow('웹'); await sleep(100);
     const countWeb = ()=>tabNames('side').filter(x=>/^웹/.test(x)).length;
-    const before = countWeb(), addWeb = $('#app .pn-sub-acts [aria-label="웹 새 탭"]');
+    const before = countWeb(), addWeb = $('#app .wts .wts-add');   // #7109 웹 탭 줄의 더하기
     n.webButton = shown(addWeb); addWeb?.click(); await sleep(100);
     n.web = countWeb() === before+1 && !document.querySelector('.pn-adraw');
     n.appButton = !!$('#app .pn-tab-add[aria-label="앱 추가"]');

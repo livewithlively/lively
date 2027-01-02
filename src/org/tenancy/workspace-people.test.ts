@@ -187,11 +187,11 @@ test("E31 나가기가 있다 — 삭제를 막았으면 나갈 문이 있어야
 });
 
 test("E32 화면도 같은 규칙을 쓴다 — 갈래를 인원·어드민 수로 가른다", () => {
-  //  #1875 D5″ — 떠나는 문이 «설정 판의 한 줄»(exitRow)에서 «목록 행의 ✕»로 옮겨 갔다.
-  //   화면 구조의 엣지는 workspace-exit-ui.test.ts 가 전담한다(E1~E11 + 돌연변이 확인).
+  //  #1875 D5″ — 떠나는 문이 «설정 판의 한 줄»(exitRow)에서 «목록 줄의 메뉴»로 옮겨 갔다(#7109 부터 점 세 개).
+  //   화면 구조의 엣지는 workspace-exit-ui.test.ts 가 전담한다(E1~E11).
   //   여기서는 그 한 가지만 본다 — **화면의 임계가 서버와 같은 축인가.** 축이 갈리면 눌러도 400 만 난다.
   const rail = readSrc("web/v2/rail.ts");
-  const at = rail.indexOf("function openExitInline(");
+  const at = rail.indexOf("async function exitWorkspace(");
   assert.ok(at > 0, "떠나는 문을 고르는 자리가 없다 — 화면과 서버가 갈리면 눌러도 400 만 난다");
   const body = rail.slice(at, at + 1400);
   assert.match(body, /\(w\.member_count \?\? 1\) < 2/, "화면의 '혼자' 임계가 서버(2명)와 다르다");

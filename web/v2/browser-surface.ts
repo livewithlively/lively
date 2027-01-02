@@ -14,7 +14,10 @@ import { productOn } from '../lib/product-routes.js';
 import { newTabUrl, registerAppGuest } from './browser-tabs.js';
 import { leaveAppScreen, openAppScreen } from '../app-ui.js';
 import { appPropertiesButton } from './app-properties.js';
-import { webTabName } from './web-url.js';
+import { webTabIcon, webTabName } from './web-url.js';
+import { webTabs } from './web-tabstrip.js';
+import { webPageCard } from './web-page-card.js';
+import { pnIcon } from './panes-kit.js';
 import { confirmDialog } from '../ui-primitives.js';
 
 interface SurfaceCap { version: number }
@@ -59,8 +62,9 @@ export interface SurfaceOpts {
 }
 
 interface AppTab {
-  item: HTMLElement;
-  pick: HTMLButtonElement;
+  key: string;
+  title: string;
+  favicon: { href: string; page: string } | null;
   panel: HTMLElement;
   url: string;
   opener?: AppTab;
@@ -81,9 +85,27 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     class: 'btn-text', type: 'button', text: '암호 관리', 'aria-pressed': 'false',
     onclick: () => passwordPanel ? hidePasswords() : showPasswords(),
   }) as HTMLButtonElement : null;
-  const list = el('div', { class: 'v2-bs-list', role: 'group', 'aria-label': '열린 탭' });
-  const strip = el('div', { class: 'v2-bs-strip' }, list,
-    el('button', { class: 'v2-bs-add', type: 'button', glyph: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
+  let seq = 0;
+  const byKey = (key: string): AppTab | undefined => tabs.find((t) => t.key === key);
+  const iconOf = (t: AppTab): string | null => webTabIcon(t.url, t.favicon);
+  //  #7109 곁칸의 웹과 같은 탭 줄. AI 는 이 앱의 탭을 번호로 부르지 않으므로 번호를 적지 않는다.
+  const wts = webTabs({
+    tabs: () => tabs.map((t) => ({ key: t.key, no: null, name: webTabName(t.title, t.url) || '새 탭', face: iconOf(t) || '' })),
+    active: () => (passwordPanel ? null : active?.key ?? null),
+    art: (key) => {
+      const src = iconOf(byKey(key)!);
+      if (!src) return pnIcon('globe', 'pn-i sm');
+      const img = el('img', { src, alt: '', referrerpolicy: 'no-referrer', draggable: 'false' }) as HTMLImageElement;
+      img.addEventListener('error', () => img.replaceWith(pnIcon('globe', 'pn-i sm')), { once: true });
+      return img;
+    },
+    pick: (key) => { const t = byKey(key); if (t) select(t); },
+    close: (key) => { const t = byKey(key); if (t) close(t); },
+    move: (key, to) => { const t = byKey(key); if (!t) return; tabs.splice(tabs.indexOf(t), 1); tabs.splice(to, 0, t); wts.sync(); },
+    newTab: () => add(),
+    near: () => !!root.clientWidth && root.clientWidth <= 480,
+  });
+  const strip = el('div', { class: 'v2-bs-strip' }, wts.el,
     el('span', { class: 'v2-bs-acts' },
       manage,
       ext ? el('button', { class: 'btn-text', type: 'button', text: '확장', title: '이 브라우저에 설치된 확장',
@@ -97,7 +119,8 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     passwordPanel = undefined;
     if (dismissPasswordPanel === hidePasswords) dismissPasswordPanel = undefined;
     manage?.setAttribute('aria-pressed', 'false');
-    if (active) { active.panel.hidden = false; active.pick.setAttribute('aria-pressed', 'true'); }
+    if (active) active.panel.hidden = false;
+    wts.sync();
   }
   function showPasswords(): void {
     dismissPasswordPanel?.();
@@ -105,31 +128,21 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     passwordPanel = panel;
     dismissPasswordPanel = hidePasswords;
     root.append(panel);
-    if (active) { active.panel.hidden = true; active.pick.setAttribute('aria-pressed', 'false'); }
+    if (active) active.panel.hidden = true;
+    wts.sync();
     manage?.setAttribute('aria-pressed', 'true');
     void openAppScreen(panel, 'passwords', { route: () => opts.passwordRoute || '#/passwords', classic: false },
       () => passwordPanel === panel);
   }
-  const reveal = (): void => {
-    if (!active || !list.clientWidth) return;
-    const rect = active.item.getBoundingClientRect();
-    const box = list.getBoundingClientRect();
-    if (rect.left < box.left) list.scrollLeft += rect.left - box.left;
-    else if (rect.right > box.right) list.scrollLeft += rect.right - box.right;
-  };
-  const resize = new ResizeObserver(reveal);
-  resize.observe(list);
 
   function select(tab: AppTab): void {
     hidePasswords();
     if (active && active !== tab) {
       active.panel.hidden = true;
-      active.pick.setAttribute('aria-pressed', 'false');
     }
     active = tab;
     tab.panel.hidden = false;
-    tab.pick.setAttribute('aria-pressed', 'true');
-    reveal();
+    wts.sync();
     opts.onUrl?.(tab.url);
   }
 
@@ -138,41 +151,24 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     if (i < 0) return;
     tabs.splice(i, 1);
     for (const child of tabs) if (child.opener === tab) child.opener = undefined;
-    resize.unobserve(tab.item);
     tab.release();
-    tab.item.remove();
     tab.panel.remove();
-    if (tab !== active) return;
+    if (tab !== active) { wts.sync(); return; }
     active = undefined;
     const next = tab.opener || tabs[i] || tabs[i - 1];
     if (!next) { add(); return; }
     select(next);
-    next.pick.focus();
+    wts.focus();
   }
 
   function add(start = '', background = false, opener?: AppTab): void {
-    const pick = el('button', { type: 'button', class: 'v2-bs-pick', 'aria-pressed': 'false',
-      onclick: () => select(tab) }) as HTMLButtonElement;
-    const remove = el('button', { type: 'button', class: 'v2-bs-close', glyph: '×', title: '탭 닫기',
-      onclick: () => close(tab) });
-    const item = el('div', { class: 'v2-bs-tab' }, pick, remove);
     const addr = el('input', {
       class: 'v2-bs-addr', type: 'text', spellcheck: 'false', autocomplete: 'off',
       'aria-label': '주소', value: start, placeholder: '주소 또는 검색어',
     }) as HTMLInputElement;
     const body = el('div', { class: 'v2-bs-body' });
     const panel = el('div', { class: 'v2-bs-panel', hidden: true });
-    const tab: AppTab = { item, pick, panel, url: start, opener, release: () => {} };
-    pick.onkeydown = (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key === 'Delete') { e.preventDefault(); close(tab); return; }
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      e.preventDefault();
-      const step = e.key === 'ArrowLeft' ? -1 : 1;
-      const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
-      select(next);
-      next.pick.focus();
-    };
+    const tab: AppTab = { key: 't' + ++seq, title: '', favicon: null, panel, url: start, opener, release: () => {} };
     const view = live ? el('webview', { class: 'v2-bs-view', src: start || null }) : null;
     const externalLabel = live ? '기본 브라우저에서 열기' : '새 탭에서 열기';
     const out = el('a', { class: 'btn-text', target: '_blank', rel: 'noopener noreferrer',
@@ -186,11 +182,13 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     panel.append(el('div', { class: 'v2-bs-bar' }, el('span', { class: 'v2-bs-navs' }, back, fwd, reload), addr, out), body);
     const note = el('div', { class: 'v2-bs-fallback' });
     if (view) body.append(view);
-    body.append(note);
+    //  #7109 웹 브라우저로 연 판 — 곁칸의 웹과 같은 안내. 이 앱에는 칸 안에 띄우는 길이 없어 [이 칸에서 열어 보기] 는 세우지 않는다.
+    const card = view ? null : webPageCard({ named: (title, icon) => { tab.favicon = icon ? { href: icon, page: tab.url } : null; label(title); } });
+    body.append(note, ...(card ? [card.el] : []));
 
     function label(title = ''): void {
-      pick.textContent = pick.title = webTabName(title, tab.url) || '새 탭';
-      remove.setAttribute('aria-label', pick.title + ' 닫기');
+      tab.title = title;
+      wts.sync();
     }
     function setUrl(url: string): void {
       const changed = tab.url !== url;
@@ -208,11 +206,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
       note.hidden = !!(view && url);
       if (view) view.hidden = !url;
       if (!url) note.replaceChildren(el('p', { class: 'v2-bs-fb-h', text: '주소나 검색어를 입력하세요.' }));
-      else if (!view) note.replaceChildren(
-        el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있습니다.' }),
-        el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있습니다.' }),
-        el('a', { class: 'btn btn-primary btn-sm', href: url, target: '_blank', rel: 'noopener noreferrer',
-          glyph: [new URL(url).host + ' 새 탭에서 열기', '↗'] }));
+      else if (card) { note.hidden = true; card.show(url); }
     }
     function go(url: string, refresh = false): void {
       if (!url) return;
@@ -247,6 +241,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
       };
       for (const event of ['did-navigate', 'did-navigate-in-page', 'did-finish-load', 'dom-ready']) view.addEventListener(event, sync);
       view.addEventListener('page-title-updated', (e: { title: string }) => label(e.title));
+      view.addEventListener('page-favicon-updated', (e: { favicons?: string[] }) => { const href = e.favicons?.[0]; if (href) { tab.favicon = { href, page: tab.url }; wts.sync(); } });
       view.addEventListener('close', () => close(tab));
       view.addEventListener('did-start-loading', display);
       view.addEventListener('did-fail-load', (e: any) => {
@@ -262,8 +257,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
       });
     }
     tabs.push(tab);
-    list.append(item);
-    resize.observe(item);
+    wts.sync();
     root.append(panel);
     if (background) return;
     select(tab);
@@ -274,7 +268,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   if (opts.passwordRoute) showPasswords();
   return { root, destroy() {
     hidePasswords();
-    resize.disconnect();
+    wts.destroy();
     for (const tab of tabs) tab.release();
     active = undefined;
     tabs.length = 0;
