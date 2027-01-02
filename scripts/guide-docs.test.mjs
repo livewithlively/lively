@@ -329,16 +329,16 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
   ok(shellApps.size >= 15 && c4bad.length === 0 && tryBad.length === 0, `C4 앱 카드 ${APP_CARDS.length}장의 이름과 주소가 셸의 앱 목록(${shellApps.size}개)과 같다`, "  " + [...c4bad, ...tryBad].join("\n  "));
   const appsGuide = bySlug.get("apps").md;
   const catalog = appsGuide.split("{#builtin}")[1].split("## ")[0];
-  const expected = ["컴퍼니 브레인", "에이전트", "프로젝트", "가져오기", "대시보드", "사용 가이드", "웹 브라우저", "앱빌더"];
+  const expected = ["컴퍼니 브레인", "에이전트", "프로젝트", "가져오기", "대시보드", "웹 브라우저", "앱빌더"];
   const rows = Array.from(catalog.matchAll(/^\| ([^|]+?) \|/gm), m => m[1]).filter(name => name !== "앱");
   ok(rows.length === expected.length && expected.every(name => rows.includes(name)),
-    "C4a 가이드의 제품 목록에는 필수 세 개와 기본 네 개, 선택 한 개가 보인다", rows.join(", "));
+    "C4a 가이드의 제품 목록에는 필수 세 개와 기본 세 개, 선택 한 개가 보인다", rows.join(", "));
   ok(bySlug.get("cleanup").md.includes("컴퍼니 브레인") && bySlug.get("cleanup").md.includes("에이전트") &&
     appsGuide.includes("업무와 호출") && appsGuide.includes("기억과 성장") && appsGuide.includes("웹 브라우저") && appsGuide.includes("암호 관리"),
     "C4b 제품별 복원 위치와 현재 담당 설정 화면을 안내한다");
   const visible = guide.PRODUCT_CARDS || APP_CARDS;
   ok(visible.length === expected.length && expected.every(name => visible.some(card => card.title === name)),
-    "C4c 가이드 첫 화면에는 제품 여덟 개만 보이며 옛 기능 주소는 유지한다", visible.map(a => a.title).join(", "));
+    "C4c 가이드 첫 화면에는 제품 일곱 개만 보이며 옛 기능 주소는 유지한다", visible.map(a => a.title).join(", "));
 
   const upper = [...TRACKS.flatMap((t) => [["묶음 " + t.id, t.title], ["묶음 " + t.id, t.lead]]),
     ...LESSONS.flatMap((l) => [["걸음 " + l.id, l.title], ["걸음 " + l.id, l.goal], ["걸음 " + l.id, l.md], ["걸음 " + l.id, l.tryIt ? l.tryIt.label : ""], ...(l.clip ? [["걸음 " + l.id, l.clip.label]] : []), ...l.more.map((m) => ["걸음 " + l.id, m.label])]),

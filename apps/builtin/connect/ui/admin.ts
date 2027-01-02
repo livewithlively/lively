@@ -161,14 +161,14 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
         ? `**조직의 모든 구성원이 쓸 수 있습니다.** 각자 자기 계정으로 연결하면 됩니다. AI가 쓸 수 있는 도구 ${n}개가 발행돼 있습니다.`
         : '**조직의 모든 구성원이 쓸 수 있지만 도구가 아직 발행되지 않았습니다.** 도구를 발행해야 AI 세션에서 쓸 수 있습니다.')),
       acts,
-      el('p', { class: 'cn-help cn-muted' }, ...uiText('전송 방식, 권한 등급, 개인정보 가리기 같은 세부 설정은 [전체 설정]의 [AI 도구], [외부 도구 서버]에서 바꿀 수 있습니다.')));
+      el('p', { class: 'cn-help cn-muted' }, ...uiText('전송 방식, 권한 등급, 개인정보 가리기 같은 세부 설정은 [고급 설정]의 [AI 도구], [외부 도구 서버]에서 바꿀 수 있습니다.')));
   }
 
   // ── 아직 안 열렸는데 프리셋도 없다 — 여기서 대충 만들지 않고 관리탭으로 보낸다 ──
   if (!preset) {
     return el('section', { class: 'cn-sec cn-adm' }, head,
       el('p', { class: 'cn-help' }, ...uiText('이 앱은 기본 목록에 없어서 여기서 바로 켤 수 없습니다. 주소와 인증 방식을 직접 정해야 합니다.')),
-      el('p', { class: 'cn-help cn-muted' }, ...uiText('[전체 설정]의 [AI 도구], [외부 도구 서버]에서 등록하세요.')));
+      el('p', { class: 'cn-help cn-muted' }, ...uiText('[고급 설정]의 [AI 도구], [외부 도구 서버]에서 등록하세요.')));
   }
 
   // ── 프리셋으로 한 번에 열 수 있다 ──

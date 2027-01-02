@@ -138,7 +138,7 @@ export function uploadError(e: unknown, maxBytes?: number): HttpError | null {
   //  원인이 디스크면 그렇게 말하고 무엇을 해야 하는지 알려준다. (격리 멤버 경로는 자식 프로세스 stderr 로 온다.)
   if ((e as NodeJS.ErrnoException)?.code === "ENOSPC" || (e as NodeJS.ErrnoException)?.code === "EDQUOT"
       || /ENOSPC|no space left on device|quota exceeded/i.test(m)) {
-    return new HttpError(507, "서버의 저장 공간이 부족해 올리지 못했습니다. 관리자가 [전체 설정]의 [서버]에서 [저장 공간]을 정리해야 합니다.");
+    return new HttpError(507, "서버의 저장 공간이 부족해 올리지 못했습니다. 관리자가 [고급 설정]의 [서버]에서 [저장 공간]을 정리해야 합니다.");
   }
   // 원인 미상 — 사용자에겐 짧게, **원인 오류는 cause 로 실어** wrap 이 로그에 남기게 한다(#1278: 500 이 무흔적이던 문제).
   return new HttpError(500, "업로드 실패", { cause: e });

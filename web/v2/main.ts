@@ -97,7 +97,7 @@ import { canForkSess, sessionDoors } from './ctx-shell.js';   // #4135 — 세�
 import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
-import { closeSettings, openSettings } from './settings.js';   // #6702 [전체 설정] — 탭이 아니라 화면 전체를 덮는 창
+import { closeSettings, openSettings } from './settings.js';   // #6702 [고급 설정] — 탭이 아니라 화면 전체를 덮는 창
 import { SETTINGS_ROUTE, settingsKeyOf } from '../lib/settings-map.js';
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
 import type { AiAccountTab } from './ai-account-pane.js';
@@ -873,7 +873,7 @@ export async function bootV2(): Promise<void> {
       //  세션은 홈에서 연다 — 세션 목록의 [세션 열기](paintSessAll onOpen)와 같이 구역을 홈으로 옮긴다.
       //   안 옮기면 프로젝트 탭(구역 «프로젝트»)에서 연 세션 옆에 프로젝트 사이드바가 남는다(#3870).
       if (routeKey(m.href).startsWith('s:')) setRailSection('home', { navigate: false });
-      //  #6702 — 설정 주소는 창이다. 액자 안에서 누른 설정 링크도 셸의 [전체 설정]으로 연다(탭을 만들지 않는다).
+      //  #6702 — 설정 주소는 창이다. 액자 안에서 누른 설정 링크도 셸의 [고급 설정]으로 연다(탭을 만들지 않는다).
       if (SETTINGS_ROUTE.test(m.href)) { openSettings(settingsKeyOf(m.href)); return; }
       if (m.rememberSource === true && ev.source === window) { tabsApi.openFromCurrent(m.href); return; }
       const hit = tabsApi.find(m.href);
@@ -937,7 +937,7 @@ export async function bootV2(): Promise<void> {
   // #5598 — 영상 창 주소(#/film/intro …)로 켰으면 마찬가지로 탭은 평소대로 되살리고 영상 창만 연다.
   const openFilm = boot ? filmOfRoute(boot) : null;
   if (openFilm) boot = null;
-  // #6702 — 설정 주소(#/system · #/system/<키>)로 켰으면 탭은 평소대로 되살리고 [전체 설정] 창만 연다.
+  // #6702 — 설정 주소(#/system · #/system/<키>)로 켰으면 탭은 평소대로 되살리고 [고급 설정] 창만 연다.
   const openSet = !!boot && SETTINGS_ROUTE.test(boot);
   if (openSet) boot = null;
   // 처음 설정을 아직 안 끝낸 **처음 오는 사람**만 홈 대신 #/welcome 으로(#1813). 딥링크가 있으면 그쪽이 우선.
@@ -2164,7 +2164,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       tab.center.replaceChildren(browser.root);
       tab.appView = { destroy: browser.destroy };
     } else if (page === 'automation' || page === 'previews') {
-      //  자동화 · 미리보기(#6702) — [전체 설정]에서 꺼낸 두 앱. 화면은 관리 패널 그대로다(admin-app.ts).
+      //  자동화 · 미리보기(#6702) — [고급 설정]에서 꺼낸 두 앱. 화면은 관리 패널 그대로다(admin-app.ts).
       markActive(page);
       noteAppUse(page);
       tab.aside.replaceChildren();

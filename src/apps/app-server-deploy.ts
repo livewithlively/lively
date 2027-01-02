@@ -268,7 +268,7 @@ export async function deployBuildToAliases(i: {
   const identityPubkeys = deps.identityPubkeys ?? identityPubkeysForFunctions() ?? (env.host === "local" ? "{}" : null);
   if (!identityPubkeys) throw new HttpError(503, "앱 사용자를 확인하는 키(LIVELY_APP_IDENTITY_PUBKEYS)가 서버에 없어 앱 서버를 올리지 않았습니다. 관리자에게 서버 설정을 요청해 주세요.");
   const apiUrl = deps.apiUrl ?? appServerApiUrl(slug, await gatewayUrl().catch(() => null));
-  if (!apiUrl) throw new HttpError(503, "이 워크스페이스의 라이블리 주소를 확인하지 못해 앱 서버를 올리지 않았습니다. [전체 설정]의 [일반]에 있는 게이트웨이 주소나 서버 설정 PUBLIC_URL을 확인해 주세요.");
+  if (!apiUrl) throw new HttpError(503, "이 워크스페이스의 라이블리 주소를 확인하지 못해 앱 서버를 올리지 않았습니다. [고급 설정]의 [일반]에 있는 게이트웨이 주소나 서버 설정 PUBLIC_URL을 확인해 주세요.");
   const guardLayerArn = deps.guardLayerArn ?? await ensureGuardLayer(api, env);
   //  #4792 새 함수는 워크스페이스 함수 수 상한 안에서만 — 공개 · 되돌리기도 이 길로 와서, 함수가 없는 앱이면 여기서 막힌다(있는 함수는 늘 고친다).
   const claimRow = async (): Promise<void> => {

@@ -57,8 +57,8 @@ async function run() {
   const tiles = () => [...document.querySelectorAll('.v2-pad-item b')].map(n => n.textContent);
   check(tiles().includes('컴퍼니 브레인'), '컴퍼니 브레인 한 앱이 없습니다. ' + tiles());
   check(tiles().includes('강의 자료'), '기존 화면과 키가 같은 워크스페이스 앱을 가렸습니다.');
-  check(tiles().length === 8 && ['컴퍼니 브레인','에이전트','프로젝트','가져오기','사용 가이드','대시보드','웹 브라우저'].every(x => tiles().includes(x)),
-    '활성 제품 7개와 워크스페이스 앱 1개 ' + tiles());
+  check(tiles().length === 7 && !tiles().includes('사용 가이드') && ['컴퍼니 브레인','에이전트','프로젝트','가져오기','대시보드','웹 브라우저'].every(x => tiles().includes(x)),
+    '사용 가이드를 제외한 제품 6개와 워크스페이스 앱 1개 ' + tiles());
   const search = word => {
     const q = document.querySelector('.v2-pad-search');
     q.value = word;

@@ -69,7 +69,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
   const data = await loadAdmin().catch(() => ({} as any));
   const isAdmin = hasScope('admin');
   const isRuntime = !!data.canRuntime;
-  //  키트 자동 업데이트는 전체 설정의 [일반]에서 정한다(#6933). 클래식 화면에는 그 칸이 없어 여기 남는다.
+  //  키트 자동 업데이트는 고급 설정의 [일반]에서 정한다(#6933). 클래식 화면에는 그 칸이 없어 여기 남는다.
   const allowed = (i: NavItem) => (!i.admin || isAdmin) && (!i.runtime || isRuntime) && !(EMBEDDED && i.key === 'kit');
   let cur: DeliverPage = DELIVER_PAGES.some((i) => i.key === first && allowed(i)) ? first : 'start';
   //  「기타 이벤트」는 세 시점 밖의 훅이 있을 때만 선다 — 지금 그 페이지에 있으면(주소로 들어왔으면) 그대로 둔다.
@@ -84,7 +84,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
   const hrefFor = (key: DeliverPage) => '#/context/deliver/' + key + (fromSettings ? '?from=settings' : '');
   const nav = el('nav', { class: 'dlv-nav', 'aria-label': 'AI 주입기 설정' });
   const panel = el('div', { class: 'dlv-panel' });
-  //  휴대폰에서는 목차가 세 줄로 갈라져 저마다 옆으로 밀렸다 — 접어 두고 지금 화면의 이름을 단 단추로 연다(#6920, 모양은 전체 설정과 같은 .admin-pick).
+  //  휴대폰에서는 목차가 세 줄로 갈라져 저마다 옆으로 밀렸다 — 접어 두고 지금 화면의 이름을 단 단추로 연다(#6920, 모양은 고급 설정과 같은 .admin-pick).
   const pick = el('button', { class: 'admin-pick', type: 'button', 'aria-expanded': 'false', onclick: () => fold(!nav.classList.contains('open')) });
   const fold = (open: boolean): void => { nav.classList.toggle('open', open); pick.setAttribute('aria-expanded', String(open)); };
   replaceKids(host, el('div', { class: 'dlv' }, pick, nav, panel));
@@ -114,7 +114,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
         });
         return a;
       }))));
-    if (fromSettings) nav.prepend(el('a', { class: 'dlv-nav-i', href: '#/system/inject', text: '전체 설정으로 돌아가기' }));
+    if (fromSettings) nav.prepend(el('a', { class: 'dlv-nav-i', href: '#/system/inject', text: '고급 설정으로 돌아가기' }));
   }
 
   async function refreshAdminStatus() {

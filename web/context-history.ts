@@ -99,7 +99,7 @@ export async function renderBrainHistory(view: HTMLElement, kind: HistoryView) {
       }
     };
     const recall = kind === 'recall';
-    const right = !recall ? link('기록 요청 설정', '#/context/deliver/stop') : fromSettings ? link('전체 설정으로 돌아가기', '#/system/inject') : null;
+    const right = !recall ? link('기록 요청 설정', '#/context/deliver/stop') : fromSettings ? link('고급 설정으로 돌아가기', '#/system/inject') : null;
     const rows = recall ? await recallRows(() => void show(session, label)) : [];
     if (signal.aborted || ticket !== current) return;
     const picker = sessionChoice(session, label, choose, signal);

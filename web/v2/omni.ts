@@ -295,7 +295,7 @@ function saveSort(m: OmniSort): void {
 
 // ── [나] 창의 칸 — «설정» 을 찾는 사람을 그 칸으로(#4530: 설정 앱이 숨어 있어 «설정» 을 쳐도 아무것도 안 나왔다) ──
 const ME_TABS: Array<{ tab: string; title: string; aka: string }> = [
-  { tab: 'all', title: '전체 설정', aka: '설정 고급 설정 조직 워크스페이스 구성원 팀 운영 데이터 권한 관리 시스템 관리탭 주입 문구' },   // #6702 — [나] 창이 아니라 전체 화면 설정으로
+  { tab: 'all', title: '고급 설정', aka: '설정 전체 설정 조직 워크스페이스 구성원 팀 운영 데이터 권한 관리 시스템 관리탭 주입 문구' },   // #6702 — [나] 창이 아니라 전체 화면 설정으로
   { tab: 'profile', title: '내 프로필', aka: '프로필 이름 사진 설정' },
   { tab: 'account', title: '계정', aka: '계정 비밀번호 로그인 설정' },
   { tab: 'look', title: '화면 설정', aka: '화면 테마 다크 밝기 글꼴 설정' },

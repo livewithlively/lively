@@ -58,7 +58,7 @@ function reopenAfter(host: HTMLElement, before: () => void): void {
   setTimeout(go, 300);
 }
 
-/** 이름과 아바타 칸. 워크스페이스 설정 창과 [전체 설정 / 일반](v2/settings.ts, #6702)이 같은 것을 쓴다. onSaved 는 새로 열기 직전에 불린다. */
+/** 이름과 아바타 칸. 워크스페이스 설정 창과 [고급 설정 / 일반](v2/settings.ts, #6702)이 같은 것을 쓴다. onSaved 는 새로 열기 직전에 불린다. */
 export function workspaceProfileSec(w: WsRowLike, onSaved: () => void = () => {}): { node: HTMLElement; focus: () => void } {
   const primary = isPrimary(w);
   const owner = primary ? isAdmin() : w.role === 'owner';
@@ -184,11 +184,11 @@ export function openWsSettings(w: WsRowLike): void {
     ? group('', null, item({ name: '구성원과 초대', open: () => mayLeave(box, () => { close(); openMemberModal(w.slug, w.name, { primary: true, face: workspaceFace(w, 'v2-wscard-big') }); }) }))
     : el('section', { class: 'st-gp' }, peopleSection(w.slug));
 
-  // ── 나머지 설정 — [전체 설정](#6702)이 이미 워크스페이스(테넌트)마다 따로 저장된다 ────────
+  // ── 나머지 설정 — [고급 설정](#6702)이 이미 워크스페이스(테넌트)마다 따로 저장된다 ────────
   //  AI 도구 · 스킬 · 사용 기록 같은 설정판을 여기 복제하면 같은 화면이 두 벌이 된다. 이 창은 입구만 잇는다.
   //  #1898 — 섹션을 **찍지 않는다**(종전 '#/system/profile'). 그 섹션은 매니지드에서 숨으므로(admin-shell PERSONAL_HIDDEN)
   //   찍어 두면 어디로 떨어질지 모르는 링크가 된다. 섹션 없는 '#/system' 은 **그 사람에게 보이는 첫 메뉴**로 연다.
-  const advSec = group('', null, item({ name: '전체 설정', open: () => mayLeave(box, () => { close(); location.hash = '#/system'; }) }));
+  const advSec = group('', null, item({ name: '고급 설정', open: () => mayLeave(box, () => { close(); location.hash = '#/system'; }) }));
 
   const head = el('header', { class: 'v2wss-h' },
     el('span', { class: 'v2wss-h-face' }, workspaceFace(w, 'v2-wscard-big')),
