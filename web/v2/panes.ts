@@ -47,6 +47,7 @@ import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 �
 import { type CtxRow } from './ctx-menu.js';
 import { touchOnly } from '../lib/touch-only.js';
 import { webTabs } from './web-tabstrip.js';   // #7109 웹 탭 줄
+import { askWhenSlow, findSiteIcon, onSiteIcon, siteIconFor } from './site-icons.js';   // #7109 열지 않은 웹 탭의 사이트 그림
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 import { MUST_APPS, addedAppsFromLast } from '../lib/default-apps.js';   // #6256 후속 — 물려받기 없앰 · 더해 둔 앱은 기본 앱으로
@@ -1290,6 +1291,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (zoneTabs(pane.zone).includes(slot) && restoreWebLabels(pane, [slot])) paintTabs(pane.zone);
     }
   }) : null;
+  const offSiteIcon = onSiteIcon(() => { if (!dead) for (const z of panes.keys()) paintTabs(z); });   // #7109
   const offReveal = liveBrowser ? onTabEvent((ev) => {
     if (ev.type !== 'reveal' || dead || (curSession() || '') !== ev.session) return;
     const slot = ev.slot as TabKey;
@@ -1881,7 +1883,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   /** 탭 아이콘 자리의 그림 주소 — 붙은 앱 얼굴이 먼저, 그다음 부품이 단 그림(파비콘). 받지 못한 그림이면 없다(종류 아이콘). */
   function tabFav(key: TabKey): string {
     if (tabFaces.get(key)) return '';
-    const f = tabFavs.get(key) || '';
+    const f = siteIconFor(tabFavs.get(key) || '');
     return f && !isBadFav(f) ? f : '';
   }
   /** 아이콘 자리의 내용 — 파비콘이 있으면 그 그림, 없으면 종류 아이콘. 그림을 못 받으면(404 · 막힘) 그 자리에서 종류 아이콘으로 바꾼다.
@@ -1893,11 +1895,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const img = el('img', { class: 'pn-tab-fav', src: fav, alt: '', referrerpolicy: 'no-referrer', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
     img.addEventListener('error', () => {
       badFavs.set(fav, Date.now());
+      findSiteIcon(fav);   // #7109 짐작한 자리에 없다 — 서버가 찾아 주면 onSiteIcon 이 띠를 다시 그린다
       //  그사이 그 자리가 다른 그림으로 갈렸으면(늦게 온 오류) 손대지 않는다 — 새 그림의 표시(data-ic)를 덮으면 한 번 더 그린다(격리 리뷰).
       if (!img.parentNode) return;
       img.replaceWith(pnIcon(glyphAt(ic, px), 'pn-i sm'));
       if (lead) lead.dataset.ic = ic;
     }, { once: true });
+    askWhenSlow(img, fav);
     return img;
   }
   /** 띠의 아이콘 자리를 가리는 열쇠 — 그림이면 «fav:주소», 아니면 아이콘 이름. 같으면 다시 그리지 않는다. */
@@ -2866,6 +2870,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
       offWebLabels?.();
+      offSiteIcon();
       offWide?.();   // #7089
       offReveal?.();   // #4993
       offOpen?.();   // #6305
