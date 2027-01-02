@@ -297,6 +297,9 @@ body:has(.st-svb:not([hidden]), .st-side .st-dft) #toasts { bottom: 88px; }
 .st-x-c-pcs > h3 { margin: 0 0 12px; padding: 0 2px; font-size: 15px; font-weight: 700; color: var(--ink); }
 .st-x-c-pcs > .st-gp { margin-bottom: 12px; }
 .st-x-c-in { padding: 16px; }
+.st-x-c-memo > .st-bx { border: 0; background: none; }
+.st-x-c-memo .st-ta { border-radius: 12px; padding: 12px 16px; resize: vertical; }
+.st-x-c-file { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .st-x-c-hm { display: none; } }
 
 /* 일반: 따로 그린 옆 칸을 한 상자로 잇는다. a 는 이름 · 조직 정보 · 기본 화면, b 는 지식 · 연결한 팀 */

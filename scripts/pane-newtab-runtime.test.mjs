@@ -17,6 +17,7 @@
 //  S5 이 화면에 그 세션의 칸이 없다(다른 세션의 탭) → 곁칸은 그대로 · 종전대로 시스템 브라우저(window.open 한 번)
 //  S6 셸을 내린 뒤 → 듣개가 떨어져 받지 않는다 → 시스템 브라우저
 //  S7 화면 — 새 탭이 곁칸 탭 줄에 그 자리 · 켜짐 그대로 선다
+//  S13~S17 (#7109) 기본 자리(/favicon.ico)에 그림이 없는 사이트 — 누르기 전에도 그림 · 한 번만 묻기 · 다시 들어오면 처음부터 · 사설 주소는 묻지 않기 · 답이 늦으면 기다리지 않기
 //  S8 ★ 닫은 형제의 번호를 다른 탭이 다시 쓰면 그 탭은 형제가 아니다 — 같은 탭에서 다음에 연 탭은 진짜 형제 뒤에 선다(남의 탭 뒤가 아니다)
 //
 // fail-first(2026-12-15): 변경 전 panes.ts(PANES_SRC — git show HEAD)로 돌리면 S1~S4 · S7 이 빨갛다(듣개가 없어 시스템 브라우저로 간다).
@@ -47,7 +48,7 @@ const plugins = swap.length ? [{
 }] : [];
 
 const bundle = (await build({
-  stdin: { contents: "export { mountPanes } from './web/v2/panes.ts'; export * as BT from './web/v2/browser-tabs.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { mountPanes } from './web/v2/panes.ts'; export * as BT from './web/v2/browser-tabs.ts'; export * as SI from './web/v2/site-icons.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "PN", write: false, platform: "browser", target: "es2020", logLevel: "silent",
   plugins,
 })).outputFiles[0].text;
@@ -73,6 +74,7 @@ async function PAGE_MAIN() {
   window.fetch = async (url) => {
     const u = new URL(url, "http://x/");
     if (u.pathname === "/api/ui/apps") return J({ apps: [] });
+    if (u.pathname === "/api/ui/site-icon") { (window.__asked ||= []).push(u.search); return J({ icon: u.searchParams.get("host") === "nothing.example" ? null : window.__siteIcon }); }
     if (/\/apps$/.test(u.pathname)) return J({ apps: [] });
     const mm = /\/projects\/(\d+)(\/.*)?$/.exec(u.pathname);
     if (mm && mm[2] === "/files") return J({ items: [] });
@@ -196,6 +198,30 @@ async function PAGE_MAIN() {
     const changed = mount();
     R.changed = label(2);
     changed.destroy();
+
+    // #7109 기본 자리(/favicon.ico)에 그림이 없는 사이트 — 누르기 전에도 그림이 선다. 다시 들어오면 묻지 않고 처음부터 보인다.
+    const pen = document.createElement("canvas"); pen.width = pen.height = 64; pen.getContext("2d").fillRect(0, 0, 64, 64);
+    window.__siteIcon = pen.toDataURL("image/png");
+    localStorage.removeItem("lv:site-icons"); window.__asked = [];
+    BT.rememberUrl(MEM + "#4", "https://same.example/a"); BT.rememberUrl(MEM + "#5", "https://same.example/b?token=secret"); BT.rememberUrl(MEM + "#2", "https://nothing.example/");
+    BT.destroyTab(MEM + "#4");
+    const cold = mount();
+    const first = label(5)[1];
+    await waitFor(() => /^data:image\/png/.test(label(5)[1] || "") && /^data:image\/png/.test(label(4)[1] || "") && window.__asked.length >= 2, 8000);
+    await sleep(100);
+    R.cold = { first, four: (label(4)[1] || "").slice(0, 15), five: (label(5)[1] || "").slice(0, 15), none: label(2)[1] ?? null, asked: window.__asked.filter((q) => /same|nothing/.test(q)).sort(),   /* 앞 장면의 탭이 늦게 물은 것은 뺀다 */ lazy: !BT.getTab(MEM + "#4") && !BT.getTab(MEM + "#5"),
+      strip: !!host.querySelector('.wts-tab[data-tab="web#5"] img[src^="data:image/png"]') };
+    cold.destroy();
+    window.__asked = [];
+    const warm = mount();
+    R.warm = { five: (label(5)[1] || "").slice(0, 15), asked: window.__asked.length, size: localStorage.getItem("lv:site-icons").length };
+    warm.destroy();
+    window.__asked = [];
+    PN.SI.askWhenSlow({ complete: false }, "https://slow.example/favicon.ico"); PN.SI.askWhenSlow({ complete: true }, "https://quick.example/favicon.ico");
+    await sleep(1700);
+    R.slow = window.__asked.filter((q) => /slow|quick/.test(q));
+    const G = PN.SI.guessedHost;
+    R.hosts = [G("https://mail.google.com/favicon.ico"), G("http://127.0.0.1:5000/favicon.ico"), G("https://10.0.0.4/favicon.ico"), G("https://nas.local/favicon.ico"), G("http://localhost/favicon.ico"), G("https://cdn.example/x/favicon.ico"), G("data:image/png;base64,AA")];
   } catch (e) { R.err = String(e && e.stack || e); }
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -255,6 +281,12 @@ check(R.restored?.lazy && hasLabel(R.restored.live, "전체공지") && hasLabel(
   "S11 다시 들어오면 페이지를 열지 않고 탭마다 제목과 파비콘을 복원한다", R.restored);
 check(hasLabel(R.isolated, "전체공지") && J(R.changed) === J(["new.example", "https://new.example/favicon.ico"]),
   "S12 다른 세션의 같은 번호나 바뀐 주소에 이전 제목을 쓰지 않는다", [R.isolated, R.changed]);
+check(R.cold?.first === "https://same.example/favicon.ico" && R.cold.four === "data:image/png;" && R.cold.five === "data:image/png;" && R.cold.strip && R.cold.lazy,
+  "S13 ★ 기본 자리에 그림이 없는 사이트도 누르기 전에 그림이 선다(페이지는 열지 않는다)", R.cold);
+check(R.cold?.none === null && J(R.cold.asked) === J(["?host=nothing.example", "?host=same.example"]), "S14 같은 사이트는 한 번만, 호스트 이름만 묻는다. 없다는 답이면 종류 아이콘으로 선다", R.cold);
+check(R.warm?.five === "data:image/png;" && R.warm.asked === 0 && R.warm.size < 4000, "S15 ★ 다시 들어오면 묻지 않고 첫 그리기부터 그림이 선다", R.warm);
+check(J(R.slow) === J(["?host=slow.example"]), "S17 답이 늦은 사이트는 기다리지 않고 묻는다. 그림이 이미 뜬 사이트는 묻지 않는다", R.slow);
+check(J(R.hosts) === J(["mail.google.com", "", "", "", "", "", ""]), "S16 사설 주소와 페이지가 알린 그림은 묻지 않는다", R.hosts);
 check(!R.pageErrors || R.pageErrors.length === 0, "페이지 오류 없음", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);

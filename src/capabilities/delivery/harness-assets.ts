@@ -14,7 +14,7 @@ import { assertHookId, assertAssetId } from "../../org/asset-id.js";
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
 import { decideHarnessAssetRisk, parseRiskAck, scanHarnessAssetRisks, type HarnessAssetRiskFinding } from "../../org/harness-asset-risk.js";
 import {
-  listMembers, listOrgHarnessAssets, listEnabledAssets, upsertOrgHarnessAsset, removeOrgHarnessAsset, listAssetPrefs, setAssetPref,
+  listMembers, listOrgHarnessAssets, listEnabledAssets, listAssetFiles, upsertOrgHarnessAsset, removeOrgHarnessAsset, listAssetPrefs, setAssetPref,
   clearAssetPref, clearAssetPrefs, getOrgHook, getOrgHarnessAsset, harnessAssetRiskPolicy, setHarnessAssetRiskBlock,
   recordHarnessAssetRiskAck, type AssetPrefKind, type HookHarness, type AssetKind, type OrgHarnessAsset, type WriteCtx
 } from "../../org/store.js";
@@ -61,7 +61,7 @@ function riskScanFields(c: RiskContent): Array<{ field: string; text: string | u
 
 /** 막으면 400 을 던진다(저장 전이라 행은 그대로). risk_ack 로 넘기면 저장 **전에** 감사를 남긴다 —
  *  저장 뒤에 쓰면 감사 쓰기가 실패했을 때 «사유 없는 위험 저장» 이 남는다. 반대 순서의 실패는 «저장 안 된 건의 사유 행» 뿐이다. */
-async function gateHarnessAssetRisk(
+export async function gateHarnessAssetRisk(
   id: string, sent: RiskContent, enablingStored: OrgHarnessAsset | null, riskAck: string | undefined, w: WriteCtx,
 ): Promise<RiskGateResult> {
   const content: RiskContent = enablingStored
@@ -287,9 +287,21 @@ export const harnessAssetsCapabilities: Capability[] = [
         body: a.body, frontmatter: a.frontmatter, content_hash: a.content_hash, paired_hook_id: a.paired_hook_id,
         //  판 번호 — 구성원 컴퓨터가 받은 판을 사람 말로 적을 수 있게 매니페스트에 남긴다. 잠긴 연결 스킬은 DB 행이 아니라 판이 없다.
         version: "version" in a ? a.version : null,
+        //  함께 설치할 파일이 있다(#7117). 내용은 판이 바뀐 컴퓨터만 org_runner_asset_files 로 받는다.
+        ...("file_count" in a && a.file_count ? { file_count: a.file_count } : {}),
       })) };
     },
     false, { harness: z.string().optional(), kind: z.string().optional() }),   // #1403 — types.ts input 규약
+  restRead("org_runner_asset_files", "팀 스킬과 함께 설치할 파일(세션훅)",
+    "세션훅이 판이 바뀐 스킬의 딸린 파일을 받는다. 그 구성원에게 배포되는 스킬만 내준다.",
+    [{ method: "GET", paths: ["/api/ui/org/runner/asset-files"], parse: (req) => ({ id: req.query?.id }) }],
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      const id = assertAssetId(input.id), { productChoices } = await import("../../apps/product-choices.js");
+      const [choices, rows] = await Promise.all([productChoices(), listEnabledAssets(undefined, "skill", user?.userId || null)]);
+      const a = rows.find((x) => x.id === id && choices.asset(x.kind, x.id));
+      if (!a) throw new HttpError(404, "받을 수 있는 스킬이 아닙니다");
+      return { id, content_hash: a.content_hash, files: (await listAssetFiles([id])).get(id) ?? [] };
+    }, false, { id: z.string() }),
 
   // ── per-member 개인 오버라이드 (#699) — 관리자 일괄 조회·변경(runtime). 유효성=정책(enabled+target_members) 위 오버라이드. ──
   //  관리자는 대량 배포를 target_members(자산/훅 편집)로, 개별 예외/멤버 opt-in-out 은 아래 오버라이드로. 멤버 본인은 me/asset-pref.

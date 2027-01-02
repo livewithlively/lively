@@ -189,6 +189,7 @@ function drawFor(host: HTMLElement, hash: string): void {
   const listPane = el('div', { class: 'v2-srl' }, listHead(at.sel), listBox, moreBox);
   const back = el('a', { class: 'v2-src-back', href: sourcesHref(at.sel), glyph: '‹ 자료 목록' });
   host.replaceChildren(el('div', { class: 'v2-src' }, listPane, el('div', { class: 'v2-src-reader' }, back, readHost)));
+  host.dispatchEvent(new CustomEvent('lively:own-list', { bubbles: true }));   // 펼친 듀오는 이 목록이 사이드바 자리를 쓴다(web/v2/mobile.ts)
   view = { key: selKey(at.sel), listBox, readHost, moreBox, selId: at.id, sel: at.sel, noiseN: 0, noiseOpen: false, noiseBtn: null };
   paintPhonePage();
   void loadList(view, true);

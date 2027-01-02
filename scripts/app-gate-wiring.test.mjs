@@ -170,6 +170,8 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
 ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");
 
 // ── 설정 창 ──
+ok(/key: 'learn'.*hidden: true/.test(code(read("web/v2/apps.ts"))), "사용 가이드는 앱 목록에 나오지 않는다");
+ok(/goTo\('#\/learn'\)[\s\S]*?ICONS.info[\s\S]*?'사용 가이드'[\s\S]*?goTo\('#\/system'\)[\s\S]*?'고급 설정'[\s\S]*?'로그아웃'/.test(ME), "프로필 하단은 사용 가이드, 고급 설정, 로그아웃 순이다");
 const secFn = (ME.match(/function secList\(\): Sec\[\] \{[\s\S]*?\n\}/) || [""])[0];
 ok(/\n  \}\n  out\.push\(COMPUTER_SEC\);\n  return out;/.test(secFn) && !/computerBridge/.test(secFn), "M1 ★ «내 컴퓨터» 는 늘 서고(웹에서도 — 목록 · 이름 · 연결 끊기) 목록의 맨 끝이다(#6702 — 뒤에 있던 고급 설정은 발치의 [전체 설정]이 됐다)");
 ok(/if \(s\.key === 'account' && managed\(\)\) out\.push\(USAGE_SEC\);/.test(secFn), "M1 ★ «사용량» 은 매니지드에서만 · 계정 · 보안 바로 뒤");

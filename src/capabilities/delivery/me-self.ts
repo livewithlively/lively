@@ -280,7 +280,13 @@ export const meSelfCapabilities: Capability[] = [
       const machines = Object.entries(snaps)
         .map(([machineId, snap]) => {
           const disabled = localPref[machineId] || {};
-          const list = (snap.assets ?? []).map((a) => ({
+          //  AI 도구마다 알린 목록을 합친다. 꺼 둔 것은 컴퓨터가 더는 보고하지 않으므로 지시한 기록으로 되살린다 — 안 그러면 다시 켤 길이 없다.
+          const seen = new Map<string, HarnessSnapshotAsset & { ai: string[] }>();
+          const fresh = new Date(Date.now() - 30 * 86_400_000).toISOString();
+          for (const [ai, list] of [[snap.harness ?? "claude", snap.assets ?? []] as const, ...Object.entries(snap.seen ?? {}).filter(([, v]) => (v.at ?? "") >= fresh).map(([k, v]) => [k, v.assets ?? []] as const)])
+            for (const a of list) { const k = `${a.kind}:${a.id}`, was = seen.get(k); if (was) was.ai.push(ai); else seen.set(k, { ...a, ai: [ai] }); }
+          for (const k of Object.keys(disabled)) if (disabled[k] && !seen.has(k)) seen.set(k, { kind: k.slice(0, k.indexOf(":")), id: k.slice(k.indexOf(":") + 1), managed: false, ai: [] });
+          const list = [...seen.values()].map((a) => ({
             ...a,
             overlap: livelyIds.has(a.id) ? (a.managed ? "managed" : "shadow") : "local-only",
             disabled: !!disabled[`${a.kind}:${a.id}`], // 이 머신에서 끄기로 지시됨(다음 세션 .disabled rename)
@@ -450,6 +456,8 @@ export const meSelfCapabilities: Capability[] = [
       if (!machineId) throw new HttpError(400, "machine_id 가 필요합니다");
       const { removeHarnessMachine } = await import("../../org/store.js");
       await removeHarnessMachine(userId, machineId);
+      const { removeSkillDevice } = await import("../../org/store/member-skills.js");
+      await removeSkillDevice(userId, machineId).catch((e: { code?: string }) => { if (e?.code !== "42P01") throw e; });
       return { ok: true };
     }),
 

@@ -74,7 +74,7 @@ function freshHome() {
   mkdirSync(join(LV, "lib"), { recursive: true });
   //  record-scope.mjs — 받기 스크립트가 import 하는 기록 범위 판정(#5016). 빠지면 스크립트가 import 에서 죽어 요청이 0이 된다.
   //  stdio-launch.mjs — record-scope.mjs 가 import 하는 node 경로 판정.
-  for (const f of ["sync-harness-assets.mjs", "harness-registry.mjs", "host-effects-port.mjs", "record-scope.mjs", "stdio-launch.mjs"]) copyFileSync(join(KIT, "hooks", f), join(LV, "hooks", f));
+  for (const f of ["sync-harness-assets.mjs", "my-skills.mjs", "harness-registry.mjs", "host-effects-port.mjs", "record-scope.mjs", "stdio-launch.mjs"]) copyFileSync(join(KIT, "hooks", f), join(LV, "hooks", f));
   copyFileSync(join(KIT, "setup", "host-effects.mjs"), join(LV, "lib", "host-effects.mjs"));
   writeFileSync(join(LV, "token"), "file-token\n");
   writeFileSync(join(LV, "gateway-url"), GW + "\n");

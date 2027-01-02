@@ -196,6 +196,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_hooks", "org_hook_upsert", "org_hook_remove", "org_tools", "org_tool_upsert", "org_http_tool_presets", "org_http_tool_preset_apply",
     "org_tool_remove", "org_harness_assets", "org_harness_asset_upsert", "org_harness_asset_remove", "org_harness_asset_adopt",
     "org_harness_asset_risk_policy_set", "org_asset_prefs", "org_asset_pref_set", "org_asset_members", "org_asset_prefs_clear",
+    "me_skill_promote",   // #7117 직접 받은 스킬을 팀 스킬로 올리기
     "org_harness_rules", "org_harness_rule_set",   // #6666 신원별 배정(시작 문구의 배정은 핸들러가 관리자만 받는다)
   ],
 };

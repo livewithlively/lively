@@ -243,7 +243,7 @@ const orgSlackAppManifest: Capability = {
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/slack/app-manifest"], parse: () => ({}) }] },
   handler: async () => {
     const p = await getOrgProfile();
-    if (!p.gateway_url) throw new HttpError(400, "라이블리 서버 주소가 없어 슬랙 앱 설정을 만들 수 없습니다. [전체 설정]의 [일반]에서 게이트웨이 주소를 먼저 입력해 주세요.");
+    if (!p.gateway_url) throw new HttpError(400, "라이블리 서버 주소가 없어 슬랙 앱 설정을 만들 수 없습니다. [고급 설정]의 [일반]에서 게이트웨이 주소를 먼저 입력해 주세요.");
     const redirect = new URL("/oauth/callback", p.gateway_url).toString();
     const manifest = buildSlackAppManifest([redirect]);
     //  손으로 고칠 수 없는 링크라(슬랙이 막는다) 규칙을 어긴 매니페스트는 링크로 내주지 않는다 — 깨진 링크보다 실패가 낫다.

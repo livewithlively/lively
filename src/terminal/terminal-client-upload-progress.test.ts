@@ -173,6 +173,10 @@ async function makeCtx(opts: CtxOpts = {}): Promise<Harness> {
   //  목록(겹치는 이름 확인)은 ls 로 답한다(lsFail 이면 404 — 폴더 없음). 고치기 전 모듈은 PUT 을 fetch 로 보낸다 — 그 길은 세기만 하고 끝내지 않는다.
   def("fetch", (url: unknown, o?: any) => {
     const method = String((o && o.method) || "GET").toUpperCase();
+    if (String(url).includes("/api/ui/v6/shell-prefs")) {   // 계정에 저장한 화면 설정(#6919)
+      if (method === "POST") Object.assign(account, JSON.parse(o.body).patch);
+      return Promise.resolve({ ok: !accountDown, status: accountDown ? 503 : 200, json: async () => accountDown ? { error: "x" } : { prefs: { ...account } } });
+    }
     if (method === "GET" && /\/upload-root(\?|$)/.test(String(url)) && opts.dir) return Promise.resolve({ ok: true, status: 200, json: async () => ({ dir: opts.dir }) });
     if (method === "GET") {
       lsN++;
@@ -714,6 +718,8 @@ t("N6 올리는 중 Enter — 맡아 두고 알린다 · 그 뒤 친 글은 줄 
   assert.equal(h.sent[5], "\r", "올리는 것이 없으면 바로 나간다");
 });
 //  입력 줄이 놓인 자리(커서 줄)를 바꾼다 — 24줄 화면. 판은 창의 40..740 에 있다.
+let account: Record<string, string> = {};   // 계정에 저장된 화면 설정
+let accountDown = false;
 let drawn: Array<() => void> = [];   // 화면에 글이 그려질 때를 듣는 것들
 const caretAt = (h: Harness, row: number, mdock: any = null, more: any = {}): void => {
   (h.zone as any).getBoundingClientRect = () => ({ top: 40, bottom: 740, height: 700, left: 0, right: 900, width: 900 });
@@ -735,6 +741,55 @@ const ruleY = (row: number): number => 50 + (row + .5) * 680 / 24;
 const toastBox = (h: Harness): FakeNode => h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1) as FakeNode;
 const num = (style: any, key: string): number => Number((String(style).match(new RegExp("(?:^|;)" + key + ":(-?[0-9.]+)px")) || [])[1]);
 const lastToast = (h: Harness): string => { const n = h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1); return String(n.attrs.style || n.style.cssText || ""); };
+// 실제 앱의 출력이 도착한 뒤에만 접힘을 안다. 두 번 붙일 때 보내는 바이트에는 손대지 않는다.
+t("V7 글이 실제로 접혔을 때만 입력칸 표시를 그대로 안내하고 두 번째 붙여넣기부터는 숨긴다", async () => {
+  for (const [mark, hint] of [["[Pasted text #7 +65 lines]", "원문이 모두 표시됩니다"], ["[Pasted Content 2313 chars]", ""], ["[Pasted 2313 chars]", ""]]) {
+    drawn = []; account = {};
+    const h = await warm();
+    let line = "❯ ";
+    const active = { baseY: 0, cursorY: 20, get cursorX() { return line.length; }, getLine: (y: number) => ({ translateToString: () => y === 20 ? line : "" }) };
+    caretAt(h, 20, null, { buffer: { active } });
+    const paste = (s: string) => h.zone.fire("paste", { ...pasteEv(clip()), clipboardData: { items: [], getData: () => s } });
+    paste("첫 줄\n둘째 줄"); line += "둘째 줄"; drawn[0]();
+    assert.equal(h.toasts().length, 0);
+    paste("x".repeat(2313));
+    assert.equal(h.toasts().length, 0);
+    line += mark; drawn[0](); await tick();
+    assert.equal(part(toastBox(h), "tnote-h").text(), `붙여넣은 글이 길어 입력칸에는 ${mark}로 표시합니다`);
+    assert.equal(part(toastBox(h), "tnote-d").text(), "AI에게는 전체 내용이 전달됩니다." + (hint && "\n같은 글을 바로 한 번 더 붙여넣으면 " + hint + "."));
+    assert.equal(h.toasts().length, 1);
+    if (hint.startsWith("원문")) {
+      part(toastBox(h), "tnote-x").click();
+      assert.deepEqual(account, {});
+    } else {
+      part(toastBox(h), "tnote-action").click();
+      assert.deepEqual(account, { lively_paste_tip: "off" });
+    }
+    const n = h.sent.length;
+    paste("x".repeat(2313));
+    assert.ok(h.sent.length > n);
+    assert.equal(drawn.length, 0);
+    assert.equal(h.toasts().length, 1);
+    h.zone.fire("paste", pasteEv(clip())); await until(() => h.xhrs.length === 1, "올리기");
+    key(h, "\r"); assert.ok(h.toasts().length > 1); okAll(h, 0);
+    await until(() => !panel(h), "끝");
+  }
+});
+
+t("V8 다시 보지 않기는 계정을 따른다 · 다른 기기에서 껐거나 껐는지 알 수 없으면 안내하지 않는다", async () => {
+  for (const [saved, down, shown] of [[{}, false, 1], [{ lively_paste_tip: "off" }, false, 0], [{}, true, 0]] as const) {
+    drawn = []; account = { ...saved }; accountDown = down;
+    try {
+      const h = await warm();
+      let line = "❯ ";
+      caretAt(h, 20, null, { buffer: { active: { baseY: 0, cursorY: 20, get cursorX() { return line.length; }, getLine: (y: number) => ({ translateToString: () => y === 20 ? line : "" }) } } });
+      h.zone.fire("paste", { ...pasteEv(clip()), clipboardData: { items: [], getData: () => "x".repeat(2313) } });
+      line += "[Pasted text #1 +65 lines]"; drawn[0](); await tick();
+      assert.equal(h.toasts().length, shown, JSON.stringify({ saved, down }));
+    } finally { accountDown = false; account = {}; }
+  }
+});
+
 t("V1 화면을 읽지 못하는데 입력 줄이 아래에 있으면 칸과 알림은 위에 선다 — 치던 글을 덮지 않는다", async () => {
   for (const row of [23, 12]) {
     const h = await warm(); caretAt(h, row);

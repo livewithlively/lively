@@ -5,7 +5,7 @@
 //  O3 훅 창: 소환 훅은 지식 소환 화면으로 보내고, 다른 훅은 받는 사람을 그대로 고친다
 //  O4 작업 중 훅 목록에서 소환 훅은 지식 소환 화면으로 간다
 //  O5 사내 API 도구 목록에는 스위치가 없고 켜짐 · 꺼짐과 [편집]이 있다
-//  O6 키트 자동 업데이트는 셸 안에서는 전체 설정에만 있고, 그 칸이 없는 클래식 단독 화면에는 남는다
+//  O6 키트 자동 업데이트는 셸 안에서는 고급 설정에만 있고, 그 칸이 없는 클래식 단독 화면에는 남는다
 //  O7 실행 안내문은 셸 안에서는 에이전트의 공통 설정으로 가고, 클래식 단독 화면에서는 편집 창을 연다
 //  O8 스킬과 훅의 창에는 그것을 기본으로 제공하는 앱의 이름이 있고, 그 이름으로도 찾는다
 import { checkScreen } from './product-ui-runtime.mjs';
@@ -132,7 +132,7 @@ export { state } from './web/core.ts';`, async ({ wait, reply, check, click }) =
   check(location.hash === '#/context/recall?from=settings' && !w.isConnected, '지식 소환 화면으로 보낸다');
   await UI.renderContext(host, 'recall');
   await wait(60);
-  check(link('전체 설정으로 돌아가기')?.getAttribute('href') === '#/system/inject', '전체 설정으로 돌아갈 수 있다');
+  check(link('고급 설정으로 돌아가기')?.getAttribute('href') === '#/system/inject', '고급 설정으로 돌아갈 수 있다');
 
   // O2
   runtime = false; UI.state.admin.data = null;

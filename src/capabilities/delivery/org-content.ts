@@ -199,7 +199,7 @@ export const orgContentCapabilities: Capability[] = [
       // (#1245) 잠금(제품 소유) 섹션 — 편집을 서버에서 차단(웹·REST·MCP 공통 choke-point). DB 행을 만들어 봤자
       //  본문은 무시되지만, 행 생성 자체를 막아 '편집했는데 반영 안 됨' 혼란과 #537류 동결 재발을 원천 차단한다.
       if (GUIDE_SECTION_DEFAULTS[section] !== undefined) {
-        throw new HttpError(409, `${section} 문서는 라이블리가 제공하고 업데이트하므로 고칠 수 없습니다. AI에게 전달할지는 [전체 설정]의 [AI 주입 문구]에서 정할 수 있습니다.`);
+        throw new HttpError(409, `${section} 문서는 라이블리가 제공하고 업데이트하므로 고칠 수 없습니다. AI에게 전달할지는 [고급 설정]의 [AI 주입 문구]에서 정할 수 있습니다.`);
       }
       // 이름 충돌 차단 — 같은 name 의 '일반 지식'(injection!=always)을 섹션화(덮어쓰기) 금지. 기존 섹션 편집은 OK.
       if (await sectionNameInUse(section) === "knowledge") {

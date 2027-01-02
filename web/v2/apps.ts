@@ -107,7 +107,7 @@ export const APPS: AppDef[] = [
   //  진짜인지 화면이 말하지 못한다). 줄은 남긴다 — 위 hidden 주석. 주소(#/system…)는 탭이 아니라 창으로 열린다(v2/main.ts onHash).
   { key: 'system', title: '설정', desc: '조직 · 구성원 · AI 능력 · 데이터 연결 · 운영', route: 'system', tab: 'system', icon: 'sys', hidden: true },
   //  사용 가이드(#4179). 셸이 직접 그리는 native 앱이다(apps/builtin/learn). 클래식 화면(#/start · #/onboarding)은 아래 CLASSIC_PAGES 가 종전대로 액자에 싣는다.
-  { key: 'learn', title: '사용 가이드', desc: '따라 하며 배우는 시작하기 · 원리 · 앱 소개 · 설명서', route: 'learn', tab: null, icon: 'learn', kind: 'native', aka: ['도움말', '설명서', '매뉴얼'] },
+  { key: 'learn', title: '사용 가이드', desc: '따라 하며 배우는 시작하기 · 원리 · 앱 소개 · 설명서', route: 'learn', tab: null, icon: 'learn', kind: 'native', hidden: true, aka: ['도움말', '설명서', '매뉴얼'] },
   //  앱빌더(#4632, 원준 2026-10-14). 화면은 앱 폴더의 것(apps/builtin/builder/ui/). 내가 만든 앱 · 만들던 앱 · 새 앱 — 앱 만들기 여섯 단계가 이 안에 선다.
   { key: 'builder', title: '앱빌더', desc: '내가 만든 앱 고치기 · 만들던 앱 이어서 · 새 앱 만들기', route: 'builder', tab: null, icon: 'builder', kind: 'native', aka: ['앱 빌더', '앱 만들기', '새 앱', '앱 제작'] },
   //  외부 앱 연결 · 지난 세션 · 휴지통(#5568, 상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워»).
@@ -492,7 +492,7 @@ export function openLaunchpad(): void {
   const drawUnavailable = (): void => {
     body.querySelector('[data-group="inactive"]')?.remove();
     const q = input.value.trim().toLowerCase();
-    const rows = unavailable.filter(a => (!q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
+    const rows = unavailable.filter(a => a.id !== 'learn' && (!q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       && !(a.kind === 'screen' ? apps.some(s => s.key === a.id) : sApps.some(s => s.id === a.id)));
     if (!rows.length) return;
     body.querySelector('.v2-pad-empty')?.remove();

@@ -42,7 +42,7 @@
   --d3-amber: #F0A32B;   --d3-amber-ink: #F4C577;  --d3-amber-tint: rgba(240, 163, 43, .16);
   --d3-red: #EF6B6F;     --d3-red-ink: #F7A8AA;    --d3-red-tint: rgba(239, 107, 111, .16);
   --d3-violet: #9A8FF2;  --d3-violet-ink: #BCB4F8; --d3-violet-tint: rgba(154, 143, 242, .18);
-  --d3-aura-a: rgba(54, 224, 168, .12);  --d3-aura-b: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 10%, transparent);
+  --d3-aura-a: transparent;  --d3-aura-b: transparent;   /* 다크는 위쪽 빛을 두지 않는다 — 남색 위의 옅은 민트는 탁한 초록으로 보인다 */
   --d3-shadow-1: 0 0 0 1px rgba(255, 255, 255, .06);
   --d3-shadow-2: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 28px -14px rgba(0, 0, 0, .6);
   --d3-shadow-pop: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 36px -8px rgba(0, 0, 0, .7);
@@ -63,7 +63,7 @@
     --d3-amber: #F0A32B;   --d3-amber-ink: #F4C577;  --d3-amber-tint: rgba(240, 163, 43, .16);
     --d3-red: #EF6B6F;     --d3-red-ink: #F7A8AA;    --d3-red-tint: rgba(239, 107, 111, .16);
     --d3-violet: #9A8FF2;  --d3-violet-ink: #BCB4F8; --d3-violet-tint: rgba(154, 143, 242, .18);
-    --d3-aura-a: rgba(54, 224, 168, .12);  --d3-aura-b: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 10%, transparent);
+    --d3-aura-a: transparent;  --d3-aura-b: transparent;   /* 다크는 위쪽 빛을 두지 않는다 — 남색 위의 옅은 민트는 탁한 초록으로 보인다 */
     --d3-shadow-1: 0 0 0 1px rgba(255, 255, 255, .06);
     --d3-shadow-2: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 28px -14px rgba(0, 0, 0, .6);
     --d3-shadow-pop: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 36px -8px rgba(0, 0, 0, .7);
@@ -294,9 +294,11 @@ body:has(main > .h3-page) {
 .pjh-sc-go { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 10px; border-radius: var(--d3-r2); background: var(--d3-primary); color: var(--d3-on-primary); font-size: 12.5px; font-weight: 600; opacity: 0; transform: translateY(2px); transition: opacity .12s, transform .12s; }
 .pjh-sc:hover .pjh-sc-go, .pjh-sc:focus-visible .pjh-sc-go, .pjh-sc-go.on { opacity: 1; transform: none; }
 
-/* 다크 — «지금» 판은 창보다 한 층 밝은 남색 */
-:root[data-theme="dark"] .h3-now { --n-bg: #1A2740; --n-bg2: var(--phone-mint-panel, #20355C); --n-sub: rgba(255, 255, 255, .8); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .h3-now { --n-bg: #1A2740; --n-bg2: var(--phone-mint-panel, #20355C); --n-sub: rgba(255, 255, 255, .8); } }
+/* 다크 — «지금» 판은 창보다 한 층 밝은 남색 한 색. 민트는 진행 고리와 점에만 쓴다(원준 2026-12-29) */
+:root[data-theme="dark"] .pjh-sc.busy { background: var(--d3-fill); }   /* 카드 한 장을 초록으로 칠하지 않는다 — «작업 중» 이름표가 말한다 */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pjh-sc.busy { background: var(--d3-fill); } }
+:root[data-theme="dark"] .h3-now { --n-sub: rgba(255, 255, 255, .8); background: #1C2639; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .h3-now { --n-sub: rgba(255, 255, 255, .8); background: #1C2639; } }
 
 /* ── 좁은 화면 ── */
 @media (max-width: 900px) {

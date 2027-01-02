@@ -164,7 +164,7 @@ export function registerCapabilityHttp(
       }
       // B5: 회수 불가한 정적 토큰(AUTH_TOKENS_JSON)으로는 fleet 제어·정책 변경(admin/runtime) 금지(세션·DB 토큰은 허용).
       if (cap.scope && DANGEROUS_SCOPES.has(cap.scope) && user.tokenSource === "static") {
-        throw new HttpError(403, "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. [전체 설정]의 [로그인과 계정]에서 발급한 접속 토큰(lvk_)을 사용해 주세요.");
+        throw new HttpError(403, "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. [고급 설정]의 [로그인과 계정]에서 발급한 접속 토큰(lvk_)을 사용해 주세요.");
       }
       // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
       //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).
@@ -520,7 +520,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
   //  '없으면 실패' 정책만 얹는다 — 셸 스크립트에 빈 주소를 구워 보내면 안 되니 500 으로 세운다.
   const selfUrl = async (req: express.Request): Promise<string> => {
     const url = await gatewayUrlForRequest(req);
-    if (!url) throw new HttpError(500, "라이블리 서버 주소를 확인할 수 없습니다. [전체 설정]의 [일반]에서 게이트웨이 주소를 입력해 주세요.");
+    if (!url) throw new HttpError(500, "라이블리 서버 주소를 확인할 수 없습니다. [고급 설정]의 [일반]에서 게이트웨이 주소를 입력해 주세요.");
     return url;
   };
   // 본문 변환(**선행 BOM 제거** + 게이트웨이 주소 굽기)은 bootstrap-asset.ts 가 소유한다 — 사연·불변식은 거기 주석.
