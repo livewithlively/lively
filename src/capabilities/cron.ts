@@ -228,7 +228,7 @@ const cronSet: Capability = {
       return { job, ...(await firstRunOf(job)) };
     }
     if (input.action === "node_action" || existing?.action === "node_action" || (!existing && id.startsWith(NODE_ACTION_ID_PREFIX))) {
-      throw new HttpError(400, "[전체 설정]의 [내 컴퓨터]나 [컴퓨터]에서 만든 저장 공간 정리 예약입니다. 여기서는 켜거나 끌 수만 있습니다.");
+      throw new HttpError(400, "[고급 설정]의 [내 컴퓨터]나 [컴퓨터]에서 만든 저장 공간 정리 예약입니다. 여기서는 켜거나 끌 수만 있습니다.");
     }
     //  #6097 — 노드를 지정한 잡(node-pin.ts 머리말). 개인 노드는 그 주인만 만들고 고치며 주인 이름으로만 돈다 · 공유 노드는
     //   위탁과 같은 술어. 실행 신원(requester)과 켠 사람(enabled_by)은 서버가 다시 쓴다(입력값을 믿지 않는다).
@@ -404,7 +404,7 @@ const cronRunNow: Capability = {
       // 없는 일정을 다시 읽어 그 사이 새로 생긴 같은 번호의 작업을 실행하지 않는다.
       return { status: "error", summary: { error: "no such cron job: " + id } };
     }
-    if (state.action === "node_action") throw new HttpError(400, "저장 공간 정리는 여기서 바로 실행할 수 없습니다. [전체 설정]의 [내 컴퓨터]나 [컴퓨터]에서 [미리 보기]를 누른 뒤 [정리]를 눌러 주세요.");
+    if (state.action === "node_action") throw new HttpError(400, "저장 공간 정리는 여기서 바로 실행할 수 없습니다. [고급 설정]의 [내 컴퓨터]나 [컴퓨터]에서 [미리 보기]를 누른 뒤 [정리]를 눌러 주세요.");
     await assertMayRun(state, user, ctx);
     if (input.lanes_only === true && !DISTILL_ACTIONS.has(state.action))
       throw new HttpError(400, `증류 설정은 증류 예약에만 쓸 수 있습니다. ${id} 예약은 증류 예약이 아닙니다.`);

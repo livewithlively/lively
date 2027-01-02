@@ -118,7 +118,7 @@ async function requireOwner(ws: RegistryWorkspace, memberId: string): Promise<vo
 function leaveRefusal(plan: Exclude<LeavePlan, { ok: true }>, wsName: string): HttpError {
   switch (plan.reason) {
     case "primary":
-      return new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [전체 설정]의 [구성원]에서 관리해 주세요.");
+      return new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [고급 설정]의 [구성원]에서 관리해 주세요.");
     case "not-member":
       return new HttpError(403, "이 워크스페이스의 구성원이 아닙니다");
     case "alone":
@@ -403,7 +403,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       }
       requireRegistry();
       const ws = await findWs(input.slug);
-      if (ws.id === PRIMARY_TENANT_ID) throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [전체 설정]의 [구성원]에서 관리해 주세요.");
+      if (ws.id === PRIMARY_TENANT_ID) throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [고급 설정]의 [구성원]에서 관리해 주세요.");
       await requireOwner(ws, id);
       // #1875 — 종전엔 여기서 "개인 워크스페이스에는 멤버를 넣을 수 없습니다"로 막았다. 그 벽이
       //  개인→팀 경로를 통째로 막고 있었다(사람을 부르려면 워크스페이스를 새로 만들어 옮겨야 했다).
@@ -541,7 +541,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       requireRegistry();
       const ws = await findWs(input.slug);
       if (ws.id === PRIMARY_TENANT_ID)
-        throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [전체 설정]의 [구성원]에서 관리해 주세요.");
+        throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [고급 설정]의 [구성원]에서 관리해 주세요.");
       // 명부 안의 사람만 본다. 남의 개인 워크스페이스 명부가 admin 에게도 보이면 안 된다(#1750 의 규율).
       const role = await getWorkspaceMemberRole(ws.id, id);
       if (!role && ws.owner_member !== id) throw new HttpError(403, "이 워크스페이스의 구성원만 볼 수 있습니다");

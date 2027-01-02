@@ -10,7 +10,7 @@
 //  버튼이 없는 이유 — 사람이 들어오는 것이 곧 전환이다.
 import { api, currentWorkspace, el, sayInto, personName, profileAvatar, state, toast } from '../core.js';
 import { confirmDialog, copyButton, skeletonRows } from '../ui-primitives.js';
-import { actions, ask, button, copy, dialog, failed, group, input as field, menu, mono, paint, row, select, value } from '../settings-ui.js';   // #6702 전체 설정의 구성원 화면이 쓰는 칸
+import { actions, ask, button, copy, dialog, failed, group, input as field, menu, mono, paint, row, select, value } from '../settings-ui.js';   // #6702 고급 설정의 구성원 화면이 쓰는 칸
 import { ctxMenu } from './panes-kit.js';   // ⋯ 메뉴 — 곁칸·프로젝트 행과 같은 부품
 
 export interface PeopleData {
@@ -167,7 +167,7 @@ function inviteForm(d: PeopleData, slug: string, again: () => void): HTMLElement
       : '보낸 뒤에도 상대가 수락해야 구성원이 됩니다.') }));
 }
 
-// ── 전체 설정의 구성원 화면(#6702) ── 명부는 admin-members.ts 가 그리고, 여기는 초대와 «이 워크스페이스에서 빼기» 만 맡는다 ──
+// ── 고급 설정의 구성원 화면(#6702) ── 명부는 admin-members.ts 가 그리고, 여기는 초대와 «이 워크스페이스에서 빼기» 만 맡는다 ──
 
 const loadPeople = (slug: string): Promise<PeopleData> => api('/api/ui/me/workspaces/people?slug=' + encodeURIComponent(slug)) as Promise<PeopleData>;
 const removePerson = (slug: string, member_id: string): Promise<unknown> => api('/api/ui/me/workspaces/members/remove', { method: 'POST', body: JSON.stringify({ slug, member_id }) });

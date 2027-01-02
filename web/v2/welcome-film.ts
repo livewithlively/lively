@@ -225,12 +225,12 @@ export function mountWelcomeFilm(opts: WelcomeFilmOpts = {}): WelcomeFilm {
 
 // ── 처음 뜬 영상을 닫으면 — «언제든 다시 볼 수 있어요» 한 번(#6173 2026-12-13 «영상 닫으면 그냥 닫지 말고 모달 하나 띄워서
 //    방금 본 영상은 언제든지 사용 가이드에서 볼 수 있다») ───────────────────────────────────────────────
-//  다시 보는 곳은 왼쪽 아래 [앱](레일 발치 · rail.ts) → [사용 가이드](apps.ts learn) 첫 화면의 영상 단추(guide/app.ts FILMS — 같은 영상).
+//  다시 보는 곳은 내 프로필 사진 → [사용 가이드](apps.ts learn) 첫 화면의 영상 단추(guide/app.ts FILMS — 같은 영상).
 //  이 기기에서 한 번만(localStorage) — 닫을 때마다 뜨면 잔소리다. 저장을 못 하는 브라우저(사파리 프라이빗)면 이번엔 보이고 다음에도 보일 뿐이다.
 export const FILM_REMIND_KEY = 'lv:film-remind-seen';
 export const FILM_REMIND = {
   title: '영상은 언제든 다시 볼 수 있어요',
-  body: '왼쪽 아래 [앱]에서 [사용 가이드]를 열면 방금 본 영상을 다시 볼 수 있어요.',
+  body: '내 프로필 사진을 누르고 [사용 가이드]를 열면 방금 본 영상을 다시 볼 수 있어요.',
   ok: '확인',
 } as const;
 /** (순수) 다시 볼 곳을 알릴까 — 처음 뜬 창(머리말이 있는 창)을 닫았고, 이 기기에서 아직 알린 적이 없을 때만. */

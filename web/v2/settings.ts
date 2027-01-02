@@ -1,4 +1,4 @@
-// v2/settings.ts: 새 셸의 [전체 설정]. 화면 전체를 덮는 창 하나에 왼쪽 목록 열셋, 오른쪽에 고른 화면(#6702, 원준 2026-12-23).
+// v2/settings.ts: 새 셸의 [고급 설정]. 화면 전체를 덮는 창 하나에 왼쪽 목록 열셋, 오른쪽에 고른 화면(#6702, 원준 2026-12-23).
 //
 //  왜 창인가: 설정은 들렀다 나오는 자리다. 탭으로 만들면 하던 화면 옆에 설정 탭이 쌓이고, 닫아도 하던 자리로 돌아오지 않는다.
 //   그래서 하던 화면 위에 얹고, 닫으면 그 화면이 그대로 보인다. 주소(#/system/<키>)로 와도 탭을 만들지 않는다(v2/main.ts onHash).
@@ -47,7 +47,7 @@ let open: Open | null = null;
 /** 떠 있으면 닫는다. 다른 주소로 옮길 때 라우터가 부른다. */
 export function closeSettings(): void { open?.close(); }
 
-/** [전체 설정]을 연다. sub 는 #/system/<키> 의 키(없으면 첫 메뉴). 이미 떠 있으면 그 자리에서 메뉴만 바꾼다. */
+/** [고급 설정]을 연다. sub 는 #/system/<키> 의 키(없으면 첫 메뉴). 이미 떠 있으면 그 자리에서 메뉴만 바꾼다. */
 export function openSettings(sub = ''): void {
   const t = settingsTarget(sub);
   if (t.kind === 'me') { openMeModal({ tab: t.tab }); return; }
@@ -64,7 +64,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const nav = el('nav', { class: 'v2fs-nav', 'aria-label': '설정 목록' }) as HTMLElement;
   const top = el('div', { class: 'v2fs-top' }) as HTMLElement;
   const hits = el('div', { class: 'v2fs-in v2fs-hits', hidden: true }) as HTMLElement;
-  const root = el('div', { class: 'v2fs' + (first ? '' : ' at-list'), role: 'dialog', 'aria-modal': 'true', 'aria-label': '전체 설정' },
+  const root = el('div', { class: 'v2fs' + (first ? '' : ' at-list'), role: 'dialog', 'aria-modal': 'true', 'aria-label': '고급 설정' },
     el('aside', { class: 'v2fs-side' }, top, nav),
     main,
     el('button', { class: 'v2fs-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: () => leave() }, ic(CLOSE))) as HTMLElement;
@@ -111,7 +111,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const drawTop = (): void => {
     if (!finding) {
       top.replaceChildren(
-        el('button', { class: 'v2fs-back', type: 'button', title: '닫기 (Esc)', onclick: () => back() }, ic(BACK), el('span', { text: '전체 설정' })),
+        el('button', { class: 'v2fs-back', type: 'button', title: '닫기 (Esc)', onclick: () => back() }, ic(BACK), el('span', { text: '고급 설정' })),
         el('button', { class: 'v2fs-fb', type: 'button', 'aria-label': '설정 찾기', title: '설정 찾기', onclick: () => find(true) }, ic(FIND)));
       return;
     }

@@ -38,7 +38,7 @@ import { phoneDock, type DockPage } from './phone-dock.js';
 import { routeKey } from './tabs.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
 import { closeWorkspacePopover, setRailSection, type RailSection } from './rail.js';
-import { productLocation } from '../lib/product-routes.js';
+import { productLocation, productOn } from '../lib/product-routes.js';
 
 export const MOBILE_MQ = '(max-width: 900px)';   // = 40-v2.css 모바일 블록의 문턱(종전 우패널 숨김 문턱과 같다 — 태블릿 세로 포함)
 import { PHONE_MQ } from '../lib/phone-layout.js';
@@ -379,12 +379,12 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   //   아이폰 앱(iOS 26)에서는 이 항목을 상단 바의 시스템 메뉴가 그대로 받아 그린다(phone-chrome.ts profile.menu) — 여기 그림은 브라우저 · 안드로이드 · 구형 앱 몫이다.
   function meMenu(): PhoneMenu {
     const me: any = state.me || {};
-    const guide = appByKey('learn');
+    const guide = productOn(state.me, 'learn') && appByKey('learn');
     return {
       title: personName(me) || '나', subtitle: String(me.email || ''),
       items: [
         { action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => openMeModal() },
-        ...(guide ? [{ action: 'guide', title: guide.title, symbol: 'book', icon: 'learn', run: () => { location.hash = appHref(guide); } }] : []),
+        ...(guide ? [{ action: 'guide', title: guide.title, symbol: 'info.circle', icon: 'info', run: () => { location.hash = appHref(guide); } }] : []),
       ],
       run: () => openMeModal({ tab: 'profile' }),
     };

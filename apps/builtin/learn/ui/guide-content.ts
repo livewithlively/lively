@@ -443,8 +443,6 @@ export const PRODUCT_CARDS: AppCard[] = [
     what: '쓰던 AI 계정이나 외부 앱을 연결하고 파일을 가져옵니다.', when: '팀의 자료를 처음 가져오거나 새 앱을 연결할 때 엽니다.' },
   { id: 'dashboard', title: '대시보드', icon: 'home', group: '기본 앱', open: '#/app/dashboard', doc: 'apps', sec: 'dashboard',
     what: '내 프로젝트, 알림, 세션과 팀 작업 로그를 한 화면에 모아 봅니다.', when: '오늘 볼 것을 한 화면에서 훑을 때 엽니다.' },
-  { id: 'learn', title: '사용 가이드', icon: 'learn', group: '기본 앱', open: '#/learn', doc: 'apps', sec: 'builtin',
-    what: '라이블리 사용법을 순서대로 따라 하거나 설명서를 찾습니다.', when: '처음 쓰는 기능의 사용법을 볼 때 엽니다.' },
   { id: 'browser', title: '웹 브라우저', icon: 'web', group: '기본 앱', open: '#/open/browser', doc: 'apps', sec: 'browser',
     what: '웹 페이지를 엽니다. 사이트의 아이디와 비밀번호는 「암호 관리」에 저장합니다.', when: '작업하던 곳에서 웹 페이지를 볼 때 엽니다.' },
   { id: 'builder', title: '앱빌더', icon: 'builder', group: '선택 앱', open: '#/builder', doc: 'apps', sec: 'builder',
@@ -453,6 +451,8 @@ export const PRODUCT_CARDS: AppCard[] = [
 
 export const APP_CARDS: AppCard[] = [
   ...PRODUCT_CARDS,
+  { id: 'learn', title: '사용 가이드', icon: 'info', group: '화면과 설정', door: '내 프로필 사진을 누르고 「사용 가이드」를 엽니다.', open: '#/learn', doc: 'settings',
+    what: '라이블리 사용법을 순서대로 따라 하거나 설명서를 찾습니다.', when: '처음 쓰는 기능의 사용법을 볼 때 엽니다.' },
   { id: 'home', title: '홈', icon: 'home', group: '화면과 설정', open: '#/', doc: 'new-work',
     what: '새 작업을 시키는 입력창과 열어 둔 세션 목록이 있습니다.', when: 'AI에게 새 일을 시킬 때 엽니다.' },
   { id: 'terminal', title: '세션 목록', icon: 'chat', group: '에이전트의 기능', open: '#/app/terminal', doc: 'session-list',
@@ -475,7 +475,7 @@ export const APP_CARDS: AppCard[] = [
     what: '아직 반영하지 않은 화면을 시험용으로 띄워 봅니다.', when: '고친 화면을 반영하기 전에 확인할 때 엽니다.', note: '직접 설치한 워크스페이스와 라이블리 내부 워크스페이스에서 미리보기를 켜고 코드 권한이나 관리자 권한이 있어야 쓸 수 있습니다.' },
   { id: 'passwords', title: '암호 관리', icon: 'lock', group: '웹 브라우저의 기능', open: '#/passwords', doc: 'apps', sec: 'passwords',
     what: '사이트 로그인 정보를 저장해 두고, AI가 값을 보지 않고 입력하게 합니다.', when: 'AI에게 로그인이 필요한 사이트 일을 시킬 때 엽니다.', note: '관리자가 끈 워크스페이스에서는 보이지 않습니다.' },
-  { id: 'system', title: '설정', icon: 'sys', group: '화면과 설정', door: '레일 맨 아래의 내 프로필 사진을 누르고, 열린 창 아래쪽의 [전체 설정]을 누릅니다.', doc: 'settings',
+  { id: 'system', title: '설정', icon: 'sys', group: '화면과 설정', door: '레일 맨 아래의 내 프로필 사진을 누르고, 열린 창 아래쪽의 [고급 설정]을 누릅니다.', doc: 'settings',
     what: '내 프로필, 워크스페이스, 구성원, AI 계정을 설정합니다.', when: '사람을 초대하거나 권한을 바꿀 때 엽니다.' },
 ];
 

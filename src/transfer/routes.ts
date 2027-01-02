@@ -40,7 +40,7 @@ export function registerTransferRoutes(app: express.Express, verifier: BearerVer
       res.status(403).json({ error: "워크스페이스 간 옮기기는 관리자만 할 수 있습니다" }); return;
     }
     if (DANGEROUS_SCOPES.has("admin") && user.tokenSource === "static") {
-      res.status(403).json({ error: "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. [전체 설정]의 [로그인과 계정]에서 발급한 접속 토큰(lvk_)을 사용해 주세요." }); return;
+      res.status(403).json({ error: "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. [고급 설정]의 [로그인과 계정]에서 발급한 접속 토큰(lvk_)을 사용해 주세요." }); return;
     }
     if (incognitoFromHeaders(req.headers)) {
       res.status(403).json({ error: "인코그니토 세션 — 라이블리 접근이 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=incognito)를 해제하고 다시 시도하세요." }); return;

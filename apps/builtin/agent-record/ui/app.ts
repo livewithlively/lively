@@ -878,7 +878,7 @@ function auditCard(x: J, redraw: () => void): HTMLElement {
 function renderDefaults(host: HTMLElement, fromSettings: boolean): void {
   const open = el('button', { class: 'ag-btn', type: 'button', 'aria-label': '실행 안내문 열기', onclick: openRunSettings }, '열기');
   replaceKids(host,
-    el('header', { class: 'ag-top one' }, fromSettings ? el('a', { class: 'ag-back', href: '#/system/inject', 'aria-label': '전체 설정으로 돌아가기', title: '전체 설정으로 돌아가기' }, icon('chevL'))
+    el('header', { class: 'ag-top one' }, fromSettings ? el('a', { class: 'ag-back', href: '#/system/inject', 'aria-label': '고급 설정으로 돌아가기', title: '고급 설정으로 돌아가기' }, icon('chevL'))
       : el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '공통 설정'))),
     el('div', { class: 'ag-grid' },
