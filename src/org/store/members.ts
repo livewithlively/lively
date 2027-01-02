@@ -734,7 +734,9 @@ export async function appendLivProfile(
 //  hash = 라이블리가 심은 파일(managed)의 받은 판(content_hash). 이 필드가 없던 키트의 관측에는 없다.
 export interface HarnessSnapshotAsset { id: string; kind: string; managed: boolean; hash?: string }
 export type LocalSessionMode = "normal" | "readonly" | "incognito";
-export interface HarnessSnapshot { at?: string; host?: string; harness?: string; default_mode?: LocalSessionMode; assets: HarnessSnapshotAsset[] }
+export interface HarnessSnapshot { at?: string; host?: string; harness?: string; default_mode?: LocalSessionMode; assets: HarnessSnapshotAsset[];
+  /** 같은 컴퓨터의 다른 AI 도구가 마지막으로 알린 것(#7117). 보고는 도구마다 오는데 칸은 컴퓨터마다 하나라, 없으면 나중에 연 도구가 먼저 연 도구의 목록을 지운다. */
+  seen?: Record<string, { at?: string; assets: HarnessSnapshotAsset[] }> }
 export type HarnessSnapshots = Record<string, HarnessSnapshot>; // machine_id → 관측
 
 export async function getHarnessSnapshots(id: string): Promise<HarnessSnapshots> {
@@ -803,7 +805,14 @@ export async function setHarnessSnapshot(id: string, machineId: string, snap: Ha
                     AND (s.value->>'at') COLLATE "C" >= $4::text
                   ORDER BY (s.value->>'at') COLLATE "C" DESC, s.key COLLATE "C"
                   LIMIT $5::int) kept
-       ) || jsonb_build_object($2::text, $3::jsonb)
+       ) || jsonb_build_object($2::text, $3::jsonb || (
+         SELECT CASE WHEN others = '{}'::jsonb THEN '{}'::jsonb ELSE jsonb_build_object('seen', others) END
+           FROM (SELECT org_member.harness_snapshot -> $2::text AS was) w
+           CROSS JOIN LATERAL (SELECT
+             (CASE WHEN jsonb_typeof(was->'seen') = 'object' THEN was->'seen' ELSE '{}'::jsonb END
+               || CASE WHEN jsonb_typeof(was->'assets') = 'array' AND was->>'harness' IS NOT NULL
+                       THEN jsonb_build_object(was->>'harness', jsonb_build_object('at', was->'at', 'assets', was->'assets')) ELSE '{}'::jsonb END)
+             - COALESCE($3::jsonb->>'harness', '') AS others) o))
        WHERE id=$1 RETURNING id`,
     [id, machineId, JSON.stringify(snap), cutoff, HARNESS_MACHINE_KEEP_MAX - 1]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
@@ -1115,6 +1124,10 @@ export async function removeMember(id: string, actor?: string, source?: string):
   const before = await getMember(id);
   if (!before) return;
   await dataStores.identity(itemsPool).query(`DELETE FROM org_member WHERE id=$1`, [id]);
+  //  직접 받은 스킬과 메모는 그 사람만 보는 것이라, 나중에 같은 아이디로 들어온 사람에게 넘기지 않는다(#7117).
+  const noTable = (e: { code?: string }): void => { if (e?.code !== "42P01") throw e; };
+  await dataStores.agents(itemsPool).query(`DELETE FROM member_skill WHERE member_id = $1`, [id]).catch(noTable);
+  await dataStores.agents(itemsPool).query(`DELETE FROM member_skill_device WHERE member_id = $1`, [id]).catch(noTable);
   await audit("org_member", id, "delete", before, null, actor, source);
   if (isMemberDeactivation(before.state, null)) await fireMemberDeactivated(id, "removed", actor ?? null);
   // person 행은 보존(아이템 actor 참조 무결성) — 멤버 제거는 org_member 에서만. 신원 정리는 별도 큐레이션.

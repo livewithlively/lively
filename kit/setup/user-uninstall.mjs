@@ -378,6 +378,13 @@ function uninstallHarnessAssets(harness) {
     try {
       let isLink = false; try { isLink = lstatSync(f).isSymbolicLink(); } catch { /* 파일 없음 */ }
       if (!isLink) rmSync(f, { force: true });
+      //  함께 설치한 파일(#7117). 받은 목록에 적힌 것만, 그 스킬 폴더 안에서만 지운다.
+      for (const p of Array.isArray(entry.files) && basename(f) === "SKILL.md" ? entry.files : []) {
+        const parts = String(p).split("/"), at = (i) => join(dirname(f), ...parts.slice(0, i + 1));
+        if (parts.some((s) => !s || s === "." || s === ".." || /[\\:]/.test(s)) || parts.some((_, i) => { try { return lstatSync(at(i)).isSymbolicLink(); } catch { return false; } })) continue;
+        try { rmSync(at(parts.length - 1), { force: true }); } catch { continue; }
+        for (let i = parts.length - 2; i >= 0; i--) { try { rmdirSync(at(i)); } catch { break; } }
+      }
       //  스킬 꼴(<root>/<id>/SKILL.md)이면 빈 폴더도 걷는다 — 스킬 + 스킬 꼴로 까는 코덱스 커맨드(sync-harness-assets removeAsset 과 같은 규칙).
       if (entry.kind === "skill" || basename(f) === "SKILL.md") { const d = dirname(f); try { if (existsSync(d) && !lstatSync(d).isSymbolicLink() && readdirSync(d).length === 0) rmdirSync(d); } catch { /* 비-빈/경합 시 보존 */ } }
       removed++;
@@ -385,6 +392,27 @@ function uninstallHarnessAssets(harness) {
   }
   try { delete manifest[harness]; writeFileSync(mpath, JSON.stringify(manifest, null, 2)); } catch { /* */ }
   log(`  ✓ ${harness} 하네스 자산 ${removed}개 제거`);
+}
+
+// 꺼 둔 스킬(#7117) — 라이블리가 ~/.lively/skills-off 로 옮겨 둔 그 사람의 스킬을 원래 폴더로 되돌린다. ~/.lively 를 치우기 전에 부른다.
+//  짝: kit/hooks/my-skills.mjs holdDir. 같은 이름이 이미 있으면 덮지 않는다. purge(복구할 수 없게 지움)면 되돌리지 못한 것을 ~/lively-skills-backup 에 남긴다.
+export function restoreHeldSkills(base, dry = false, purge = false) {
+  let back = 0;
+  const top = join(base, "skills-off");
+  let dirs = []; try { dirs = readdirSync(top); } catch { return 0; }
+  for (const d of dirs) {
+    let root = ""; try { root = readFileSync(join(top, d, ".root"), "utf8").trim(); } catch { continue; }
+    if (!root) continue;
+    for (const id of readdirSync(join(top, d))) {
+      if (id === ".root") continue;
+      const held = join(top, d, id);
+      let done = !existsSync(join(root, id));
+      if (done && !dry) { try { mkdirSync(root, { recursive: true }); renameSync(held, join(root, id)); } catch { done = false; } }
+      if (done) back++;
+      else if (purge && !dry) { const keep = join(dirname(base), "lively-skills-backup"); mkdirSync(keep, { recursive: true }); cpSync(held, join(keep, `${id}-${d}`), { recursive: true, verbatimSymlinks: true }); }
+    }
+  }
+  return back;
 }
 
 // «여기 연결» 커맨드(#5016) — 설치기의 writeConnectCommands 가 깐 파일만 지운다(표식 줄로 우리 것인지 확인).
@@ -436,6 +464,8 @@ async function syncServerHarnessRemove() {
 // (5) ~/.lively 제거 — 기본 휴지통 이동, --purge 면 하드 삭제.
 function removeLivelyDir() {
   if (!existsSync(LIVELY)) { log("  · ~/.lively 없음 — 건너뜀"); return; }
+  const back = restoreHeldSkills(LIVELY, DRY, PURGE);
+  if (back) log(DRY ? `  [dry-run] 꺼 둔 스킬 ${back}개를 원래 폴더로 되돌릴 예정` : `  ✓ 꺼 둔 스킬 ${back}개를 원래 폴더로 되돌림`);
   if (PURGE) {
     if (DRY) { log("  [dry-run] ~/.lively 하드 삭제 예정(--purge — 복구 불가)"); return; }
     rmSync(LIVELY, { recursive: true, force: true }); log("  ✓ ~/.lively 하드 삭제(--purge — 복구 불가)"); return;

@@ -7,6 +7,7 @@ import { audit, sha256, type WriteCtx } from "./audit.js";
 import type { HookHarness } from "./hooks.js";
 import { effectiveVisible } from "../asset-visibility.js";
 import { ruleKey, rulesFor } from "./harness-rules.js";
+import { skillHash, skillText, type SkillFile } from "../skill-bundle.js";
 
 // ════════ 하네스 자산(스킬·서브에이전트·커맨드) — org_harness_asset ════════
 // 훅과 같은 runtime 자산군이나 디스크 materialize 대상(하네스 스캔 발견). materializer(session-preload)가
@@ -35,6 +36,25 @@ export interface OrgHarnessAsset {
   updated_by: string | null;
   /** #5827 4단계 — 주인 에이전트(있으면 구성원 컴퓨터에 깔지 않고 그 에이전트의 세션 · 실행에만 싣는다). 없으면 칸이 없다. */
   agent_key?: string;
+  /** SKILL.md 말고 함께 설치하는 파일의 수(#7117). 내용은 listAssetFiles 로 따로 읽는다. 없으면 칸이 없다. */
+  file_count?: number;
+}
+
+/** 함께 설치하는 파일의 수를 읽는 칸. 칸이 아직 없는 롤 창에서도 목록이 깨지지 않게 to_jsonb 로 읽는다. */
+const fileCount = (t: string): string => `COALESCE(jsonb_array_length(NULLIF(to_jsonb(${t})->'files', 'null'::jsonb)), 0) AS file_count`;
+/** 스킬과 함께 설치하는 파일. 파일이 없는 스킬은 결과에 없다. */
+export async function listAssetFiles(ids: string[]): Promise<Map<string, SkillFile[]>> {
+  const r = ids.length ? (await itemsPool.query(`SELECT id, to_jsonb(t)->'files' AS files FROM org_harness_asset t WHERE id = ANY($1::text[])`, [ids])).rows : [];
+  return new Map(r.filter((x) => Array.isArray(x.files) && x.files.length).map((x) => [x.id as string, x.files as SkillFile[]]));
+}
+
+/** 파일을 따로 설치하지 못하는 자리(대화 · 실행에만 싣는 스킬)에서는 글 파일을 본문 뒤에 이어 붙인다. */
+export async function inlineAssetFiles<T extends { id: string; body: string }>(assets: readonly T[], has: (a: T) => boolean): Promise<T[]> {
+  const files = await listAssetFiles(assets.filter(has).map((a) => a.id));
+  return assets.map((a) => {
+    const texts = (files.get(a.id) ?? []).flatMap((f) => { const t = skillText(f); return t === null ? [] : [`<file path=${JSON.stringify(f.path)}>\n${t.trimEnd()}\n</file>`]; });
+    return texts.length ? { ...a, body: `${a.body.trimEnd()}\n\n이 스킬의 파일은 따로 설치되지 않는다. 위에서 가리키는 파일의 내용은 아래와 같다.\n\n${texts.join("\n\n")}\n` } : a;
+  });
 }
 
 function mapAsset(row: Record<string, unknown>): OrgHarnessAsset {
@@ -52,6 +72,7 @@ function mapAsset(row: Record<string, unknown>): OrgHarnessAsset {
     target_members: Array.isArray(tm) ? (tm as string[]) : null,
     paired_hook_id: (row.paired_hook_id as string) ?? null,
     ...(row.agent_key ? { agent_key: String(row.agent_key) } : {}),
+    ...(Number(row.file_count) ? { file_count: Number(row.file_count) } : {}),
     enabled: row.enabled !== false,
     sort: (row.sort as number) ?? 0,
     version: (row.version as number) ?? 1,
@@ -107,15 +128,17 @@ async function queryAssets(sql: (cols: string) => string, cols: string, a: strin
 
 // content_hash — materialize 결과에 영향 주는 필드만 정규화 해시(클라 변경감지=재작성 skip). 관리메타(label·sort·enabled)는 제외.
 //  export: 시딩(seed-content.ts)이 "손 안 댄 시드만 갱신"을 이 해시의 IS DISTINCT 로 판정한다(관리메타 제외라 토글·정렬 변경엔 재시딩 안 함, #878).
-export function assetContentHash(a: { kind: string; harness: string; description: string; body: string; frontmatter: Record<string, unknown> }): string {
+export function assetContentHash(a: { kind: string; harness: string; description: string; body: string; frontmatter: Record<string, unknown>; files?: readonly SkillFile[] }): string {
   const fmSorted: Record<string, unknown> = {};
   for (const k of Object.keys(a.frontmatter).sort()) fmSorted[k] = a.frontmatter[k];
-  return sha256(JSON.stringify({ kind: a.kind, harness: a.harness, description: a.description, body: a.body, frontmatter: fmSorted }));
+  return sha256(JSON.stringify({ kind: a.kind, harness: a.harness, description: a.description, body: a.body, frontmatter: fmSorted,
+    //  파일이 없을 때는 칸을 넣지 않는다. 넣으면 지금까지의 모든 자산이 바뀐 것으로 보여 모든 컴퓨터가 다시 쓴다.
+    ...(a.files?.length ? { files: skillHash(a.files) } : {}) }));
 }
 
 export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
   //  주인 에이전트는 to_jsonb 로 읽는다 — 칸이 아직 없는 롤 창에도 목록이 깨지지 않게(#5827 4단계 격리 리뷰 R1 F7).
-  const rows = await queryAssets((cols) => `SELECT ${cols}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t ORDER BY kind, sort, id`, ASSET_COLS, "");
+  const rows = await queryAssets((cols) => `SELECT ${cols}, to_jsonb(t)->>'agent_key' AS agent_key, ${fileCount("t")} FROM org_harness_asset t ORDER BY kind, sort, id`, ASSET_COLS, "");
   return rows.map(mapAsset);
 }
 
@@ -124,7 +147,7 @@ export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
 export async function listEnabledAssets(harness?: string, kind?: string, memberId?: string | null): Promise<OrgHarnessAsset[]> {
   const { productChoices } = await import("../../apps/product-choices.js");
   const [rules,products] = await Promise.all([rulesFor({ member: memberId ?? null }, ["skill", "subagent", "command"]),productChoices()]);
-  const rows = await queryAssets((cols) => `SELECT ${cols}, p.state AS pref_state FROM org_harness_asset a
+  const rows = await queryAssets((cols) => `SELECT ${cols}, p.state AS pref_state, ${fileCount("a")} FROM org_harness_asset a
        LEFT JOIN org_asset_pref p ON p.target_kind='harness_asset' AND p.ref_id=a.id AND p.member_id=$3
       WHERE a.enabled=true
         AND (to_jsonb(a)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 자산은 머신에 깔지 않는다(그 에이전트의 세션 · 실행에만 실린다)
@@ -136,7 +159,7 @@ export async function listEnabledAssets(harness?: string, kind?: string, memberI
 }
 
 export async function getOrgHarnessAsset(id: string): Promise<OrgHarnessAsset | null> {
-  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key, ${fileCount("t")} FROM org_harness_asset t WHERE id=$1`, [id]);
   return r.rows[0] ? mapAsset(r.rows[0]) : null;
 }
 
@@ -160,6 +183,7 @@ export interface OrgHarnessAssetInput {
   paired_hook_id?: string | null;
   enabled?: boolean;
   sort?: number;
+  files?: SkillFile[];         // 함께 설치하는 파일(#7117) — 미전송=보존
 }
 
 export async function upsertOrgHarnessAsset(a: OrgHarnessAssetInput, ctx: WriteCtx = {}): Promise<OrgHarnessAsset> {
@@ -171,20 +195,21 @@ export async function upsertOrgHarnessAsset(a: OrgHarnessAssetInput, ctx: WriteC
   const body = a.body ?? before?.body ?? "";
   const frontmatter = a.frontmatter ?? before?.frontmatter ?? {};
   const targetMembers = a.target_members === undefined ? (before?.target_members ?? null) : a.target_members;
-  const contentHash = assetContentHash({ kind, harness, description, body, frontmatter });
+  const files = a.files ?? (before?.file_count ? (await listAssetFiles([a.id])).get(a.id) : undefined) ?? [];
+  const contentHash = assetContentHash({ kind, harness, description, body, frontmatter, files });
   await dataStores.agents(itemsPool).query(
-    `INSERT INTO org_harness_asset(id,kind,label,harness,description,summary,body,frontmatter,target_members,paired_hook_id,enabled,sort,version,content_hash,created_by,updated_at,updated_by)
-       VALUES($1,$2,$3,$4,$5,$15,$6,$7::jsonb,$8::jsonb,$9,$10,$11,1,$12,$13,now(),$14)
+    `INSERT INTO org_harness_asset(id,kind,label,harness,description,summary,body,frontmatter,target_members,paired_hook_id,enabled,sort,version,content_hash,created_by,updated_at,updated_by,files)
+       VALUES($1,$2,$3,$4,$5,$15,$6,$7::jsonb,$8::jsonb,$9,$10,$11,1,$12,$13,now(),$14,$16::jsonb)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        kind=EXCLUDED.kind, label=EXCLUDED.label, harness=EXCLUDED.harness, description=EXCLUDED.description,
        summary=EXCLUDED.summary, body=EXCLUDED.body, frontmatter=EXCLUDED.frontmatter, target_members=EXCLUDED.target_members,
-       paired_hook_id=EXCLUDED.paired_hook_id, enabled=EXCLUDED.enabled, sort=EXCLUDED.sort,
+       paired_hook_id=EXCLUDED.paired_hook_id, enabled=EXCLUDED.enabled, sort=EXCLUDED.sort, files=EXCLUDED.files,
        content_hash=EXCLUDED.content_hash, version=org_harness_asset.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
     [a.id, kind, a.label ?? before?.label ?? null, harness, description, body,
      JSON.stringify(frontmatter), targetMembers === null ? null : JSON.stringify(targetMembers),
      a.paired_hook_id === undefined ? (before?.paired_hook_id ?? null) : a.paired_hook_id,
      a.enabled ?? before?.enabled ?? true, a.sort ?? before?.sort ?? 0, contentHash,
-     before?.created_by ?? ctx.actor ?? null, ctx.actor ?? null, summary],
+     before?.created_by ?? ctx.actor ?? null, ctx.actor ?? null, summary, files.length ? JSON.stringify(files) : null],
   );
   const after = await getOrgHarnessAsset(a.id);
   await audit("org_harness_asset", a.id, before ? "update" : "insert", before, after, ctx.actor, ctx.source, ctx);

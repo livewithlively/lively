@@ -32,6 +32,7 @@ export const HOOK_SCRIPTS = [
   "stop-writeback-gate.mjs",
   "run-custom.mjs",
   "sync-harness-assets.mjs",
+  "my-skills.mjs",             // #7117 — sync-harness-assets 가 import 하는 모듈(직접 받은 스킬을 내 컴퓨터마다 맞춘다)
   "self-update.mjs",
   "harness-registry.mjs",
   "host-effects-port.mjs",

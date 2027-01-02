@@ -67,7 +67,7 @@ function freshHome() {
   rmSync(HOME, { recursive: true, force: true });
   mkdirSync(join(LV, "hooks"), { recursive: true });
   mkdirSync(join(LV, "lib"), { recursive: true });
-  for (const f of ["sync-harness-assets.mjs", "harness-registry.mjs", "host-effects-port.mjs", "record-scope.mjs", "stdio-launch.mjs"]) copyFileSync(join(KIT, "hooks", f), join(LV, "hooks", f));
+  for (const f of ["sync-harness-assets.mjs", "my-skills.mjs", "harness-registry.mjs", "host-effects-port.mjs", "record-scope.mjs", "stdio-launch.mjs"]) copyFileSync(join(KIT, "hooks", f), join(LV, "hooks", f));
   copyFileSync(join(KIT, "setup", "host-effects.mjs"), join(LV, "lib", "host-effects.mjs"));
   writeFileSync(join(LV, "token"), "test-token\n");
   writeFileSync(join(LV, "gateway-url"), GW + "\n");
