@@ -173,7 +173,7 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
     return found;
   }
 
-  const offState = (id, k) => ({ hash: k?.hash, seen: k?.seen ?? {}, at: [], off: true, t: k?.off ? k.t : now(),
+  const offState = (id, k) => ({ hash: k?.hash, seen: k?.seen ?? {}, at: [], off: true, t: k?.off ? k.t : now(), ...(k?.ask ? { ask: true } : {}),
     clear: [...new Set([...(k?.off && k.clear || []), ...places.filter((q) => existsSync(q.root) && !stat(join(q.root, id))).map((q) => q.root)])] });
 
   /** 다 만든 폴더를 한 번에 놓는다. 있던 폴더는 보관하고, 놓지 못하면 되돌린다. */
@@ -219,11 +219,12 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
       const items = {}, removed = [], restored = [];
       for (const id of new Set([...mine.keys(), ...local.keys()])) {
         if (left(1) <= 0) break;
+        if (mine.get(id)?.on && mine.get(id).use) delete st.skip[id];   // 사람이 골랐다
         if (st.skip[id]) continue;
         const s = mine.get(id), here = local.get(id)?.at ?? [], teamAt = local.get(id)?.team ?? new Set();
         //  알린 것이 서버에 닿았다(답만 받지 못했다).
         if (s?.on && st.skills[id]?.back) { if (st.skills[id].off) delete st.skills[id]; else delete st.skills[id].back; }
-        if (!s?.use && st.skills[id]?.used) delete st.skills[id].used;
+        if (s?.use !== "account" && st.skills[id]?.used) delete st.skills[id].used;
         const k = st.skills[id];
         //  계정에 저장된 적이 없는 내용인가.
         const unsaved = (dir, root) => { const h = readSkill(dir).hash; return !h || (h !== s?.hash && h !== (k?.seen?.[root] ?? k?.hash)); };

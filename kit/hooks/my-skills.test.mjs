@@ -352,6 +352,15 @@ const cases = {
     eq("M31c 꺼 둔 것의 자리에 다른 사람이 받은 것", [won().z.on, b.read(".claude", "z"), Object.keys(acct("yoon").skills)], [false, md("yoon z"), ["z"]]);
     b.rm(".claude", "z"); rmSync(b.at(".codex", "z"), { recursive: true, force: true }); won().z.on = true; await b.open(); eq("M31d 그 폴더가 없어지면 다시 맞춘다", b.read(".claude", "z"), LAYOUT["SKILL.md"]);
   },
+  async "M34"() {   // 다른 사람의 내용인지 물어보는 중에 껐다 켜도 올리지 않는다 · 건너뛰던 것도 사람이 고르면 적용한다
+    const a = pc("won"), to = (w) => writeFileSync(join(a.lv, "token"), w); a.put(".claude", "x", LAYOUT); await a.open(); const v1 = won().x.hash;
+    to("yoon"); await a.open(); a.put(".claude", "x", { "SKILL.md": md("yoon") }); to("won"); await a.open();
+    won().x.on = false; await a.open(); won().x.on = true; await a.open(); await a.open();
+    eq("M34", [won().x.hash === v1, acct("won").devices[a.id].x?.s], [true, "diff"]);
+    const b = pc("won"), tb = (w) => writeFileSync(join(b.lv, "token"), w); b.put(".claude", "x", { "SKILL.md": md("B") }); await b.open();
+    tb("yoon"); await b.open(); tb("won"); await b.open(); won().x.use = "account"; await b.open();
+    eq("M34b", [b.read(".claude", "x"), won().x.use ?? null], [LAYOUT["SKILL.md"], null]);
+  },
   async "M32"() {   // 새 내용으로 바꿔도 내려받아 둔 node_modules 는 남는다
     const a = pc(), b = pc(); a.put(".claude", "x", { ...LAYOUT, "s/run.js": "1" }); await a.open(); await b.open();
     b.put(".claude", "x", { "node_modules/d/i.js": "1", "s/node_modules/e.js": "2" });
