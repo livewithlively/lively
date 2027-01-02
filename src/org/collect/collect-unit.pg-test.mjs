@@ -975,16 +975,21 @@ try {
     const [personal,separate,listed] = ["C71080001","C71080002","C71080003"];
     await listing(A,[personal,separate,listed],{app:"slack",connector:"Slack",instance:TEAM_SLACK});
     const ids=await Promise.all([personal,separate].map(async ref=>(await unitBy(ref,"slack",TEAM_SLACK)).id));
-    const prior=(await itemsPool.query("SELECT personal_liv_sources,personal_liv_source_provider,personal_liv_member,personal_liv_provider FROM org_runtime_config WHERE id=1")).rows[0];
-    const link=(set,p,m,ai)=>itemsPool.query("UPDATE org_runtime_config SET personal_liv_sources=$1,personal_liv_source_provider=$2,personal_liv_member=$3,personal_liv_provider=$4 WHERE id=1",[set,p,m,ai]);
+    // PG 통합 시험은 데이터베이스를 공유한다. 이 장면의 단독 공간은 같은 연결에 만든 임시 구성원 표로 한정한다.
+    // 표와 설정 변경 모두 롤백해서 다른 시험에서 만든 구성원과 수집 설정을 건드리지 않는다.
+    const client = await itemsPool.connect();
+    const original = Object.getOwnPropertyDescriptor(itemsPool, "query");
     try {
+      await client.query("BEGIN");
+      await client.query("CREATE TEMP TABLE org_member ON COMMIT DROP AS SELECT * FROM org_member WHERE id=ANY($1::text[])", [MEMBERS]);
+      itemsPool.query = client.query.bind(client);
       await itemsPool.query("UPDATE collect_unit SET state='active',visibility='me',owner_member=$1,next_at=now()-interval '2 hours',read_at=CASE WHEN id=$3 THEN now()-interval '3 hours' END WHERE id=ANY($2::int[])",[A,ids,ids[1]]);
-      await link([ids[0]],"claude",A,"claude");
+      await client.query("UPDATE org_runtime_config SET personal_liv_sources=$1,personal_liv_source_provider='claude',personal_liv_member=$2,personal_liv_provider='claude' WHERE id=1",[[ids[0]],A]);
       const shared=await run();
       chk("N7a 다른 구성원이 있는 동안은 개인용으로 고른 채널을 읽지 않는다",
         !shared.units.some(u=>u.ref===personal || u.ref===listed) && shared.units.some(u=>u.ref===separate));
       // 앞의 팀 수집 시험에서 만든 동료 셋만 비활성화해 개인용 가입자의 단독 공간을 재현한다.
-      await itemsPool.query("UPDATE org_member SET state='inactive' WHERE id=ANY($1::text[])",[[B,C,D]]);
+      await client.query("UPDATE pg_temp.org_member SET state='inactive' WHERE id=ANY($1::text[])",[[B,C,D]]);
       const first=await run();
       chk("N7 개인용 슬랙은 그 채널만 따로 읽고 링크를 열지 않는다",
         first.units.some(u=>u.ref===personal && u.noLinks) && !first.units.some(u=>u.ref===separate||u.ref===listed)
@@ -994,8 +999,9 @@ try {
       chk("N8 이미 켜 둔 독립 수집은 다음 차례에 계속되고 확인만 한 채널은 어느 쪽에도 들어가지 않는다",
         next.units.some(u=>u.ref===separate && !u.noLinks) && !next.units.some(u=>u.ref===personal||u.ref===listed));
     } finally {
-      await itemsPool.query("UPDATE org_member SET state='active' WHERE id=ANY($1::text[])",[[B,C,D]]);
-      await link(prior.personal_liv_sources,prior.personal_liv_source_provider,prior.personal_liv_member,prior.personal_liv_provider);
+      if (original) Object.defineProperty(itemsPool, "query", original);
+      else delete itemsPool.query;
+      try { await client.query("ROLLBACK"); } finally { client.release(); }
     }
   }
 } catch (e) {
