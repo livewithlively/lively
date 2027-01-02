@@ -59,7 +59,7 @@
 .pjv-gt-todaybtn:hover { border-color: var(--blue); color: var(--blue); }
 .pjv-gt-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
 .pjv-gt-key { width: 14px; height: 8px; border-radius: 3px; display: inline-block; }
-.pjv-gt-key.plan { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
+.pjv-gt-key.plan { background: var(--phone-bar, color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg))); }
 .pjv-gt-key.none { background: repeating-linear-gradient(45deg, var(--line) 0 3px, transparent 3px 6px); border: 1px solid var(--line-net); }
 
 .pjv-gt-scroll { overflow: auto; max-height: calc(100vh - 260px); border-top: 1px solid var(--line); }
@@ -101,10 +101,10 @@
 
 /* 바 — pill 아님(radius 4px), 저채도 단색. 원색 pill + 바 안 흰 글씨는 ClickUp 구세대(2019~20) 디자인이라 따르지 않는다. */
 .pjv-gt-bar { position: absolute; top: 4px; height: 28px; border-radius: 4px; cursor: pointer; box-sizing: border-box;
-  background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
-.pjv-gt-bar:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 42%, var(--bg)); }
-.pjv-gt-bar.done { background: color-mix(in srgb, var(--mint) 32%, var(--bg)); }
-.pjv-gt-bar.done:hover { background: color-mix(in srgb, var(--mint) 44%, var(--bg)); }
+  background: var(--phone-bar, color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg))); }   /* 다크의 휴대폰은 남색 막대다 — 어둡게 섞은 민트는 탁한 초록으로 보인다(#6920) */
+.pjv-gt-bar:hover { background: var(--phone-bar-hover, color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 42%, var(--bg))); }
+.pjv-gt-bar.done { background: var(--phone-bar-done, color-mix(in srgb, var(--mint) 32%, var(--bg))); }
+.pjv-gt-bar.done:hover { background: var(--phone-bar-hover, color-mix(in srgb, var(--mint) 44%, var(--bg))); }
 /* 실적 바 = 점선 — '계획이 아니라 지나간 자취'임을 형태로 구분한다. */
 .pjv-gt-bar.actual { background: color-mix(in srgb, var(--muted-2) 22%, var(--bg)); border: 1px dashed var(--muted-2); }
 .pjv-gt-bar.actual:hover { background: color-mix(in srgb, var(--muted-2) 34%, var(--bg)); }
@@ -184,7 +184,7 @@
    클릭은 트랙으로 흘려보낸다(이 자리를 눌러 자기 일정을 잡을 수 있어야 한다). */
 .pjv-gt-roll.node { pointer-events: none; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 14%, var(--bg)); }
 .pjv-gt-range.roll { color: var(--muted-3); }
-.pjv-gt-key.task { width: 10px; height: 5px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
+.pjv-gt-key.task { width: 10px; height: 5px; background: var(--phone-bar, color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg))); }
 /* 깊이 세그먼트 — 스케일과 같은 모양이라 붙어 보이지 않게 사이를 벌린다. */
 .pjv-gt-depths { margin-left: 2px; }
 

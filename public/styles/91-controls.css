@@ -222,10 +222,9 @@
     content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 460px; pointer-events: none;
     background: linear-gradient(var(--v2-phone-header-bg, var(--phone-mint-cover)), color-mix(in srgb, var(--v2-phone-header-bg, var(--phone-mint-cover)) 62%, var(--bg)) 34%, color-mix(in srgb, var(--v2-phone-header-bg, var(--phone-mint-cover)) 24%, var(--bg)) 70%, var(--bg));
   }
-  :root[data-theme="dark"] .v2-home-launch::before { background: linear-gradient(in oklab, #0B7F6D, #0B565A 40%, #102F40 68%, var(--bg) 94%); }
-  :root[data-theme="dark"] .v2-home-launch :is(.v2-home-eyebrow, .v2-bell) { color: rgba(237, 249, 244, .92); }
-  :root[data-theme="dark"] .v2-home-launch :is(.v2-dest-in, .v2-launch-in)::placeholder { color: rgba(237, 249, 244, .8); }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme]) .v2-home-launch::before { background: linear-gradient(in oklab, #0B7F6D, #0B565A 40%, #102F40 68%, var(--bg) 94%); } :root:not([data-theme]) .v2-home-launch :is(.v2-home-eyebrow, .v2-bell) { color: rgba(237, 249, 244, .92); } :root:not([data-theme]) .v2-home-launch :is(.v2-dest-in, .v2-launch-in)::placeholder { color: rgba(237, 249, 244, .8); } }
+  /* 다크는 배경을 칠하지 않는다. 초록에서 남색으로 번지는 그라데이션은 어색했다(원준 2026-12-29). */
+  :root[data-theme="dark"] .v2-home-launch::before { content: none; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme]) .v2-home-launch::before { content: none; } }
   .v2-home-launch :is(.v2-dest, .v2-launch) {
     position: relative; border: 0; background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(170%); backdrop-filter: blur(20px) saturate(170%);
     box-shadow: inset 0 0 0 .75px var(--glass-hi), inset 0 1px 1px var(--glass-hi), 0 0 0 .5px var(--glass-line), 0 6px 20px rgba(var(--shadow-ink), .07);
@@ -386,6 +385,15 @@ body.embed .proj-detail-back { padding-right: 34px; }
     background: linear-gradient(to bottom, color-mix(in srgb, var(--pane-bg) 0%, transparent), var(--pane-bg) max(1px, var(--fade)));
   }
 }
+/* 다크의 휴대폰 — 위 막대와 본문의 남색이 한 색이다. 회색 바탕을 쓰던 화면은 막대 아래에서 층이 져 보였다. */
+@media (max-width: 640px) {
+  :root[data-theme="dark"] #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]):has(.aj-page, .ag-page, .v2-bld) { --pane-bg: var(--bg); }
+  :root[data-theme="dark"] :is(.v2-bld, .v2-omni, .v2-omni-card), :root[data-theme="dark"] body[data-route="dashboard"] main, :root[data-theme="dark"] .gd .gd-top, :root[data-theme="dark"] #v2-root.phone-has-dock.m-side .v2-side, :root[data-theme="dark"] #v2-root.phone-has-dock .v2-side .stu-panel { background: #111726; }
+}
+@media (max-width: 640px) and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]):has(.aj-page, .ag-page, .v2-bld) { --pane-bg: var(--bg); }
+  :root:not([data-theme]) :is(.v2-bld, .v2-omni, .v2-omni-card), :root:not([data-theme]) body[data-route="dashboard"] main, :root:not([data-theme]) .gd .gd-top, :root:not([data-theme]) #v2-root.phone-has-dock.m-side .v2-side, :root:not([data-theme]) #v2-root.phone-has-dock .v2-side .stu-panel { background: #111726; }
+}
 /* 8) 한 줄에 선 단추의 높이와 글자 */
 /* 검색칸은 901 부터 32, 그 아래는 28 이다(43-v2-topbar-search.css). 앞뒤 단추도 같이 간다. */
 @media (min-width: 901px) { .v2-nav-core > .v2-navb { height: 32px; } }
@@ -531,7 +539,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .livc-tui .sc-empty > * { font-family: inherit; font-size: inherit; line-height: inherit; letter-spacing: 0; }
 .livc-tui .sc-empty > .btn { display: inline-block; }   /* 낱말마다 span 으로 나뉘어 flex 단추 안에서는 띄어쓰기가 사라진다 */
 /* 고른 칸 — 회색으로 칠하면 꺼진 것처럼 보인다. 옅은 민트로 칠한다. */
-.v2-seg-b[aria-checked="true"] { background: color-mix(in srgb, var(--blue) 8%, var(--bg)); }
+.v2-seg-b[aria-checked="true"] { background: var(--phone-row-on, color-mix(in srgb, var(--blue) 8%, var(--bg))); }
 .v2-def-acts { margin-top: 12px; }
 .v2-def-f { padding: 16px 0; }
 

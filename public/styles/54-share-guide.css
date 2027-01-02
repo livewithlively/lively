@@ -19,14 +19,14 @@
   --on-mine: var(--on-mint-fill, #15233B); --mine: var(--phone-mint-pigment, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
   --team: #36E0A8; --team-ink: #74F2D0; --team-soft: #0E3B38; --off: #5B6780; --off-soft: #1A2236; --hl: #0F5A50;
   --sg-shadow: 0 40px 80px -30px rgba(0, 0, 0, .8); --win-shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
-  --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #0C2F33; --term-bg: #070B14;
+  --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #161F3A; --term-bg: #070B14;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .sg-root {
     --on-mine: var(--on-mint-fill, #15233B); --mine: var(--phone-mint-pigment, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
     --team: #36E0A8; --team-ink: #74F2D0; --team-soft: #0E3B38; --off: #5B6780; --off-soft: #1A2236; --hl: #0F5A50;
     --sg-shadow: 0 40px 80px -30px rgba(0, 0, 0, .8); --win-shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
-    --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #0C2F33; --term-bg: #070B14;
+    --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #161F3A; --term-bg: #070B14;
   }
 }
 .sg-root *, .sg-root *::before, .sg-root *::after { box-sizing: border-box; }

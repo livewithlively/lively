@@ -240,6 +240,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     applySideShut(!foldBtn.hidden && !s);
     for (const fn of sideFns) fn(s);
   };
+  //  제 목록을 가진 화면(자료)은 모듈을 나중에 받아 늦게 붙는다 — 붙었다고 알리면 다시 센다. 안 그러면 탭 글자가 접기 단추 밑에 깔린다(#6920).
+  root.addEventListener('lively:own-list', () => paintFoldSide());
   const toggleFoldSide = (): void => {
     const on = !foldSideOpen();
     if (open === 'aside') closeAll();   // 자료 칸이 열려 있으면 목록 자리를 그 칸이 쓰고 있다 — 칸을 닫고 목록을 편다

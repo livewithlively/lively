@@ -17,6 +17,7 @@
 //  H0 홈 — 단추가 왼쪽 위 끝에 서고 손가락에 닿는다 · H1 누르면 목록이 없어지고 단추는 같은 자리에 남는다(«사이드바 펴기» · 제목 줄이 비키는 표지) · H2 다시 누르면 돌아온다
 //  H3 홈에서 접은 것은 다시 열어도 남고, 세션 화면의 기억과 섞이지 않는다
 //  H4 목록이 없는 화면 · 막대가 위로 간 화면 · 자료 칸이 목록 자리를 쓰는 동안에는 단추가 없다
+//  H5 자료 화면이 늦게 붙어도(모듈을 나중에 받는다) 그때 사이드바가 접힌 것으로 다시 센다 — 탭 글자가 단추 밑에 깔리지 않는다(#6920)
 //  E  페이지 예외 없음
 import { buildSync } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -82,6 +83,10 @@ async function PAGE(inner) {
   const seen = () => d.fold.getClientRects().length > 0 || d.D.documentElement.classList.contains("v2-side-shut");
   d.mc.setSide(false); R.h4none = seen(); d.mc.setSide(true); d.mc.openAside(); await sleep(30); R.h4aside = seen(); d.mc.closeAll(); await sleep(30); R.h4back = seen();
   d.W.Mob.applyNativeBars({ bars: "top" }); await sleep(30); R.h4top = seen(); d.f.remove();
+  const g = await make(); g.mc.setSide(true); g.mc.setRoute("#/sources"); await sleep(20);
+  const host = g.D.createElement("div"); g.D.querySelector(".v2-tabpane").replaceChildren(host); host.innerHTML = '<div class="v2-src"></div>';
+  host.dispatchEvent(new g.W.CustomEvent("lively:own-list", { bubbles: true })); await sleep(20);
+  R.h5 = [g.D.documentElement.classList.contains("v2-side-shut"), g.fold.getAttribute("aria-label")]; g.f.remove();
   R.errors = errors; document.getElementById("out").textContent = "RESULT" + JSON.stringify(R) + "ENDRESULT";
 }
 const dom = await dumpDom(chrome, { prefix: "fold-side-", virtualTimeBudget: 30000, args: ["--window-size=1000,900"],
@@ -101,6 +106,7 @@ const HOPEN = { side: 300, btn: "fold", at: [8, 16], name: "사이드바 접기"
 same([R.h0, R.h1, R.h2], [HOPEN, { side: 0, btn: "fold", at: [8, 16], name: "사이드바 펴기", shut: true }, HOPEN], "H0 · H1 · H2 홈에서 같은 자리의 단추로 접고 편다");
 same([R.h3sess, R.h3], [0, 0], "H3 홈에서 접은 것은 다시 열어도 남는다(세션은 세션의 기억대로)");
 same([R.h4none, R.h4aside, R.h4back, R.h4top], [false, false, true, false], "H4 접을 목록이 없으면 단추도 없다");
+same(R.h5, [true, "사이드바 펴기"], "H5 자료 화면이 늦게 붙어도 접힌 표지가 선다");
 same(R.errors, [], "E  페이지 예외 없음");
 console.log(`\n#6915 펼친 화면의 사이드바 접기: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
 process.exit(fail ? 1 : 0);

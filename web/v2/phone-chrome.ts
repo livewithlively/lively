@@ -21,7 +21,7 @@ function face(node: HTMLElement | null): { image?: string; text: string; backgro
   return {
     ...(/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(image) && image.length <= 262144 ? { image } : {}),
     text: [...(node?.textContent?.trim() || '?')].slice(0, 3).join(''),
-    background: background || '#0B7F6D', foreground: background ? hex(style?.color || '', '#ffffff') : '#ffffff',
+    background: background || '#33425C', foreground: background ? hex(style?.color || '', '#ffffff') : '#ffffff',
   };
 }
 //  화면 위에 뜨는 것 — 아이폰 앱의 상단 바는 이것들이 떠도 **그 자리에 그대로** 있다(#6761).
@@ -88,7 +88,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
       dim: headerVisible ? dimOf(dialog || menuScrim) : null,
       header: {
         //  앱은 이 색으로 시계 줄까지 칠한다 — 화면을 통째로 바꿨으면 그 화면의 바탕을 잇는다.
-        background: hex(page || fullDoc ? getComputedStyle((page || fullDoc)!).backgroundColor : style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#0B7F6D' : '#D0F5EB'),
+        background: hex(page || fullDoc ? getComputedStyle((page || fullDoc)!).backgroundColor : style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#111726' : '#D0F5EB'),
         workspace: { name: controls.workspace.querySelector('.v2-mws-name')?.textContent || '워크스페이스', face: face(controls.workspace.querySelector<HTMLElement>('.v2-mws-face')) },
         profile: { name: controls.profile.getAttribute('aria-label') || '내 프로필', face: face(controls.profile.querySelector<HTMLElement>('.pava')),
           ...(menu ? { menu: { title: menu.title, subtitle: menu.subtitle, items: menu.items.map(({ action, title, symbol }) => ({ action, title, symbol })) } } : {}) },
