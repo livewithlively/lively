@@ -286,7 +286,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     && /isMustApp\(key\) \? \[\] : \[\{ label: isDefaultApp\(key\) \? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin',/.test(PANES_TS)   // #6565 늘 있는 넷은 뺄 수 없어 그 줄이 없다
     && /ensureDefaultApps\(\);\n\s*saveLayout\(\);   \/\/ loadLayout/.test(PANES_TS)
     && /&& !\(!narrow\(\) && \(isFileTab\(k\) \|\| isKdocTab\(k\)\) && lay\.side\.includes\(k\)\)\);/.test(PANES_TS)
-    && /const sub = top && \(list\.some\(inSub\) \|\| !!blank\);/.test(PANES_TS)
+    && /const sub = top && \(list\.some\(inSub\) \|\| !!blank\) && !\(actApp === 'web' && !blank\);/.test(PANES_TS)   // #7109 웹은 제 탭 줄(web-tabstrip)이 선다
     && /w\.classList\.toggle\('pn-sub-off', top && !inSub\(k\)\)/.test(PANES_TS)
     && /classList\.contains\('pn-tabwrap'\) && !n\.classList\.contains\('pn-sub-off'\)/.test(PANES_TS),
     "W16k 독 아래 탭 줄 = 켜진 앱의 탭만(뷰어 탭은 자료 앱 · 지식 문서 탭은 지식 앱 몫) — 독엔 [뷰어] 칸이 없다 · 기본 앱(#5577 콘솔 · 프로젝트 · 자료 · 지식은 늘 · 사람마다 더하기)은 늘 열려 있고 × 없음 · 빈 화면이면 그 앱이 켜진 채 · 숨은 탭은 폭을 나눠 갖지 않는다");

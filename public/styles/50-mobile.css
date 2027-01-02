@@ -1009,8 +1009,18 @@
   .v2-wspop-tt b { font-size: 17px; line-height: 22px; }
   .v2-wspop-tt > span { font-size: 15px; line-height: 20px; }
   .v2-wspop-ic, .v2-wspop-ic .v2-ic { width: 22px; height: 22px; flex: none; }
-  .v2-wspop-add, .v2-wspop-x, .v2-wspop-back { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
-  .v2-wspop-add .v2-ic { width: 22px; height: 22px; }
+  .v2-wspop--ws { max-height: min(90vh, 640px); }   /* 접은 듀오(678)에서 마지막 줄이 잘리지 않게 */
+  .v2-wspop--ws .v2-wspop-row, .v2-wspop--ws .v2-wspop-switch { min-height: 52px; }
+  .v2-wspop--ws .v2-wspop-row .v2-wscard-big, .v2-wspop--ws .v2-wspop-ic { width: 36px; height: 36px; border-radius: 10px; }
+  .v2-wspop--ws .v2-wspop-row .v2-wscard-big { font-size: 15px; }
+  .v2-wspop--ws .v2-wspop-ic .v2-ic { width: 20px; height: 20px; }
+  .v2-wspop--ws .v2-wspop-switch, .v2-wspop--ws button.v2-wspop-row { padding: 6px 10px; gap: 12px; }
+  .v2-wspop-nm > b { font-size: 17px; line-height: 24px; }
+  .v2-wspop-badge { font-size: 13px; line-height: 22px; padding: 0 8px; }
+  .v2-wspop-making { font-size: 13px; }
+  .v2-wspop--ws .v2-wspop-badge { min-width: 42px; }
+  .v2-wspop-more, .v2-wspop-back { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
+  .v2-wspop-more .v2-ic { width: 22px; height: 22px; }
   .v2-wspop-in { min-height: 48px; font-size: 17px; }
 
   /* 앱 찾기는3열. 같은 홈으로 가는 중복 허브 줄은 TS에서도 제거한다. */
