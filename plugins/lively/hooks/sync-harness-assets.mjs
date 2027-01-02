@@ -39,6 +39,7 @@ import { join, dirname, basename, relative, isAbsolute } from "node:path";
 import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, codexHomeDir, sessionTokenFromFile, sessionTokenFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceRoute, inScopeNow } from "./record-scope.mjs";
+import { holdDir, mySkills, safeRel, skillHome } from "./my-skills.mjs";
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -67,6 +68,9 @@ const CLAUDE_DIR = claudeConfigDir(HOME);
 const CODEX_DIR = codexHomeDir(HOME);
 const FETCH_MS = 3000;
 const HARD_MS = 4000;
+//  직접 받은 스킬을 올리고 받는 데 더 쓰는 시간(#7117). 바뀐 것이 없으면 쓰지 않는다. 코덱스의 훅 제한(10초) 안이어야 한다.
+const MY_SKILLS_MS = 3500;
+let reload = false;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MANIFEST = join(LIVELY, "managed-harness-assets.json");
 
@@ -489,6 +493,7 @@ function removeAsset(entry) {
     //   조용히 안 돌아 '중앙에서 지운 자산이 멤버 디스크에 영원히 남는' 결함이 된다.
     if (!f || !ASSET_DIR_RE.test(f)) return;
     if (!lstatSyncIsSymlink(f)) { try { rmSync(f, { force: true }); } catch { /* */ } }
+    if (basename(f) === "SKILL.md") removeAssetFiles(dirname(f), entry.files);
     // 스킬은 <root>/<id>/SKILL.md 구조 → 부모 디렉터리가 비면 제거(rmdirSync=빈 디렉터리 전용, 비었을 때만 성공).
     //  스킬 꼴로 까는 다른 종류(코덱스 커맨드)도 같다 — 빈 폴더가 남으면 다음 관측이 그것을 «내 스킬» 로 보고한다.
     if (entry.kind === "skill" || basename(f) === "SKILL.md") {
@@ -498,6 +503,43 @@ function removeAsset(entry) {
   } catch { /* fail-soft */ }
 }
 function lstatSyncIsSymlink(p) { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
+
+// ── 팀 스킬과 함께 설치하는 파일(#7117) ──
+//  SKILL.md 와 같은 폴더에 놓는다. 라이블리가 놓은 것만 받은 목록(entry.files)에 적고, 그것만 바꾸고 거둔다.
+async function fetchAssetFiles(id, headers, ms) {
+  const j = await getJson(`/api/ui/org/runner/asset-files?id=${encodeURIComponent(id)}`, headers, ms);
+  return Array.isArray(j?.files) && j.files.every((f) => safeRel(f?.path) && typeof f.data === "string") ? j : null;
+}
+function writeAssetFiles(skillDir, files, prevFiles) {
+  const ours = new Set(prevFiles || []), put = [];
+  for (const f of files) {
+    const parts = f.path.split("/"), file = join(skillDir, ...parts);
+    if (!within(skillDir, file) || anySymlink([skillDir, ...parts.map((_, i) => join(skillDir, ...parts.slice(0, i + 1)))])) continue;
+    const data = Buffer.from(f.data, "base64");
+    try {
+      const was = existsSync(file) ? readFileSync(file) : null;
+      if (was && !ours.has(f.path) && !was.equals(data)) continue;   // 그 사람이 둔 파일
+      if (!was?.equals(data)) {
+        mkdirSync(dirname(file), { recursive: true });
+        const tmp = join(dirname(file), ".lively-asset-" + randomUUID() + ".tmp");
+        try { writeFileSync(tmp, data, { mode: f.x ? 0o755 : 0o644, flag: "wx" }); renameSync(tmp, file); }
+        finally { rmSync(tmp, { force: true }); }
+      }
+      put.push(f.path);
+    } catch { if (ours.has(f.path)) put.push(f.path); }
+  }
+  removeAssetFiles(skillDir, [...ours].filter((p) => !files.some((f) => f.path === p)));
+  return put;
+}
+function removeAssetFiles(skillDir, paths) {
+  for (const p of Array.isArray(paths) ? paths : []) {
+    if (!safeRel(p)) continue;
+    const parts = p.split("/"), file = join(skillDir, ...parts);
+    if (anySymlink([skillDir, ...parts.map((_, i) => join(skillDir, ...parts.slice(0, i + 1)))])) continue;
+    try { rmSync(file, { force: true }); } catch { continue; }
+    for (let i = parts.length - 1; i > 0; i--) { try { rmdirSync(join(skillDir, ...parts.slice(0, i))); } catch { break; } }
+  }
+}
 
 // Claude 는 SessionStart 훅 완료 후 skills/commands 재스캔(같은 세션 반영). 변경 시에만 발화.
 function emitReload() {
@@ -605,7 +647,8 @@ function scanLocalAssets(managed) {
     for (const e of entries) {
       // skill = <root>/<id>/SKILL.md(디렉터리) · 그 외 = <root>/<id><ext>(파일). .disabled 접미사는 무시(비활성분).
       let id = null;
-      if (isDir) { if (e.isDirectory() && !e.name.endsWith(".disabled")) id = e.name; }
+      //  SKILL.md 가 없는 폴더는 스킬이 아니다(다른 도구가 둔 폴더).
+      if (isDir) { if ((e.isDirectory() || e.isSymbolicLink()) && !e.name.endsWith(".disabled") && (kind0 !== "skill" || existsSync(join(root, e.name, "SKILL.md")))) id = e.name; }
       else if ((e.isFile() || e.isSymbolicLink()) && e.name.endsWith(ext)) id = e.name.slice(0, -ext.length);
       if (!id || !SLUG.test(id)) continue;
       const mine = Object.prototype.hasOwnProperty.call(managed, id) ? managed[id] : null;
@@ -633,8 +676,8 @@ async function reportLocalInventory(managed) {
   } catch { /* 관측 실패는 비치명 — 배포/정리에 영향 없음 */ }
 }
 
-// 웹에서 이 머신에 대해 끄기로 지시한 로컬 파일을 .disabled 로 rename(#891 슬라이스 2) — 비파괴(원본 보존).
-//  다시 켜기(지시 해제 or false)면 .disabled 를 원복. 라이블리 managed 자산은 대상 아님(그건 me_asset_pref).
+// 웹에서 이 머신에 대해 끄기로 지시한 로컬 파일을 끈다(#891 슬라이스 2) — 비파괴(원본 보존). 파일은 .disabled 로 이름을 바꾸고, 스킬 폴더는 ~/.lively/skills-off 로 옮긴다.
+//  다시 켜기(지시 해제 or false)면 원래 자리로 되돌린다. 라이블리 managed 자산은 대상 아님(그건 me_asset_pref).
 async function applyLocalPref() {
   try {
     const mid = machineId();
@@ -659,8 +702,16 @@ async function applyLocalPref() {
         if (!id || !SLUG.test(id)) continue;
         const isOff = e.name.endsWith(".disabled");
         const shouldOff = wantDisabled.has(`${kind}:${id}`);
-        if (shouldOff && !isOff) { try { renameSync(join(root, e.name), join(root, e.name + ".disabled")); } catch { /* skip */ } }
+        //  스킬 폴더는 이름만 바꿔서는 꺼지지 않는다(SKILL.md 가 있는 폴더를 모두 읽는다). 스킬 폴더 밖으로 옮긴다(#7117).
+        if (isDir && shouldOff) { try { const held = join(holdDir(LIVELY, root, "local"), id); if (!existsSync(held)) renameSync(join(root, e.name), held); } catch { /* skip */ } }
+        else if (shouldOff && !isOff) { try { renameSync(join(root, e.name), join(root, e.name + ".disabled")); } catch { /* skip */ } }
         else if (!shouldOff && isOff) { try { renameSync(join(root, e.name), join(root, base)); } catch { /* skip */ } }
+      }
+      if (!isDir) continue;
+      const hold = holdDir(LIVELY, root, "local");
+      for (const id of readdirSync(hold)) {
+        if (!SLUG.test(id) || wantDisabled.has(`${kind}:${id}`) || existsSync(join(root, id))) continue;
+        try { renameSync(join(hold, id), join(root, id)); } catch { /* skip */ }
       }
     }
   } catch { /* 비치명 */ }
@@ -712,8 +763,19 @@ async function main() {
   }
   const deadline = Date.now() + HARD_MS;
   const left = () => Math.min(FETCH_MS, deadline - Date.now() - 100);
-  const [sessionAssets, mine] = await Promise.all([fetchAssets(SCOPE_HDRS, left()), fetchMemberWorkspaces(left())]);
-  if (sessionAssets === null) return; // fetch 실패/타임아웃 → fail-OPEN(현상 유지, prune 안 함)
+  //  직접 받은 스킬(#7117) — 팀 스킬과 함께 묻고, 팀 스킬을 놓은 다음 맞춘다. 팀 목록을 못 받아도 이쪽은 따로 맞춘다.
+  const home = skillHome({ HOME, LIVELY, sessionToken: TOKEN, sessionGateway: GW });
+  let host; try { host = hostname(); } catch { /* 무명 */ }
+  const own = home && mySkills({ HOME, home, hostEffects, machineId: machineId(), host });
+  const [sessionAssets, mine, ownPlan] = await Promise.all([fetchAssets(SCOPE_HDRS, left()), fetchMemberWorkspaces(left()), own ? own.plan(left()) : null]);
+  const syncOwn = async () => {
+    if (!ownPlan) return;
+    //  자리마다 그 AI 도구의 받은 목록을 본다. ~/.agents 에는 팀 스킬을 놓지 않는다.
+    const sent = loadManifest();
+    const team = (place, id) => { const e = sent[place]?.[id]; return !!e?.file && existsSync(e.file) && isOurCopy(e.file); };
+    if ((await own.sync(ownPlan, { team, deadline: deadline + MY_SKILLS_MS })).changed) reload = true;
+  };
+  if (sessionAssets === null) { await syncOwn(); return; } // fetch 실패/타임아웃 → fail-OPEN(현상 유지, prune 안 함)
   // 세션 자산을 받은 그 헤더로 게이트웨이가 판정한 값이 정본이다 — env 는 그 응답을 못 받았을 때의 추정일 뿐이다.
   const SESSION_WS = mine.current || wsSlug(process.env.LVLY_TENANT_SLUG) || PRIMARY_WS;
   // current 를 못 받았고 slug env 도 없으면 세션 목록이 어느 워크스페이스 것인지 모른다 — 세션 id 가 있으면 세션 맵이, 없어도
@@ -770,6 +832,13 @@ async function main() {
     return spec.legacy.some((l) => sameFile(join(l.root(home), `${id}${l.ext || ""}`), e.file));
   };
 
+  //  같은 이름이면 그 사람의 스킬이 먼저다. 팀 것은 받지 않은 것으로 보고 거둔다.
+  const ownIds = own ? own.ids(ownPlan) : new Set();
+  for (const p of plans) if (p.assets) p.assets = p.assets.filter((a) => !(a?.kind === "skill" && ownIds.has(String(a.id || "").trim().toLowerCase())));
+  //  함께 설치할 파일은 판이 바뀐 스킬만 받는다.
+  await Promise.all(plans.flatMap((p) => (p.assets ?? []).filter((a) => a?.kind === "skill" && a.file_count && SLUG.test(String(a.id)) && !(prev[a.id]?.hash === a.content_hash && prev[a.id].files?.length && existsSync(prev[a.id].file)))
+    .map(async (a) => { const got = await fetchAssetFiles(a.id, p.ws === SESSION_WS ? SCOPE_HDRS : { "x-lively-workspace": p.ws }, left()); if (got && got.content_hash === a.content_hash) a.files = got.files; else a.pending = true; })));
+
   for (const { ws: planWs, assets } of plans) {
     if (assets === null) continue;
     // 세션 목록이 실제로 어느 워크스페이스 것인지 모르면 — 세션 몫은 자리를 갖고 갱신하되, 이미 적힌 주인은 바꾸지 않는다.
@@ -783,8 +852,11 @@ async function main() {
         continue;
       }
       desiredBy.set(id, { ws, paired: !!a.paired_hook_id }); // 게이트웨이가 이 멤버에게 원하는 자산(써졌든 아니든)
-      const res = writeAsset(a, prev[id]);
+      const res = a.pending ? { ok: false } : writeAsset(a, prev[id]);   // 파일을 못 받은 판은 SKILL.md 만 먼저 놓지 않는다
       if (res.ok) {
+        const had = prev[id]?.file === res.entry.file ? prev[id].files : undefined;
+        const files = a.files || !a.file_count ? writeAssetFiles(dirname(res.entry.file), a.kind === "skill" ? a.files ?? [] : [], had) : had;
+        if (files?.length) res.entry.files = files;
         // 다음 대화의 실행기는 사용자가 고른 훅 중 이 짝훅이 실제로 있는지 확인한다.
         next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true, pairedHookId: a.paired_hook_id } : {}) };
         if (res.changed) changed = true;
@@ -814,11 +886,12 @@ async function main() {
     removeAsset(e); changed = true;
   }
   saveManifestFor(HARNESS, next);
-  if (changed) emitReload();
+  if (changed) reload = true;
 
   // 웹 토글 지시 반영(#891 슬라이스 2) — 이 머신에서 끄기로 한 로컬 파일을 .disabled rename(비파괴).
   //  ⚠ 관측 push 보다 **먼저** — 그래야 rename 결과가 반영된 상태로 인벤토리가 올라간다(웹이 최신 상태를 봄).
   await applyLocalPref();
+  await syncOwn();
   // 배포·정리가 끝난 뒤 로컬 인벤토리를 관측·보고(#891) — managed = 방금 확정한 매니페스트 소유분.
   //  이 자산 종류들(claude 하네스 파일 자산)만 push; org_hook(파일 아님)은 서버가 이미 안다.
   await reportLocalInventory(next);
@@ -827,7 +900,8 @@ async function main() {
 // fetch 이후의 종료는 process.exit 직호출 금지(#249) — Windows(Node 24)에서 undici 핸들 정리와
 //  process.exit 가 겹치면 libuv 어서션(src/win/async.c:76) abort. session-preload.mjs safeExit 와 동형:
 //  dispatcher 닫고 자연 종료, 안 비면 250ms unref 타이머가 강제 종료(세션 시작을 막는 회귀 없음).
-try { await Promise.race([main(), new Promise((r) => setTimeout(r, HARD_MS + 500))]); } catch { /* fail-open */ }
+try { await Promise.race([main(), new Promise((r) => setTimeout(r, HARD_MS + MY_SKILLS_MS + 1000))]); } catch { /* fail-open */ }
+if (reload) emitReload();
 process.exitCode = 0;
 try { globalThis[Symbol.for("undici.globalDispatcher.1")]?.close?.()?.catch?.(() => {}); } catch { /* noop */ }
 const finalT = setTimeout(() => process.exit(0), 250);

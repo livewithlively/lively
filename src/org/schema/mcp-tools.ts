@@ -163,6 +163,8 @@ export async function initToolAndAssetRegistry(pool: Pool): Promise<void> {
       created_by TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT);
+    -- 함께 설치하는 파일(#7117) — [{path, data(base64), x?}]. NULL = SKILL.md 하나뿐.
+    ALTER TABLE org_harness_asset ADD COLUMN IF NOT EXISTS files JSONB;
     ALTER TABLE org_harness_asset ADD COLUMN IF NOT EXISTS summary TEXT NOT NULL DEFAULT '';
     ALTER TABLE org_hook ADD COLUMN IF NOT EXISTS summary TEXT NOT NULL DEFAULT '';
     ${ensureCheck("org_harness_asset", {

@@ -157,6 +157,7 @@ const DENIED_TABLES = new Set([
   "agent_run_policy", "agent_access_request", "agent_access_grant", "agent_personal_use", // #6666 누가 어떤 비공개 자료 · 계정을 에이전트에게 열려 했나 — 조회는 본인 · 책임자 · 관리자 화면(agent_access)으로만
   "agent_run_settings", "agent_work_trigger", "agent_event_queue", "agent_event_outbox", "agent_event_blocked", "session_entry", "session_run", "session_run_segment",
   "agent_memory_review", "knowledge_agent_memory", "agent_memory_leadership",
+  "member_skill", "member_skill_device", // #7117 구성원이 직접 받은 스킬의 내용 · 본인만 보는 메모 · 컴퓨터 이름 — 조회는 본인 화면(me_skills)으로만
   "file_move",             // #4688 옛 경로 → 새 경로 — 잠긴 폴더·가려진 프로젝트 안의 파일 이름이 남는다. 읽기는 판정을 거치는 탐색기 «옛 링크 풀기» 로만
 ]);
 

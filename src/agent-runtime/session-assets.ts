@@ -8,7 +8,7 @@ import { HttpError } from "../http-error.js";
 import { effectiveHooks, isSeedHook } from "../org/delivery/seed-hook-lock.js";
 import { sha256 } from "../org/store/audit.js";
 import { listEnabledHooks, type OrgHook } from "../org/store/hooks.js";
-import { listEnabledAssets, type OrgHarnessAsset } from "../org/store/harness-assets.js";
+import { inlineAssetFiles, listEnabledAssets, type OrgHarnessAsset } from "../org/store/harness-assets.js";
 import { rulesFor, ruleKey } from "../org/store/harness-rules.js";
 import { getActiveGrant, appInstallations, getAppsByIds, listActiveGrants } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
@@ -153,7 +153,7 @@ export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" 
     if(rules.get(key)==="on" || agentRules?.get(key)==="on") return true;
     return active.has(a.provider) || !detached.has(a.provider);
   });
-  return { hooks: activeHooks, files, components, catalog };
+  return { hooks: activeHooks, files: input.catalogOnly ? files : await inlineAssetFiles(files, a => !!a.file_count), components, catalog };
 }
 
 
