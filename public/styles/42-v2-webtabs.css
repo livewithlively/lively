@@ -61,7 +61,7 @@
 
 /* [웹 브라우저] 앱 — 바탕과 아랫선은 바깥 줄(.v2-bs-strip)이 갖는다. */
 .v2-bs-strip > .wts { flex: 1 1 0; border: 0; padding: 0; background: none; }
-.v2-bs-strip:has(> .v2-bs-strip > 
+
 /* 좁은 화면의 윗줄 — 웹 탭은 [웹 n] 한 칸으로 접는다(panes.ts syncWebTabs). */
 .pn-pane > .pn-tabbar > .pn-tabs > .pn-tabwrap.pn-sub-off { display: none; }
 .pn-pane > .pn-tabbar > .pn-tabs > .pn-tabwrap.wts-rep .pn-tab-x { display: none; }
