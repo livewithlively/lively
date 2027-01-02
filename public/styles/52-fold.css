@@ -50,8 +50,8 @@ html.v2-phone-app:root[data-theme], html.v2-phone-app:root:not([data-theme]) {
   accent-color: var(--phone-mint-ink);
   --bg-punch: var(--phone-mint-tint); --bg-note: var(--phone-mint-wash); --bg-sel: var(--phone-mint-selection);
 }
-html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: #1A2336; --phone-mint-tint: #1F2A40; --phone-mint-selection: #26334B; --phone-mint-panel: #1C2639; }
-@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: #1A2336; --phone-mint-tint: #1F2A40; --phone-mint-selection: #26334B; --phone-mint-panel: #1C2639; } }
+html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: #1A2336; --phone-mint-tint: #1F2A40; --phone-mint-selection: #26334B; --phone-mint-panel: #1C2639; --phone-row-on: #26334B; --phone-bar: #4A5F84; --phone-bar-hover: #587099; --phone-bar-done: #2F3D57; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: #1A2336; --phone-mint-tint: #1F2A40; --phone-mint-selection: #26334B; --phone-mint-panel: #1C2639; --phone-row-on: #26334B; --phone-bar: #4A5F84; --phone-bar-hover: #587099; --phone-bar-done: #2F3D57; } }
 html.v2-phone-app:root:is([data-theme], :not([data-theme])) :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root.ds3 {
   --d3-blue: var(--phone-mint-ink); --d3-blue-ink: var(--phone-mint-ink); --d3-blue-tint: var(--d3-mint-tint);
   --d3-aura-b: color-mix(in srgb, var(--d3-mint) 10%, transparent); --bg-sel: color-mix(in srgb, var(--d3-mint) 13%, var(--bg));

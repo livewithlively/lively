@@ -539,7 +539,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .livc-tui .sc-empty > * { font-family: inherit; font-size: inherit; line-height: inherit; letter-spacing: 0; }
 .livc-tui .sc-empty > .btn { display: inline-block; }   /* 낱말마다 span 으로 나뉘어 flex 단추 안에서는 띄어쓰기가 사라진다 */
 /* 고른 칸 — 회색으로 칠하면 꺼진 것처럼 보인다. 옅은 민트로 칠한다. */
-.v2-seg-b[aria-checked="true"] { background: color-mix(in srgb, var(--blue) 8%, var(--bg)); }
+.v2-seg-b[aria-checked="true"] { background: var(--phone-row-on, color-mix(in srgb, var(--blue) 8%, var(--bg))); }
 .v2-def-acts { margin-top: 12px; }
 .v2-def-f { padding: 16px 0; }
 

@@ -94,6 +94,7 @@
     --phone-mint-tint: #1F2A40;
     --phone-mint-selection: #26334B;
     --phone-mint-panel: #1C2639;
+    --phone-row-on: #26334B; --phone-bar: #4A5F84; --phone-bar-hover: #587099; --phone-bar-done: #2F3D57;
   }
   @media (prefers-color-scheme: dark) {
     html:root:not([data-theme]) {
@@ -103,6 +104,7 @@
       --phone-mint-tint: #1F2A40;
       --phone-mint-selection: #26334B;
       --phone-mint-panel: #1C2639;
+      --phone-row-on: #26334B; --phone-bar: #4A5F84; --phone-bar-hover: #587099; --phone-bar-done: #2F3D57;
     }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
