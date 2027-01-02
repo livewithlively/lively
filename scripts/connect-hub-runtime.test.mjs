@@ -209,9 +209,10 @@ let pass = 0, fail = 0;
 //   TL 여섯 장면이 기본 몫 시간의 절반 남짓이다. TL0 은 p2 장면(처음 설정 화면)을 기준으로 견주므로 team 몫은 p2 장면도 돌린다(P2 행은 기본 몫 그대로 — SHARED_STEPS).
 //   도우미 닫기 장면(H · h…)은 helper 몫이다 — 닫기 재시도(HELPER_CLOSE_RETRY_MS)를 여러 번 기다리는 장면이라 기본 몫 가상 시간의 5분의 4였고,
 //   그동안 화면의 폴링이 계속 돌아 CPU 가 모자란 러너에서 기본 몫 실제 시간의 5분의 1 남짓이었다(2026-12-21).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^(r[abcs]|h|fp)\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^(r[abcs]|h|fp)\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : /^pn\d/.test(key) ? "personal" : "main");
+//   (#6584) 개인용 리브 온보딩 장면(PN · pn…)은 personal 몫(connect-hub-personal-runtime.test.mjs)이다.
 //  [못 해요] 뒤쪽 장면(DH9~DH11 · DHQ)은 decline-late 몫(connect-hub-decline-late-runtime.test.mjs)이다 — decline-edge 몫이 CI 43~49초로 예산을 넘나들었다(2026-12-21).
-const HUB_PART = ["decline", "decline-edge", "decline-late", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+const HUB_PART = ["decline", "decline-edge", "decline-late", "helper", "login", "flow", "team", "personal"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 //  다른 몫의 행이 기준으로 읽는 장면 — 그 몫에서도 돈다(행은 제 몫에서만 단언한다).
 const SHARED_STEPS = { p2: ["team"] };
 const t = (name, fn) => {
@@ -396,6 +397,38 @@ async function PAGE_MAIN() {
       return srv.chanSaveFail ? J({ error: "막힘" }, 500) : J({ ok: true, enabled: true });
     }
     if (p === "/api/ui/org/slack/collect") return J({ me_connected: !!srv.chans, channels: srv.chanSet || "" });
+    //  (#6584) 개인용 리브 — srv.pn 이 서버의 상태다(없으면 개인용으로 가입하지 않은 사람). 부른 일은 srv.pnCalls 에 쌓인다. 코드는 code 의 답에만 싣는다.
+    if (post && p === "/api/ui/me/personal-liv") {
+      const pn = srv.pn; if (!pn) return J({ on: false });
+      const b = JSON.parse(String((init && init.body) || "{}")); (srv.pnCalls = srv.pnCalls || []).push(b.action + ":" + b.provider + ":" + b.consent);
+      if (pn.down > 0) { pn.down--; return J({ error: "Gateway Timeout" }, 504); }
+      if (b.action === "status" && pn.holdStatus) {
+        const stale=J({on:true,...pn}); await pn.holdStatus; return stale;
+      }
+      if (pn.channelStep && !["invite", "code", "disconnect"].includes(b.action)) {
+        if (b.action === "prepare" && b.consent) pn.provider=b.provider;
+        if (b.action === "findRooms") pn.listing={phase:"checking"};
+        if (b.action === "roomStatus") {
+          if (pn.problem) pn.listing={phase:"error",error:"확인하지 못했어요."};
+          else {
+            pn[pn.provider]=true;
+            pn.listing={phase:"choose",review:"own",direct:pn.provider==="chatgpt",rooms:[{id:1,name:"기획",private:false},{id:3,name:"고객지원",private:true}]};
+          }
+        }
+        if (b.action==="selectRooms" && b.review==="own" && b.consent) { pn.selected=b.ids; pn.sourceCount=b.ids.length; pn.listing=undefined; }
+        return J({ on:true,email:"me@example.test",...pn, connected:{claude:!!pn.claude,chatgpt:!!pn.chatgpt} });
+      }
+      if (b.action === "useEmail" && pn.receiver?.id === b.receiver) { pn.receiver = undefined; pn.phase = "idle"; }
+      if (b.action === "invite") { pn.used = b.receiver; pn.phase = "creating"; }
+      if (b.action === "code" && pn.direct) {
+        pn.phase = "active";
+        return J({ on: true, phase: pn.phase });
+      }
+      if (b.action === "disconnect") pn.phase = "idle";
+      if (b.action === "code") return J({ on: true, phase: "waiting", code: "LIV-0123456789ABCDEF0123" });
+      if (b.action !== "status") return J({ on: true, phase: pn.phase });
+      return J({ on: true, phase: pn.phase, email: "me@example.test", receiver:pn.receiver, identifyUrl:pn.identifyUrl, direct:pn.direct, channelName:pn.channelName, connected: { claude: !!pn.claude, chatgpt: !!pn.chatgpt } });
+    }
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
     //  (#6584) 팀 랜딩 온보딩 상태 — srv.team 이 답을 정한다(없으면 대상 아님 · "404" 면 이 창구를 모르는 옛 서버).
@@ -458,7 +491,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); if (o.org) HUB.state.me.org_name = o.org; HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; if (o.teamFirst || o.teamFirst === null) HUB.state.me.team_first_run = o.teamFirst; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, onWebPersonal: o.onWebPersonal, personalManage: o.personalManage, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -3891,6 +3924,422 @@ async function PAGE_MAIN() {
     return { normal, web };
   });
   //  tl1 — 표시 켬 · 라이블리에 로그인된 AI 가 없다: AI 로그인(둘 중 하나) → 슬랙 → 슬랙 AI 팀원. 로그인 칸은 도우미에게 맡기지 않는다.
+  /* ── (#6584) 개인용 리브의 온보딩 창 — 팀 온보딩과 같은 틀 · 장마다 리브. ── */
+  const pnSheet = () => qa(".cnh-sheet").filter(vis).pop() || null;
+  const pnAt = () => {
+    const s = pnSheet(); if (!s) return null;
+    return { at: s.dataset.screen || (s.querySelector(".cnh-tneed .cnh-tend-t") || s.querySelector(".cnh-now-t")).textContent, name: s.querySelector(".cnh-sh-name").textContent, team: s.dataset.team,
+      liv: Array.from(s.querySelectorAll(".cnh-sh-b .cnh-liv, .cnh-sh-b .cnh-wave, .cnh-sh-logo .cnh-liv")).filter(vis).length, sad: !!s.querySelector('img[src*="liv-sad"]'), cover: s.parentElement.dataset.cover };
+  };
+  const pnGo = async (act, ms) => { await press((pnSheet() || host).querySelector('[data-act="' + act + '"]'), ms || 200); return pnAt(); };
+  const pnBase = (pn, o) => { srv = base(); srv.claude = false; srv.pn = { phase: "idle", ...pn }; Object.assign(srv, o || {}); for (const k of ["lively_personal_run", "lively_personal_intro"]) localStorage.removeItem(k); };
+  const PN_SLACK = { app: "slack", label: "슬랙", app_ready: true, routes: [{ kind: "ai", state: "collecting", ai_app: "slack" }, { kind: "app", state: "connect" }], recommended: 0, blocked_before: [] };
+  await step("pn21", async () => {
+    pnBase();
+    const original = Storage.prototype.setItem;
+    let start;
+    try {
+      Storage.prototype.setItem = function(k,v) {
+        if (k === "lively_personal_intro") throw Error("storage unavailable");
+        return original.call(this,k,v);
+      };
+      await mount("onboarding", { drive: mkDrive() });
+      start = (await pnGo("start"))?.at;
+    } finally { Storage.prototype.setItem = original; }
+
+    pnBase({ phase: "waiting", claude: true }, { claude: true });
+    await mount("onboarding", { drive: mkDrive() });
+    let release;
+    srv.pn.holdStatus = new Promise(resolve => { release = resolve; });
+    const count = srv.pnCalls.length;
+    await sleep(4500);
+    const polling = srv.pnCalls.length > count;
+    const during = (await pnGo("code", 300))?.at;
+    release(); await sleep(200);
+    const after = pnAt()?.at;
+    pnBase({phase:"blocked", channelStep:true, statusUnavailable:true}, {claude:true});
+    await mount("onboarding", {drive:mkDrive()});
+    const disconnected = pnSheet().innerText;
+    const fallback = disconnected.includes("자료 가져오기 중단") && !disconnected.includes("멈췄어요");
+    srv = base(); return {start, polling, during, after, fallback};
+  });
+  await step("pn1", async () => {
+    pnBase(); const D = mkDrive(); const r = { seen: [] };
+    await mount("onboarding", { drive: D }); r.seen.push(pnAt());
+    r.seen.push(await pnGo("start"));
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 900); r.seen.push(pnAt());
+    r.prepare = srv.pnCalls.filter((x) => x.startsWith("prepare"));
+    //  로그인 도중 새로고침 — 같은 창이 이어진다.
+    await mount("onboarding", { drive: D, keepRun: true }); await sleep(600); r.reload = pnAt();
+    srv.claude = true; srv.loginState = { step: "done", loggedIn: true }; await sleep(20000); r.slack = pnAt();
+    srv.apps = [PN_SLACK]; srv.pn.claude = true; await sleep(30000); r.ready = pnAt();
+    r.seen.push(await pnGo("go", 600)); r.seen.push(await pnGo("invite", 300));
+    srv.pn.phase = "waiting"; await sleep(4500); r.seen.push(pnAt());
+    r.seen.push(await pnGo("code", 300)); r.code = q(".cnh-psn-code").textContent;
+    srv.pn.phase = "active"; await sleep(4500); r.seen.push(pnAt()); r.conf = !!q(".cnh-psn .cnh-conf");
+    const n = posts(W).length; await pnGo("go", 600);
+    r.end = { sheet: !!pnSheet(), finished: posts(W).length - n, celeb: !!document.querySelector(".cnh-celeb-card"), run: localStorage.getItem("lively_personal_run"), cover: document.body.classList.contains("cnh-cover") };
+    srv = base(); return r;
+  });
+  await step("pn5", async () => {
+    pnBase(); const D = mkDrive();
+    Object.assign(D.api, { personalWeb: true, page: undefined, prime: undefined, browser: () => null });
+    await mount("onboarding", { drive: D });
+    const intro = pnAt()?.at;
+    await pnGo("start"); const sharing = pnSheet().innerText;
+    const beforeButtons = pnSheet().querySelector('.cnh-psn-ok').getBoundingClientRect().bottom <= pnSheet().querySelector('.cnh-tpick-cs').getBoundingClientRect().top;
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    const login = pnAt()?.at;
+    srv.claude = true; srv.loginState = { step: "done", loggedIn: true }; await sleep(20000);
+    const a = q(".cnh-psn-web a");
+    const link = { href: a?.href, visible: !!a && vis(a), rel: a?.rel };
+    srv.apps = [PN_SLACK]; srv.pn.claude = true; await sleep(30000);
+    const ready = pnAt()?.at;
+    await pnGo("go", 600); const invite = pnAt()?.at;
+    srv = base(); return { intro, login, link, ready, invite, beforeButtons, sharing, visibility: pnSheet().innerText };
+  });
+  await step("pn2", async () => {
+    pnBase(); await mount("onboarding", { drive: mkDrive() }); await pnGo("start"); await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    await press(pnSheet().querySelector(".cnh-plan-skip"), 1500); const skipped = pnAt(); const again = await pnGo("go", 600);
+    srv = base(); return { skipped, again };
+  });
+  await step("pn3", async () => {
+    const r = {};
+    for (const ph of ["failed", "unavailable", "blocked"]) { pnBase({ phase: ph, claude: true }, { claude: true }); await mount("onboarding", { drive: mkDrive() }); r[ph] = pnAt(); }
+    pnBase({ claude: true }, { claude: true }); await mount("onboarding", { drive: mkDrive() }); srv.pn.down = 1; await pnGo("invite", 300);
+    r.err = (pnSheet().querySelector('[role="alert"]') || {}).textContent; r.retry = (await pnGo("invite", 300)).at;
+    pnBase({ phase: "active", claude: true }, { claude: true, finishFail: true }); await mount("onboarding", { drive: mkDrive() }); await pnGo("go", 600); r.stay = pnAt() && pnAt().at;
+    srv = base(); return r;
+  });
+  await step("pn7", async () => {
+    const target = { id:"verified", label:"두 번째 회사 · 하린" };
+    pnBase({claude:true, identifyUrl:"https://qa.test/auth/slack?liv-receiver=1", receiver:target, direct:true, channelName:"liv-12ab34cd"}, {claude:true});
+    await mount("onboarding",{drive:mkDrive()});
+    await pnGo("useEmail", 300);
+    const mail = !srv.pn.receiver && !srv.pn.used && pnSheet().innerText.includes("me@example.test");
+    srv.pn.receiver = target;
+    await mount("onboarding",{drive:mkDrive()});
+    const alternate = pnSheet().querySelector('[data-act="identify"]')?.href;
+    const to = pnSheet().innerText.includes(target.label);
+    const disclosure = pnSheet().querySelector('.cnh-psn-recipient p');
+    const explained = !!disclosure && /프로필 사진, 사용자 ID와 팀 ID/.test(disclosure.innerText) &&
+      /앱을 설치하거나 권한을 넓히면 회사 관리자.*활동 로그.*앱 이름.*처리한 사람의 이름, 이메일.*처리 시각/.test(disclosure.innerText) &&
+      !disclosure.innerText.includes("이메일, 확인 시각") &&
+      !!(disclosure.compareDocumentPosition(pnSheet().querySelector('[data-act="identify"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    await pnGo("invite",300);
+    const used = srv.pn.used;
+    srv.pn.phase="waiting"; await sleep(5500);
+    const accept = pnSheet().innerText.includes("liv-12ab34cd") && pnSheet().innerText.includes("비공개");
+    const done = (await pnGo("code",350))?.at;
+    const paste = !!pnSheet().querySelector(".cnh-psn-code");
+    srv=base();
+    return {alternate,mail,to,explained,used,accept,done,paste};
+  });
+  await step("pn8",async () => {
+    pnBase({channelStep:true});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    await mount("onboarding",{drive:D}); await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="claude"]'),900);
+    const login=pnAt()?.at;
+    srv.claude=true; srv.loginState={step:"done",loggedIn:true}; await sleep(24000);
+    if (pnAt()?.at !== "rooms") await pnGo("go",800);
+    const connected=pnAt()?.at;
+    if(connected!=="rooms")return {login,connected};
+    const before=srv.pnCalls.filter(x=>x.startsWith("selectRooms")||x.startsWith("invite")).length;
+    const settings=pnSheet().querySelector(".cnh-psn-web a")?.href;
+    srv.pn.problem=true;await pnGo("findRooms",500);await sleep(5100);
+    const retry=!!pnSheet().querySelector("[role=alert]");
+    srv.pn.problem=false;await pnGo("findRooms",500);await sleep(5100);
+    const root=pnSheet();
+    const check=root.querySelector('[data-act=selectRooms]');
+    const none=check?.disabled,listed=root.querySelectorAll('input[type=checkbox]').length;
+    const privateSeen=root.innerText.includes("비공개");
+    const search=root.querySelector('[type=search]');
+    search.value="기"; search.dispatchEvent(new Event("input"));
+    const matching=root.querySelectorAll('input[type=checkbox]').length;
+    root.querySelector('input[type=checkbox]').click();
+    search.value="";search.dispatchEvent(new Event("input"));
+    const enabled=!check.disabled;
+    const invite=(await pnGo("selectRooms",500)).at;
+    const selected=srv.pn.selected;
+    await mount("onboarding",{drive:mkDrive()});
+    const back=pnAt()?.at;
+    const automatic=srv.pnCalls.filter(x=>x.startsWith("invite")).length;
+    srv=base();return {login,connected,before,settings,retry,none,listed,privateSeen,matching,enabled,invite,selected,back,automatic};
+  });
+  await step("pn9",async()=>{
+    pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:0},{codex:true});
+    await mount("onboarding",{drive:mkDrive()});
+    const go = pnAt()?.at;
+    const settings=pnSheet().querySelector(".cnh-psn-web a")?.href;
+    if(go!=="rooms")return {go,settings};
+    await pnGo("findRooms",400);await sleep(5000);
+    const cadence=pnSheet().innerText.includes("5분")&&pnSheet().innerText.includes("14일");
+    for(const el of pnSheet().querySelectorAll("input[type=checkbox]"))el.click();
+    const dest=(await pnGo("selectRooms")).at;
+    const ids=srv.pn.selected;
+    const change=(await pnGo("prev")).at;await sleep(5000);
+    const checked=pnSheet().querySelectorAll('input:checked').length;
+    srv=base();return {go,settings,cadence,dest,ids,change,checked};
+  });
+  await step("pn10",async()=>{
+    pnBase({channelStep:true},{claude:false,codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    srv.loginState={loggedIn:false,url:"https://auth.openai.com/codex/device",code:"TEST-ONLY",step:"waiting"};
+    await mount("onboarding",{drive:D}); await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="codex"]'),2300);
+    const liveCode=()=>[...host.querySelectorAll(".aiacct-coderow")].some(e=>!!e.offsetWidth);
+    const shown=liveCode();
+    const canCopy=()=>[...host.querySelectorAll(".ob-gs-open")].some(e=>!!e.offsetWidth&&e.textContent.includes("코드 복사하고 ChatGPT 열기"));
+    const combo=canCopy();
+    srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Error: Device auth failed: timeout"};
+    await sleep(5500);
+    const expired=!!host.querySelector(".aiacct-note")?.textContent.includes("유효 시간이 지났어요"),hidden=!liveCode(),cleared=![...host.querySelectorAll(".aiacct-code")].some(e=>e.textContent);
+    const oldLink=[...host.querySelectorAll("a.ob-gs-open")].some(a=>a.offsetWidth&&a.hasAttribute("href"));
+    const retry=[...host.querySelectorAll(".aiacct-foot button")].find(e=>e.offsetWidth&&e.textContent==="다시 시도");
+    srv.loginState={loggedIn:false,url:"https://auth.example.test/device",code:"TEST-SECOND",step:"waiting"};
+    if(retry)await press(retry,2500);
+    const again=liveCode(),otherOrigin=canCopy();
+    await press(q(".cnh-tlh-back"),500);
+    const prev=pnAt()?.at;
+    srv=base();return {shown,hidden,cleared,expired,again,prev,combo,oldLink,otherOrigin};
+  });
+  await step("pn20",async()=>{
+    const old=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+    let wrote=0;
+    try{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        writeText:async()=>{wrote++;throw new DOMException("blocked","NotAllowedError");}
+      }});
+      pnBase({channelStep:true},{claude:false,codex:false});
+      const D=mkDrive();Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+      srv.loginState={loggedIn:false,url:"https://auth.openai.com/codex/device",code:"SAMPLE",step:"waiting"};
+      await mount("onboarding",{drive:D,userId:"copy-denied"});await pnGo("start");
+      await press(q('.cnh-tpick-c[data-ai="codex"]'),2300);
+      const early=wrote,link=()=>[...host.querySelectorAll("a.ob-gs-open")].find(vis);
+      await press(q(".aiacct-copy"),500);
+      const field=q(".aiacct-manual-value");
+      const chosen=!!field&&field.readOnly&&field.value==="SAMPLE"&&field.selectionStart===0&&field.selectionEnd===field.value.length;
+      const guide=!!q(".aiacct-manual-tip")?.innerText.includes("직접 복사");
+      const manual=link()?.textContent==="직접 복사했어요. ChatGPT 열기";
+      const renew=[...host.querySelectorAll(".aiacct-renew")].find(vis);
+      srv.loginState.code="SECOND";
+      if(renew)await press(renew,2500);
+      const fresh=field?.value===""&&!host.querySelector(".aiacct-manual-value")&&q(".aiacct-code")?.textContent==="SECOND"&&link()?.textContent==="코드 복사하고 ChatGPT 열기";
+      await press(q(".aiacct-copy"),500);
+      const before=q(".aiacct-manual-value");
+      srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Device auth failed: timeout"};
+      await sleep(5600);
+      const emptied=before?.value===""&&!host.querySelector(".aiacct-manual-value")&&!link();
+      return {early,wrote,chosen,guide,manual,fresh,emptied};
+    }finally{
+      if(old)Object.defineProperty(navigator,"clipboard",old);
+      else delete navigator.clipboard;
+      srv=base();
+    }
+  });
+  await step("pn18",async()=>{
+    pnBase({channelStep:true},{claude:false,codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    srv.loginState={loggedIn:false,url:"https://auth.openai.com/codex/device",step:"waiting"};
+    await mount("onboarding",{drive:D,userId:"new-code"}); await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="codex"]'),1500);
+    const renew=()=>[...host.querySelectorAll("button")].find(b=>vis(b)&&b.textContent==="새 코드 받기");
+    const early=!!renew(), starts=()=>posts("/api/ui/me/ai-login/start");
+    const before=starts().length;
+    srv.loginState.code="SAMPLE-ONE"; await sleep(4200);
+    const button=renew(), guide=!!q(".cnh-tlh-do")?.textContent.includes("돌아");
+    srv.loginState.code="SAMPLE-TWO";
+    if(button)await press(button,2500);
+    const latest=[...host.querySelectorAll(".aiacct-code")].filter(vis);
+    const fresh=latest.length===1&&latest[0].textContent==="SAMPLE-TWO";
+    const again=starts().length-before, restart=starts().at(-1)?.restart;
+    srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Device auth failed: timeout"};
+    await sleep(5900);
+    const expired=!!renew(),old=!!host.querySelector(".aiacct-code")?.textContent;
+    srv=base();return {early,guide,ready:!!button,fresh,again,restart,expired,old};
+  });
+  await step("pn11",async()=>{
+    pnBase({channelStep:true,provider:"chatgpt",sourceCount:0},{codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    await mount("onboarding",{drive:D});
+    const screen=pnAt()?.at,reason=!!pnSheet()?.innerText.includes("ChatGPT 로그인이 끝나지 않았어요");
+    const attempts=srv.pnCalls.filter(x=>!x.startsWith("status")).length;
+    srv=base();return {screen,reason,attempts};
+  });
+  await step("pn19",async()=>{
+    const launch=async who=>{
+      pnBase({channelStep:true,provider:"chatgpt",sourceCount:0},{claude:false,codex:false});
+      const D=mkDrive();Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+      await mount("onboarding",{drive:D,userId:who});
+    };
+    await launch("late-login");await sleep(17000);
+    window.dispatchEvent(new Event("focus"));await sleep(900);
+    const start=pnAt()?.at,n=posts("/api/ui/me/ai-login/start").length;
+    const was=srv.pnCalls.length;
+    srv.codex=true;srv.pn.down=1;await sleep(12500);
+    const retried=srv.pn.down===0 && srv.pnCalls.slice(was).filter(x=>x.startsWith("status")).length>=2;
+    const after=pnAt()?.at,restarts=posts("/api/ui/me/ai-login/start").length-n;
+    await launch("changing-login");
+    let release; srv.pn.holdStatus=new Promise(r=>{release=r;});
+    const count=()=>srv.pnCalls.filter(k=>k.startsWith("status")).length;
+    const initial=count();srv.codex=true;window.dispatchEvent(new Event("focus"));await sleep(800);
+    const held=count()>initial;
+    await press(q('.cnh-tpick-c[data-ai="claude"]'),1800);
+    release();await sleep(1500);
+    const other=!!q(".cnh-now-t")?.textContent.includes("Claude");
+    srv=base();return {start,after,restarts,held,other,retried};
+  });
+  await step("pn17",async()=>{
+    const open=async (who,provider,codex=false)=>{
+      pnBase({channelStep:true,provider,sourceCount:0},{claude:false,codex});
+      const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+      await mount("onboarding",{drive:D,userId:who});
+    };
+    const back=async()=>{window.dispatchEvent(new Event("focus")); await sleep(1800); return pnAt()?.at;};
+    const actions=()=>srv.pnCalls.filter(x=>!x.startsWith("status")).length+posts("/api/ui/me/ai-login/start").length;
+    await open("return-to-chatgpt","chatgpt");
+    const start=pnAt()?.at, n=actions();
+    srv.claude=true; const other=await back();
+    srv.codexPc=true; const pc=await back();
+    srv.codex=true; const done=await back();
+    const correct=!!pnSheet()?.querySelector('a[href^="https://chatgpt.com/"]'), attempts=actions()-n;
+    if(done==="rooms")await pnGo("prev");
+    const manual=await back();
+    await open("return-to-claude","claude");
+    const m=actions();
+    srv.claude=true; const claude=await back(),more=actions()-m;
+    await open("changed-provider","chatgpt");
+    srv.pn.provider="claude";srv.codex=true;const changed=await back();
+    await open("recheck-login","chatgpt",null);
+    const unknown=pnAt()?.at, blocked=!!pnSheet()?.innerText.includes("확인하지 못했어요");
+    srv.codex=true;window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));await sleep(1800);
+    const restored=pnAt()?.at;
+    srv=base();return {start,other,pc,done,correct,attempts,manual,claude,more,changed,unknown,blocked,restored};
+  });
+  await step("pn12",async()=>{
+    const D=mkDrive();D.api.personalWeb=true;
+    pnBase({channelStep:true,phase:"active",provider:"chatgpt",chatgpt:true,sourceCount:1,selected:[3]},{codex:true});
+    await mount("normal",{drive:D,personalManage:true});
+    if(!vis('[data-act="editRooms"]'))return {edit:false};
+    const edit=(await pnGo("editRooms")).at;
+    await sleep(4800);
+    const checked=pnSheet().querySelectorAll('input:checked').length;
+    const info=pnSheet().innerText.includes("저장한 글");
+    for(const el of pnSheet().querySelectorAll("input[type=checkbox]"))el.click();
+    const saved=(await pnGo("selectRooms")).at;
+    const chosen=srv.pn.selected,again=srv.pnCalls.some(c=>/^(invite|disconnect)/.test(c));
+    pnBase({channelStep:true,phase:"blocked",needsDisconnect:true},{codex:true});
+    await mount("normal",{drive:D,personalManage:true});
+    const recovery=pnSheet().innerText.includes("연결 해제 다시 시도하기")&&!pnSheet().innerText.includes("소속이");
+    srv=base();return {edit,checked,info,saved,chosen,again,recovery};
+  });
+  await step("pn13",async()=>{
+    pnBase({channelStep:true},{claude:false,codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    srv.loginState={loggedIn:false,url:"https://auth.example.test/device",code:"SAMPLE-ONLY",step:"waiting"};
+    await mount("onboarding",{drive:D,userId:"reopen"});await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="codex"]'),2200);
+    const count=()=>posts("/api/ui/me/ai-login/start").length;
+    const prior=count(),recorded=!!localStorage.getItem("lively_v2_import_run");
+    const user=HUB.state.me;
+    cur.destroy();host.remove();
+    const restored=(new Function(document.getElementById("src").textContent + "\n;return HUB;"))();
+    restored.state.me=user;
+    host=document.createElement("div");document.getElementById("root").append(host);
+    cur=restored.renderConnectHub(host,{mode:"onboarding",drive:D.api,onDone:()=>{}});
+    await sleep(2500);
+    const at=pnAt()?.at,again=count()-prior;
+    const recovery=!!pnSheet()?.innerText.includes("로그인이 끝나지 않았어요");
+    srv=base();return {recorded,at,again,recovery};
+  });
+  await step("pn16",async()=>{
+    const open=async more=>{
+      pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"waiting",channelName:"liv-0000abcd",
+        direct:true,invitedTeam:"T98765432",...more},{codex:true});
+      await mount("onboarding",{drive:mkDrive()});
+      return pnSheet()?.querySelector('a[data-act="activity"]');
+    };
+    const a=await open({});
+    const href=a?.href, manual=vis('[data-act="code"]');
+    const safe=a?.rel.includes("noreferrer")&&a?.rel.includes("noopener")&&a.target==="_blank";
+    const help=pnSheet().querySelector('details');
+    help?.querySelector('summary')?.click();
+    const alt=help?.open&&/메일/.test(help.innerText)&&/외부/.test(help.innerText)&&/프로필/.test(help.innerText);
+    const foreign=!!(await open({invitedTeam:"T98765432/other"}));
+    const mail=!!(await open({direct:false}));
+    const missing=!!(await open({invitedTeam:undefined}));
+    const unverified=!!(await open({phase:"idle"}));
+    const clear=[...pnSheet().querySelectorAll('.cnh-psn-ok strong')].some(x=>x.innerText.includes("관리자"));
+    srv=base();return {href,manual,safe,alt,foreign,mail,missing,unverified,clear};
+  });
+  await step("pn15",async()=>{
+    const states=[];
+    for(const phase of ["idle","failed","unavailable"]){
+      pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase},{codex:true});
+      await mount("onboarding",{drive:mkDrive()});
+      const stop=[...pnSheet().querySelectorAll("button")].find(e=>e.textContent.includes("가져오기 중단"));
+      if(!stop){states.push("missing");continue}
+      if(phase!=="idle"&&![...pnSheet().querySelectorAll("button")].some(e=>e.offsetWidth&&e.textContent==="라이블리로 가기")){
+        states.push("no exit");continue;
+      }
+      await press(stop,250);
+      const confirm=[...document.querySelectorAll("button")].find(e=>e.offsetWidth&&e.textContent.trim()==="연결 해제");
+      if(!confirm){states.push("no confirm");continue}
+      await press(confirm,400);
+      states.push(srv.pnCalls.some(x=>x.startsWith("disconnect:"))&&!srv.pnCalls.some(x=>x.startsWith("invite:"))?"stopped":"continued");
+    }
+    pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"waiting",inviteUncertain:true},{codex:true});
+    await mount("onboarding",{drive:mkDrive()});
+    const retry=pnSheet().innerText.includes("초대 전송을 확인하지 못했어요")&&vis('[data-act="code"]');
+    srv=base();return {states,retry};
+  });
+  await step("pn14",async()=>{
+    const open=async more=>{
+      pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"active",channelName:"liv-0000abcd",
+        channel:"C12345678",slackTeam:"T98765432",...more},{codex:true});
+      await mount("onboarding",{drive:mkDrive()});
+      return pnSheet()?.querySelector('a[data-act="go"]');
+    };
+    const go=await open({});
+    const href=go?.href,label=go?.textContent;
+    const privateLink=go?.rel.includes("noreferrer")&&go.target==="_blank";
+    const fallback=!!pnSheet()?.innerText.includes("liv-0000abcd");
+    const first=/먼저.*알려/.test(pnSheet()?.innerText)&&/단추/.test(pnSheet()?.innerText)&&/알림 설정/.test(pnSheet()?.innerText);
+    const wrong=!!(await open({slackTeam:"T00000000&channel=C99999999"}));
+    const waiting=!!(await open({phase:"waiting"}));
+    const absent=!!(await open({channel:undefined}));
+    srv=base();return {href,label,privateLink,fallback,first,wrong,waiting,absent};
+  });
+  await step("pn6", async () => {
+    // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
+    let clicks = 0;
+    const onWebPersonal = () => { clicks++; };
+    pnBase(); srv.pn = null;
+    await mount("normal", { onWebPersonal });
+    const hidden = !q(".cnh-psn-open");
+    pnBase({ phase: "waiting", claude: true }, { claude: true });
+    await mount("normal", { onWebPersonal });
+    const quiet = !pnSheet();
+    await press(q(".cnh-psn-open"));
+    const D = mkDrive(); D.api.personalWeb = true;
+    await mount("normal", { drive: D, personalManage: true });
+    const resume = pnAt()?.at;
+    pnBase({ phase: "active", claude: true }, { claude: true });
+    await mount("normal", { drive: D, personalManage: true });
+    const cut = vis('[data-act="cut"]');
+    await press(q(".cnh-psn-x"));
+    const closed = !pnSheet();
+    srv = base(); return { clicks, hidden, quiet, resume, cut, closed };
+  });
+  await step("pn4", async () => {
+    pnBase(); srv.pn = null; await mount("onboarding", { drive: mkDrive() }); const off = { sheet: !!pnSheet(), btn: vis(".cnh-psn-open"), calls: posts("/api/ui/me/personal-liv").length };
+    pnBase({ phase: "active", claude: true }, { claude: true }); await mount("normal", { drive: mkDrive() }); await sleep(200);
+    const quiet = !!pnSheet(); await press(q(".cnh-psn-open"), 400); const managed = { ...pnAt(), conf: !!q(".cnh-psn .cnh-conf"), close: vis(".cnh-psn-x") };
+    const n = posts(W).length; await press(q(".cnh-psn-x"), 300); const r = { off: { ...off }, quiet, managed, shut: !pnSheet(), finished: posts(W).length - n };
+    srv = base(); return r;
+  });
+
   await step("tl1", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
     try { localStorage.removeItem("lively_team_intro"); } catch (_) { /* */ }
@@ -4563,6 +5012,102 @@ t("TL0n 처음 설정이 아니면 · 맡길 도우미가 없으면(웹) 묻지�
   const r = got("tl0n");
   assert.deepEqual(r.normal, { sheet: null, asked: 0 }, "★ 평소 가져오기에서 팀 랜딩 차례가 섰다");
   assert.deepEqual(r.web, { sheet: null, asked: 0 }, "★ 웹에서 팀 랜딩 차례가 섰다");
+});
+t("PN1 ★ 개인용 리브 — 첫 카드부터 끝까지 팀 온보딩과 같은 창이고, 장마다 리브가 있다", () => {
+  const r = got("pn1");
+  assert.deepEqual(r.seen.map((x) => x && x.at), ["intro", "pick", "Claude에 로그인해 주세요", "ask", "making", "accept", "code", "end"]);
+  for (const x of [...r.seen, r.reload, r.slack, r.ready]) {
+    assert.equal(x.team, "true", `★ ${x.at} — 팀 온보딩의 창 모양이 아니다`); assert.equal(x.cover, "true", `★ ${x.at} — 뒤를 덮지 않는다`);
+    assert.ok(x.liv >= 1, `★ ${x.at} — 리브가 없다`); assert.equal(x.name, "내 슬랙에서 리브와 일하기", `${x.at} — 창 이름이 앞뒤 장과 다르다`);
+  }
+  assert.deepEqual(r.prepare, ["prepare:claude:true"], "★ 동의를 실어 한 번만 준비한다");
+  assert.equal(r.reload.at, "Claude에 로그인해 주세요", "★ 로그인 도중 새로고침하면 개인용 온보딩이 사라진다");
+  assert.match(r.slack.at, /슬랙/, "로그인 뒤 슬랙 대화 차례가 아니다"); assert.match(r.ready.at, /준비를 마쳤어요/);
+  assert.equal(r.code, "LIV-0123456789ABCDEF0123"); assert.equal(r.conf, true, "방금 끝났는데 색종이가 없다");
+  assert.deepEqual(r.end, { sheet: false, finished: 1, celeb: false, run: null, cover: false }, "★ [시작하기] 뒤에 처음 설정이 끝나지 않거나 다른 창이 겹친다");
+});
+t("PN5 개인용 웹에서도 설치 없이 AI 로그인, 슬랙 연결, 초대 동의까지 이어진다", () => {
+  const r = got("pn5");
+  assert.equal(r.intro, "intro");
+  assert.equal(r.login, "Claude에 로그인해 주세요");
+  assert.equal(r.link.href, "https://claude.ai/settings/connectors");
+  assert.ok(r.link.visible);
+  assert.match(r.link.rel, /noopener/);
+  assert.match(r.ready, /준비를 마쳤어요/);
+  assert.equal(r.invite, "ask");
+  assert.ok(r.beforeButtons, "동의하기 전에 공유 범위를 확인할 수 있다");
+  assert.match(r.sharing, /동료의 글/); assert.match(r.sharing, /앱 정보/);
+  assert.match(r.sharing, /활동 로그에서 앱 이름과 설치한 사람의 이름, 이메일, 설치 시각/);
+  assert.match(r.visibility, /계정 서버.*질문과 답변.*제안문.*암호화.*한 시간/);
+  assert.match(r.visibility, /실행을 요청하면.*사본.*요청 시점부터.*최대 한 시간/);
+  assert.match(r.visibility, /제안 종류와 근거 글 번호.*두 시간/);
+  assert.match(r.visibility, /승인 담당 채널/); assert.match(r.visibility, /비공개 대화도 내보내기/);
+});
+t("PN2 ★ 건너뛰어도 가져오기 화면이 드러나지 않는다 — 같은 창에서 다시 고른다", () => {
+  const r = got("pn2");
+  assert.ok(r.skipped, "★ 창이 사라졌다"); assert.match(r.skipped.at, /아직 연결을 마치지 않았어요/); assert.equal(r.skipped.sad, true); assert.equal(r.again.at, "pick");
+});
+t("PN3 ★ 막히면 까닭과 할 일을 말한다 — 시무룩한 리브 · 오류 뒤 다시 누르기 · 못 마쳤으면 창이 남는다", () => {
+  const r = got("pn3");
+  assert.deepEqual(["failed", "unavailable", "blocked"].map((k) => [r[k].at, r[k].sad]), [["failed", true], ["off", true], ["stopped", true]]);
+  assert.equal(r.err, "연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."); assert.equal(r.retry, "making"); assert.equal(r.stay, "end");
+});
+t("PN7 슬랙에서 확인한 계정과 실제 채널명을 표시하고 코드 입력 없이 완료한다", () => {
+  assert.deepEqual(got("pn7"),{ alternate:"https://qa.test/auth/slack?liv-receiver=1",mail:true,to:true,explained:true,used:"verified",accept:true,done:"end",paste:false });
+});
+t("PN8 로그인 뒤 직접 고른 채널만 동의하고 새로고침해도 초대를 보내지 않는다",()=>{
+  assert.deepEqual(got("pn8"),{login:"Claude에 로그인해 주세요",connected:"rooms",before:0,settings:"https://claude.ai/settings/connectors",retry:true,none:true,listed:2,
+    privateSeen:true,matching:1,enabled:true,invite:"ask",selected:[1],back:"ask",automatic:0});
+});
+t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 다시 확인한다",()=>{
+  assert.deepEqual(got("pn9"),{go:"rooms",settings:"https://chatgpt.com/#settings/Connectors",cadence:true,dest:"ask",ids:[1,3],change:"rooms",checked:2});
+});
+t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
+  assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,expired:true,again:true,prev:"pick",combo:true,oldLink:false,otherOrigin:false});
+});
+t("PN21 저장을 막아도 시작하고, 확인 중에도 누른 단추를 처리하며 연결 상태를 모를 때 수집을 중단할 수 있다",()=>{
+  assert.deepEqual(got("pn21"), {start:"pick", polling:true, during:"code", after:"code", fallback:true});
+});
+t("PN20 복사가 거부되면 현재 칸에서 직접 복사하고 번호를 바꾸거나 만료되면 이전 칸을 비운다",()=>{
+  assert.deepEqual(got("pn20"),{early:0,wrote:2,chosen:true,guide:true,manual:true,fresh:true,emptied:true},JSON.stringify(got("pn20")));
+});
+t("PN18 ChatGPT가 앞선 코드를 거절해도 서버 만료를 기다리지 않고 본인이 새 코드를 받을 수 있다",()=>{
+  assert.deepEqual(got("pn18"),{early:false,guide:true,ready:true,fresh:true,again:1,restart:true,expired:false,old:false},JSON.stringify(got("pn18")));
+});
+t("PN11 로그인 전 새로 열면 이유와 AI 선택을 보여주고 가입을 진행하지 않는다",()=>{
+  assert.deepEqual(got("pn11"),{screen:"pick",reason:true,attempts:0});
+});
+t("PN19 승인 기록이 늦고 한 번 끊겨도 자동으로 이어 가며 그 사이 직접 바꾼 AI를 유지한다",()=>{
+  assert.deepEqual(got("pn19"),{start:"pick",after:"rooms",restarts:0,held:true,other:true,retried:true},JSON.stringify(got("pn19")));
+});
+t("PN17 새 창에서 승인한 AI만 이어 가며 다시 고르기를 누르면 자동으로 넘어가지 않는다",()=>{
+  assert.deepEqual(got("pn17"),{start:"pick",other:"pick",pc:"pick",done:"rooms",correct:true,attempts:0,
+    manual:"pick",claude:"rooms",more:0,changed:"pick",unknown:"pick",blocked:true,restored:"rooms"},JSON.stringify(got("pn17")));
+});
+t("PN12 사용 중인 채널과 알림 조건을 유지하며 읽을 대화만 바꾸고 해제 재시도를 구별한다",()=>{
+  assert.deepEqual(got("pn12"),{edit:"rooms",checked:1,info:true,saved:"end",chosen:[1],again:false,recovery:true});
+});
+t("PN13 웹에서 로그인 도중 창을 새로 열어도 승인용 코드를 자동으로 다시 요청하지 않는다",()=>{
+  assert.deepEqual(got("pn13"),{recorded:true,at:"pick",again:0,recovery:true},JSON.stringify(got("pn13")));
+});
+t("PN16 본인이 선택한 회사만 초대 확인 화면으로 바로 연결하고 다른 기기에서 찾는 법도 알려 준다",()=>{
+  assert.deepEqual(got("pn16"),{href:"https://app.slack.com/client/T98765432/activity-inbox",manual:true,
+    safe:true,alt:true,foreign:false,mail:false,missing:false,unverified:false,clear:true},JSON.stringify(got("pn16")));
+});
+t("PN15 초대 전에도 자료 수집을 멈추고 전송 여부가 불확실할 때 기존 초대를 확인한다",()=>{
+  assert.deepEqual(got("pn15"),{states:["stopped","stopped","stopped"],retry:true},JSON.stringify(got("pn15")));
+});
+t("PN14 수락한 회사 슬랙의 리브 채널만 열고, 초대 중이거나 주소를 확인하지 못하면 링크를 주지 않는다",()=>{
+  assert.deepEqual(got("pn14"),{href:"https://slack.com/app_redirect?channel=C12345678&team=T98765432",label:"슬랙에서 리브 열기",privateLink:true,fallback:true,first:true,wrong:false,waiting:false,absent:false},JSON.stringify(got("pn14")));
+});
+t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
+  assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });
+});
+t("PN4 ★ 개인용으로 가입하지 않은 사람에게는 창도 단추도 없다 · 평소에는 단추로만 연다", () => {
+  const r = got("pn4");
+  assert.equal(r.off.sheet, false, "★ 다른 사람에게 개인용 창이 떴다"); assert.equal(r.off.btn, false); assert.ok(r.off.calls > 0, "묻지도 않았다(배선)");
+  assert.equal(r.quiet, false, "평소 화면에 창이 저절로 떴다"); assert.equal(r.managed.at, "end"); assert.equal(r.managed.conf, false, "다시 열 때마다 축하한다");
+  assert.equal(r.managed.close, true); assert.equal(r.shut, true); assert.equal(r.finished, 0, "★ 관리 창을 닫았는데 처음 설정을 건드렸다");
 });
 t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬랙 AI 팀원 차례로 창이 열린다", () => {
   const r = got("tl1");

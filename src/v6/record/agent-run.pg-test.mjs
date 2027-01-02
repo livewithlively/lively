@@ -132,6 +132,40 @@ try {
   const byWords = await workBrief({ agentKey: "ar-solo", routine: null, trigger: "manual", wokenBy: SPONSOR, asked: true }), justWake = await briefOf("ar-solo");
   chk("P3b 말로 맡긴 일이면 그 말이 할 일이다 — 밀린 것을 보라고 하지 않는다 · 말 없이 깨우면 밀린 것부터 · 업무를 골랐으면 그 업무", byWords.brief.title === "요청" && !/밀린 것/.test(byWords.brief.text) && justWake.brief.title === "지금 깨움" && /밀린 것/.test(justWake.brief.text) && (await workBrief({ agentKey: "ar-solo", routine: "daily", trigger: "manual", wokenBy: SPONSOR, asked: true })).brief.title === "아침 확인", { byWords, justWake });
 
+  // 선택한 계정, 채널을 다시 확인하고 개인용 응답에 도구나 이전 대화가 실리지 않게 한다.
+  const original=(await itemsPool.query("SELECT personal_liv_member,personal_liv_provider,personal_liv_channel FROM org_runtime_config WHERE id=1")).rows[0];
+  const bind=async(member,provider,channel)=>itemsPool.query(
+    "UPDATE org_runtime_config SET personal_liv_member=$1,personal_liv_provider=$2,personal_liv_channel=$3 WHERE id=1",
+    [member,provider,channel]);
+  try {
+    for (const provider of ["anthropic","openai"]) {
+      const channel="CQA", agentKey="ar-solo";
+      await bind(SPONSOR,provider==="openai"?"chatgpt":"claude",channel);
+      for (const scan of [false,true]) {
+        const actor=scan
+          ? {system:"lively",externalId:"agent:"+agentKey,kind:"automation",memberId:null,standing:"unknown",assurance:"none"}
+          : {system:"slack",externalId:"UQA",kind:"person",memberId:SPONSOR,standing:"member",assurance:"matched"};
+        const personalLiv={member:SPONSOR,channel,provider};
+        const requester={actor,trigger:scan?"event":"manual",createdBy:scan?SPONSOR:null,appId:null,personalLiv};
+        const audience={scope:"person",placeKey:"slack:channel:"+channel,memberId:SPONSOR,hasExternal:true};
+        const evaluate=(r=requester,to=audience)=>policyOf(agentKey,r,{mode:scan?"autonomous":"shared",audience:to});
+        const result=await evaluate(),policy=result.policy;
+        const label="개인용 "+provider+" "+(scan?"선제 알림":"답변");
+        chk(label+"은 도구와 컴퓨터 없이 매번 새로 실행한다",
+          result.ok && !policy.tools.length && policy.setup?.builtin===false && policy.setup?.home==="fresh" && !policy.setup?.node,
+          result.ok ? "실행 범위가 다르다" : result.message);
+        const other=await evaluate(requester,{...audience,memberId:OTHER});
+        const moved=await evaluate(requester,{...audience,placeKey:"slack:channel:COTHER"});
+        const changed=await evaluate({...requester,personalLiv:{...personalLiv,provider:provider==="openai"?"anthropic":"openai"}});
+        const edited=await evaluate({...requester,personalLiv:{...personalLiv,scopeId:"7a3d1e26-b0be-4f77-9df3-5500a0142186"}});
+        chk(label+"은 수신자, 채널, 자료 동의, AI 제공자 중 하나만 달라도 거절한다",
+          [other,moved,changed,edited].every(r=>!r.ok && r.code==="policy_denied"));
+      }
+    }
+  } finally {
+    await bind(original.personal_liv_member,original.personal_liv_provider,original.personal_liv_channel);
+  }
+
   // ── 진짜 Express · 진짜 토큰 검증기 ──
   const app = express(); app.use(express.json());
   const verifier = new BearerVerifier();

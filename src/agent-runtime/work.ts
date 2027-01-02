@@ -36,6 +36,7 @@ export interface WorkLook {
   model: string | null; usage: Record<string, number> | null; costUsd: number | null; durationMs: number | null;
   /** 멈추라고 한 일인가 — 멈추기 전에 끝났어도 그렇다. */
   cancelRequested?: boolean;
+  errorCode?: string;
 }
 export async function lookAtWork(runId: number): Promise<WorkLook | null> {
   const [{ getRun }, { itemsPool }] = await Promise.all([import("./store.js"), import("../db/client.js")]);
@@ -49,7 +50,7 @@ export async function lookAtWork(runId: number): Promise<WorkLook | null> {
     if (typeof r?.cost_usd === "number") cost = (cost ?? 0) + r.cost_usd;
   }
   const state = run.state === "done" || run.state === "failed" ? run.state : run.state === "cancelled" ? "canceled" : run.started_at ? "running" : "queued";
-  return { state, cancelRequested: run.cancel_requested_at !== null, text: run.result_text ?? run.held_text, error: run.error_message, model, usage: Object.keys(usage).length ? usage : null, costUsd: cost,
+  return { state, ...(run.error_code ? { errorCode:run.error_code } : {}), cancelRequested: run.cancel_requested_at !== null, text: run.result_text ?? run.held_text, error: run.error_message, model, usage: Object.keys(usage).length ? usage : null, costUsd: cost,
     durationMs: run.started_at && run.ended_at ? +new Date(run.ended_at) - +new Date(run.started_at) : null };
 }
 /** 그 일의 도구 호출 단계 — 구간이 여럿이면 차례로 잇는다. */

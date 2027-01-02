@@ -247,6 +247,12 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
   //  #4193 T3 — 본문 { skip: ["automation"] } 이면 자동화 단계(크론 실행기·리브 2턴)를 빼고 정비만 돈다. CP 가 사람이
   //   N일 안 들어온 워크스페이스(자동화 휴면)에 이렇게 부른다. 분류·선택 규칙은 ops/housekeeping-tick.ts 머리말.
   //   응답의 skip 이 적용한 선택이다 — 그 필드가 없는 응답(옛 코어)은 전부 돈 것이다.
+  app.post("/api/ops/personal/tick", ...mw("admin"), wrap(async (_req, res) => {
+    const { personalTick } = await import("./terminal/personal-liv.js");
+    void personalTick().catch(() => undefined);
+    res.json({ ok: true });
+  }));
+
   app.post("/api/ops/housekeeping/tick", ...mw("admin"), wrap(async (req, res) => {
     const skip = parseTickSkip(req.body);
     const out: Record<string, unknown> = {};

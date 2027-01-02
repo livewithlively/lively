@@ -22,6 +22,7 @@ import { build } from "esbuild";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SHELL = `export { findSessIn } from './web/lib/sess-find.ts';
+export const state = { me: null };
 export const readCentralLogin = (p) => (p.get('login') ? { ai: p.get('login') } : null);
 export const renderSession = (host, data, sid, o) => { T.calls.push(['session', sid]); T.session = o; return { destroy: () => T.calls.push(['session.destroy', sid]) }; };
 export const onTabEvent = () => () => {}, onUnheardHandoff = () => () => {}, pickHelper = () => null, tabsOfSession = () => [];`;

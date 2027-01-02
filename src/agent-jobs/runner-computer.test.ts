@@ -65,6 +65,27 @@ async function computerRun(name: string, o: { mode?: "ok" | "hang"; env?: Record
   } finally { await new Promise<void>((r) => srv.close(() => r())); }
 }
 
+await t("개인용 리브의 ChatGPT 응답에는 앱, 웹 검색, 셸, 라이블리 도구를 연결하지 않는다", async () => {
+  const fake = path.join(tmp, "fake-personal.cjs");
+  fs.writeFileSync(fake, [
+    'const fs = require("fs"), e = process.env;',
+    'const cfg = fs.readFileSync(e.CODEX_HOME + "/config.toml","utf8");',
+    'fs.writeFileSync(e.FAKE_RECORD, JSON.stringify({mcp: cfg.includes("mcp_servers"), apps: cfg.includes("apps = false"), plugins: cfg.includes("plugins = false"), args: process.argv.slice(2)}));',
+    'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"업무 확인"}}));',
+    'console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:8,output_tokens:2}}));',
+  ].join("\n"));
+  const argv = codexScheduleArgv(null, null, true);
+  assert.equal(argv.includes(bypass("codex")), false);
+  assert.equal(argv[argv.indexOf("--sandbox") + 1], "read-only");
+  const x = await computerRun("personal", {
+    extra: { codex: true, textOnly: true, system: "답변", argv: [process.execPath, fake, ...argv.slice(1)],
+      computer: null, mcp: null, env: { FAKE_RECORD: path.join(tmp,"personal.json"), CODEX_HOME: CONFIG_DIR_PLACEHOLDER, LVLY_JOB_CODEX_AUTH: "{}" } },
+  });
+  assert.equal(x.rec.mcp, false); assert.ok(x.rec.apps && x.rec.plugins);
+  for (const flag of ["features.shell_tool=false", "features.unified_exec=false", 'web_search="disabled"', "features.hooks=false"])
+    assert.ok(x.rec.args.includes(flag));
+  assert.equal(x.result.result.text, "업무 확인");
+});
 await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대신 마지막 답과 사용량만 반환한다", async () => {
   const fake = path.join(tmp, "fake-schedule.cjs");
   fs.writeFileSync(fake, [

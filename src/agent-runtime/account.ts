@@ -63,13 +63,22 @@ export interface AgentAccounts {
 }
 
 export function createAccounts(d: AccountDeps): AgentAccounts {
-  const askOf = (r: Requester | null): Pick<PickAsk, "asker" | "scheduleBy"> => ({ asker: askerOf(r), scheduleBy: r?.trigger === "schedule" ? r.createdBy : null });
+  const askOf = (r: Requester | null): Pick<PickAsk, "asker" | "scheduleBy" | "usable"> => {
+    // 전용 채널에서 확인한 사람의 선택은 사용료를 낼 계정에만 적용한다. 도구 권한은 그대로다.
+    const link = r?.personalLiv;
+    if (link) return {
+      asker: { kind: "person", memberId: link.member },
+      usable: x => x.kind === "login" && x.id === link.member && x.provider === link.provider,
+    };
+    return { asker: askerOf(r), scheduleBy: r?.trigger === "schedule" ? r.createdBy : null };
+  };
 
   async function judge(x: JudgeInput): Promise<Judged> {
     const agentKey = x.agentKey ?? (await d.defaultAgent()), at = await d.runsOn(agentKey, x.target);
     const builtin = x.target?.builtin ?? x.builtin;
     const ask = askOf(x.requester);
-    const provider = at.modelUnset && x.bound ? x.bound.provider : at.provider;
+    const link = x.requester?.personalLiv;
+    const provider = link?.provider ?? (at.modelUnset && x.bound ? x.bound.provider : at.provider);
     const account: AccountRef = { kind: "auto", provider }, none = (availability: ExecutionAvailability): Judged => ({ account, use: null, note: null, availability });
     if (x.bound && x.bound.provider !== provider) {
       return none({ available: false, code: "use_not_allowed", message: "모델이 바뀌어 이전 실행을 이어갈 수 없습니다. 새로 요청해 주세요.", fix: null, until: null });
@@ -80,6 +89,8 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     const autoPersonal = at.modelUnset && !x.bound && builtin !== false && x.requester?.trigger === "message"
       && ask.asker.kind === "person" && !!ask.asker.memberId && !!agentKey && (!x.agentKey || agentKey === await d.defaultAgent());
     const got = await d.picker.pick({ ...ask, agentKey, provider, autoPersonal, place: builtin === false ? null : at.place, ...(x.not ? { tried: x.not } : {}) });
+    if (link && got.use && (got.use.why !== "requester" || !ask.usable?.(got.use.account)))
+      return none({ available: false, code: "use_not_allowed", message: "연결한 AI 계정을 확인해 주세요.", fix: null, until: null });
     return got.use ? { account: { kind: "auto", provider: got.use.account.provider }, use: runRefOf(got.use), note: got.note, availability: READY } : { ...none(refused(got.refusal!)), expired: got.expired ?? [] };
   }
 
@@ -158,6 +169,8 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     port, judge,
     async stopReason(x) {
       const ask = { ...askOf(x.requester), agentKey: x.agentKey };
+      if (x.requester?.personalLiv && (x.account.kind !== "member" || !ask.usable?.(aiAccountOf(x.account))))
+        return "개인용 리브에 연결한 계정이 달라져 실행을 멈췄어요.";
       //  키가 지워지거나 바뀌었으면 다음 모델 호출이 실패한다 — 여기서는 관리자가 사용을 껐는지만 본다.
       if (x.account.kind === "workspace_key") return (await d.picker.pools(ask)).keys ? null : "이 에이전트의 API 키 사용이 꺼져 멈췄어요.";
       if (linkedSource(x.account.memberId)) return null;   // 이 규칙이 생기기 전에 예전 공용 구독의 이름표로 뜬 실행이다 — 끝까지 둔다

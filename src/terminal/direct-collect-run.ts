@@ -1,6 +1,7 @@
 // 직접 읽기 실행의 시작 기록과 저장·회수. 작업 폴더는 만료되거나 수집 결과가 저장된 뒤에만 지운다.
 import type { LivelyUser } from "../context.js";
 import { withTx } from "../db/client.js";
+import { confirmReplyRead, type ReplyRead } from "../org/collect/personal-refresh.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { COLLECT_APPS, unitsToLease, type CollectPlan } from "../org/collect/collect-plan.js";
@@ -62,7 +63,7 @@ export async function previewDirectRun(user: LivelyUser, plan: CollectPlan): Pro
 }
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
-export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
+export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null, replyRead?: ReplyRead): Promise<number> {
   const { member, recorded, job, provider, plannedApps, allowed } = await prepareDirectRun(user, plan, "start", timeoutSec);
   job.timeoutSec = directCollectSeatTimeout(job.timeoutSec);
   const started = new Date();
@@ -83,6 +84,9 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
           if (!await lockAiCollectionAllowed(client, member.id, provider, plannedApps)) {
             throw new HttpError(403, "수집을 시작하기 전에 연결 설정이 바뀌었습니다");
           }
+          if (replyRead && (member.id !== replyRead.member || provider !== replyRead.provider ||
+              !!plan.links?.length || !await confirmReplyRead(client, replyRead, plan.units ?? [])))
+            throw new HttpError(409, "슬랙을 읽기 전에 채널 선택이나 연결이 바뀌었습니다");
           const result = await launch();
           dispatched = true;
           return result;

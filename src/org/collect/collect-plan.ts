@@ -115,10 +115,12 @@ const FOOT = "보내기·만들기·고치기·지우기 도구는 부르지 않
 export const SLACK_LIST_TYPES = ["public_channel", "private_channel", "mpim", "im"] as const;
 
 /** 목록 실행 지시 — 목록 도구만 부르고 다음 쪽이 없을 때까지 넘긴다. */
-export function listingPrompt(app: string): string {
+export const CHANNEL_LIST_TYPES = ["public_channel", "private_channel"] as const;
+export function listingPrompt(app: string, channelsOnly = false): string {
   if (app === "slack") return [
-    "목록 실행이다. 이 사람이 볼 수 있는 슬랙 대화의 목록을 빠짐없이 모은다.",
-    `1. slack_list_user_channels 를 types="${SLACK_LIST_TYPES.join(",")}", limit=200, exclude_archived=true 로 부른다.`,
+    channelsOnly ? "목록 실행이다. 이 사람이 볼 수 있는 슬랙 채널 이름만 확인한다. DM, 그룹 DM, 메시지 내용은 열지 않는다."
+      : "목록 실행이다. 이 사람이 볼 수 있는 슬랙 대화의 목록을 빠짐없이 모은다.",
+    `1. slack_list_user_channels 를 types="${(channelsOnly ? CHANNEL_LIST_TYPES : SLACK_LIST_TYPES).join(",")}", limit=200, exclude_archived=true 로 부른다.`,
     "2. 결과 끝에 다음 쪽 cursor 가 있으면 같은 types·limit·exclude_archived 에 그 cursor 를 더해 같은 도구를 다시 부른다. cursor 가 없을 때까지 되풀이한다(최대 20번).",
     "3. 다른 도구는 부르지 않는다.", FOOT,
   ].join("\n");
@@ -146,6 +148,12 @@ export function listingPrompt(app: string): string {
  *  비공개 채널·DM 의 이름은 collect_unit(열람 금지 표)에만 둔다. 자료의 그릇 이름은 저장 단계가 단위에서 채운다.
  */
 export interface PlannedUnit {
+  /** 개인용에서 동의한 채널 밖의 링크를 열거나 다음 읽기에 예약하지 않는다. */
+  noLinks?: true;
+  /** 질문이나 단추로 한 번 더 읽을 때에도 이미 예정된 확인 시각을 늦추지 않는다. */
+  previousCheckSec?: number;
+  /** 제안에 실제로 사용한 원문과 스레드의 슬랙 시각. 추가 확인은 정기 수집의 구간과 별개다. */
+  originals?: {thread: string; ts: string}[];
   id: number; app: string; instance: string; ref: string; kind: string; connector: string;
   /** 이번에 읽기 시작할 곳 — 슬랙 ts(«1786345368.603919») · 지메일 epoch 초 · 노션은 null. */
   since: string | null;
@@ -192,6 +200,8 @@ export function slackSearchArgs(u: Pick<PlannedUnit, "ref" | "since" | "until">)
 
 /** 실행 계획(collect_run.plan 에 남는다) — 수집 실행은 단위들과 계획 시각을 싣는다. */
 export interface CollectPlan {
+  /** 개인용 슬랙의 채널 목록만 요청한다. 부분 목록으로 다른 공개 범위를 바꾸지 않는다. */
+  channelsOnly?: true;
   mode: "listing" | "collect"; app?: string; units?: PlannedUnit[]; planned_at?: number;
   /**
    * (#5999) 이 판의 제공자 — 누구의 계정에 연결된 앱으로 읽나. **없으면 claude**(Claude 판은 칸을 적지 않는다 — run-provider.ts).
@@ -359,20 +369,34 @@ export interface AssignedLike {
  *  맡은 단위가 한 판보다 많아도 돌아가며 다 읽힌다) · UNITS_PER_RUN 개.
  *  커넥터 이름은 앱 키에서 고정한다(저장된 칸을 믿지 않는다 — 비면 러너가 «연결된 것 전부» 를 허락한다).
  */
-export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: number; app?: string | null; provider?: CollectProvider }): PlannedUnit[] {
+export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: {
+  now: number; app?: string | null; provider?: CollectProvider; personalSlack?: boolean; currentOnly?: boolean;
+}): PlannedUnit[] {
   const provider = opts.provider ?? "claude";
-  return assigned
+  const candidates = assigned
     .filter((u) => collectsApp(provider, u.app) && (!opts.app || u.app === opts.app) && validUnitRef(u.app, u.ref))
     .slice()
     .sort((a, b) => Number(a.due === false) - Number(b.due === false)
-      || (a.read_at ? Date.parse(a.read_at) : 0) - (b.read_at ? Date.parse(b.read_at) : 0) || a.id - b.id)
-    .slice(0, UNITS_PER_RUN)
-    .map((u) => ({
-      id: u.id, app: u.app, instance: u.instance, ref: u.ref, kind: u.kind, connector: COLLECT_APPS[provider][u.app], ...unitWindow(u, opts.now),
+      || (a.read_at ? Date.parse(a.read_at) : 0) - (b.read_at ? Date.parse(b.read_at) : 0) || a.id - b.id);
+  const units: PlannedUnit[] = [];
+  for (const u of candidates) {
+    const window = unitWindow(u, opts.now);
+    // 개인용 첫 질문에는 오늘 대화가 필요하다. 최초 14일 안에서만 지금까지 요청한다.
+    // 한 번에 못 읽으면 기존 구간 축소와 재시도가 이어진다. 확인 읽기와 팀 수집은 바꾸지 않는다.
+    if (opts.personalSlack && u.app === "slack" && !u.from_collector && !u.read_at && !u.cursor?.ts && !window.span &&
+        Number(window.since) >= Math.floor(opts.now / 1000) - FIRST_READ_DAYS * 86400)
+      window.until = null;
+    // 이미 지난 구간은 평소대로 정기 수집에서 읽고, 질문에는 최신 글까지 볼 수 있는 채널부터 싣는다.
+    if (opts.currentOnly && window.until !== null) continue;
+    units.push({
+      id: u.id, app: u.app, instance: u.instance, ref: u.ref, kind: u.kind, connector: COLLECT_APPS[provider][u.app], ...window,
       read_at: u.read_at ?? null,
       ...(u.app === "notion" ? { edited_at: typeof u.cursor?.edited_at === "string" ? u.cursor.edited_at : null } : {}),
       ...(u.app === "slack" ? { search: slackSearchScope(u.kind) } : {}),
-    }));
+    });
+    if (units.length >= UNITS_PER_RUN) break;
+  }
+  return units;
 }
 
 /** 수집 실행 지시 — 단위마다 한 줄. 지시를 못 만드는 단위는 빼고 돌려준다. */
@@ -385,7 +409,7 @@ export function collectPrompt(units: readonly PlannedUnit[], links: readonly Pla
   }
   //  #4744 링크 따라 읽기 — 지난 판들이 기록해 둔 링크(이 판에 실은 앱만 · 상한) 다음에, 이번 판 글 속 같은 앱 링크(마지막에).
   //   모으는 단위가 하나도 없으면 링크도 안 싣는다(링크만으로 · 확인 읽기만으로 된 판에 링크 읽기를 얹지 않는다).
-  const collecting = kept.filter((u) => !u.proof);
+  const collecting = kept.filter((u) => !u.proof && !u.noLinks);
   const apps = [...new Set(collecting.map((u) => u.app))];
   const keptLinks: PlannedLink[] = [];
   if (collecting.length) {
@@ -478,7 +502,8 @@ export function judgeProof(
  * (#4744) 같은 판 링크 따라 읽기를 하는 단위 — 이번 판에 처음 보는 글이 있는 단위: 슬랙(읽은 위치 뒤 새 글) · 처음 읽는(읽은 시각이 없는) 노션.
  *  지시(collectPrompt) · 거두기(harvestLinkedReads) · 턴 몫(collect-run) 이 같은 거름을 쓴다.
  */
-export function sameRunLinkUnit(u: Pick<PlannedUnit, "app" | "read_at" | "proof">): boolean {
+export function sameRunLinkUnit(u: Pick<PlannedUnit, "app" | "read_at" | "proof" | "noLinks">): boolean {
+  if (u.noLinks) return false;
   //  확인 읽기 단위는 모으는 판이 아니다(이미 저장된 글과 맞춰 볼 뿐) — 그 글 속 링크는 따라가지 않는다.
   if (u.proof === true) return false;
   return u.app === "slack" || (u.app === "notion" && !u.read_at);
@@ -528,6 +553,8 @@ export interface UnitHarvest {
    */
   oldThreads: { found: number; read: number; unsearched?: boolean };
   gone: number;
+  /** 제안에 인용한 글을 해당 스레드에서 다시 찾았는지 표시한다. 일반 수집에는 없다. */
+  originalsConfirmed?: boolean;
 }
 
 export interface HarvestOpts {
@@ -587,6 +614,52 @@ function walkChain<T extends Page>(pages: readonly T[]): { done: boolean; used: 
     cur = pages.find((p) => p.inCursor === next && !used.includes(p));
   }
   return { done: false, used };
+}
+
+/** 같은 원문을 여러 쪽에서 다시 봤다면 작성자와 본문이 모두 같아야 한다.
+ *  확인 대상 스레드는 쪽 전체가 정상일 때만 저장에 넘긴다. 채널의 새 글은 독립적으로 판정한다.
+ */
+function verifiedOriginalThreads(u: PlannedUnit, caps: readonly Capture[], plannedAt: number | null) {
+  const verified = new Set<string>();
+  const targets = u.originals ?? [];
+  for (const thread of new Set(targets.map(m => m.thread))) {
+    const pages = caps.filter(c => c.tool === "slack_read_thread" &&
+      c.input.channel_id === u.ref && c.input.message_ts === thread).map(c => {
+        const r = parseSlackThread(c);
+        return { r, inCursor: str(c.input.cursor), outCursor: r.cursor, end: r.end };
+      });
+    const chain = walkChain(pages);
+    if (!chain.done || chain.used.length !== pages.length || chain.used[0]?.r.parent?.ts !== thread) continue;
+    const seen = new Map<string,string>();
+    const replyIds = new Map<number,string>();
+    let total: number | undefined;
+    const consistent = chain.used.every(({r}) => {
+      if (r.invalidBlocks || (r.parent && r.parent.ts !== thread)) return false;
+      if (r.totalReplies !== undefined) {
+        if (total !== undefined && total !== r.totalReplies) return false;
+        total = r.totalReplies;
+        for (const [i, n] of (r.replyNumbers ?? []).entries()) {
+          const ts = r.replies[i]?.ts;
+          if (!ts || (replyIds.has(n) && replyIds.get(n) !== ts)) return false;
+          replyIds.set(n,ts);
+        }
+      }
+      if (r.replies.some(m => Number(m.ts) <= Number(thread) || (plannedAt != null && Number(m.ts) > plannedAt + 300)))
+        return false;
+      const messages = r.parent ? [r.parent,...r.replies] : r.replies;
+      return messages.every(m => {
+        const current = JSON.stringify([m.user_id, m.user_name, m.body]);
+        if (seen.has(m.ts) && seen.get(m.ts) !== current) return false;
+        seen.set(m.ts, current);
+        return true;
+      });
+    });
+    if (!consistent) continue;
+    // 부모 한 건을 뺀 고유 답글 수와 표시한 순번의 수도 같아야 한다.
+    if (total !== undefined && (total !== seen.size - 1 || total !== replyIds.size)) continue;
+    if (targets.every(m => m.thread !== thread || seen.has(m.ts))) verified.add(thread);
+  }
+  return verified;
 }
 
 /** 입력 값이 계획과 같은가 — 둘 다 비었거나, 같은 수(«1787000000» = «1787000000.000000»). */
@@ -650,6 +723,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   { byUnit: Map<number, UnitHarvest>; stray: number; linked: LinkedRead[]; linkStray: number } {
   const plannedAt = typeof opts.plannedAt === "number" && Number.isFinite(opts.plannedAt) ? Math.floor(opts.plannedAt) : null;
   const byUnit = new Map<number, UnitHarvest>();
+  const verified = new Map<number, Set<string>>();
   //  같은 좌표가 여러 번 나오면 rank 가 큰 쪽(같으면 먼저 본 것)이 남는다.
   const seen = new Map<number, Map<string, { it: RawItem; rank: number }>>();
   for (const u of units) {
@@ -657,6 +731,11 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       items: [], reads: 0, primaryRead: false, complete: false, why: null, nextCursor: null, advanced: false, lastItemAt: null, unparsed: 0, stuck: false, sample: null,
       oldThreads: { found: 0, read: 0 }, gone: 0,
     });
+    if (u.app === "slack" && u.originals) {
+      const valid = verifiedOriginalThreads(u,caps,plannedAt);
+      verified.set(u.id,valid);
+      byUnit.get(u.id)!.originalsConfirmed = u.originals.length > 0 && u.originals.every(m => valid.has(m.thread));
+    }
     seen.set(u.id, new Map());
   }
   //  #4744 «없는 스레드» — 실패한 slack_read_thread 가운데 thread_not_found 인 것(채널:ts). 실패한 검색 호출은 그 단위의 «검색을 못 씀» 셈으로,
@@ -692,11 +771,13 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   const put = (u: PlannedUnit, it: RawItem, rank = 0) => {
     const m = seen.get(u.id)!;
     const k = it.provenance.external_id;
+    if (rank !== 3 && u.originals?.some(msg => k === u.ref + ":" + msg.ts)) return;
     const prev = m.get(k);
     if (!prev || rank > prev.rank) m.set(k, { it, rank });
   };
   const chanPages = new Map<number, Array<Page & { inWindow: boolean; msgs: SlackMsg[] }>>();
   const threadPages = new Map<number, Array<Page & { ts: string }>>();
+  const channelNames = new Map<number,string>();
   const searchPages = new Map<number, Array<Page & { inPlan: boolean; threads: Array<{ id: string; msgs: string[] }> }>>();
   //  #4744 슬랙 스레드 글 검색의 쪽 — 쪽마다 «답글이 속한 스레드의 부모 ts».
   const slackSearchPages = new Map<number, Array<Page & { inPlan: boolean; threads: string[] }>>();
@@ -722,6 +803,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       good(u, c);
       const inWindow = sameNum(c.input.oldest, u.since) && sameNum(c.input.latest, u.until ?? null);
       h.primaryRead ||= inWindow && r.channel?.id === u.ref;
+      if (inWindow && r.channel?.id === u.ref && r.channel.name) channelNames.set(u.id, r.channel.name);
       for (const m of r.messages) put(u, slackItem(m, { instance: u.instance, channel: u.ref, channelName: r.channel?.name, ...viaOf(c) }), 1);
       push(chanPages, u.id, {
         inCursor: str(c.input.cursor), outCursor: r.cursor, end: r.end, msgs: r.messages,
@@ -734,20 +816,30 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       const h = byUnit.get(u.id)!;
       h.reads++;
       const asked = typeof c.input.message_ts === "string" && SLACK_TS.test(c.input.message_ts) ? c.input.message_ts : null;
+      const revisited = u.originals?.filter(m => m.thread === asked);
+      const recheck = !!revisited?.length;
+      if (recheck && (!asked || !verified.get(u.id)?.has(asked))) continue;
       //  이어 읽은 쪽(입력 cursor 있음)은 부모 머리가 다시 안 올 수 있다 — 쪽 안내만 분명하면 제 모양으로 본다.
       const shaped = r.wellFormed || (!!str(c.input.cursor) && (r.end || !!r.cursor));
       //  부모는 결과가 먼저(모델이 답글 ts 를 넘겨도 좌표가 안 틀어진다) · 이어 읽은 쪽은 결과에 부모가 없어 입력으로.
       const parentTs = r.parent?.ts ?? asked;
       if (!shaped || !parentTs) { bad(u, c); continue; }
       good(u, c);
-      if (r.parent) put(u, slackItem({ ...r.parent, reply_count: r.parent.reply_count ?? (r.replies.length || null) }, { instance: u.instance, channel: u.ref, ...viaOf(c) }), 1);
+      // 추가 확인에서 원문과 관계없는 옛 답글까지 다시 저장하지 않는다.
+      const needed = (ts: string) => !recheck || revisited.some(m => m.ts === ts) || Number(ts) >= Number(u.since);
+      if (r.parent && needed(r.parent.ts)) {
+        put(u, slackItem({ ...r.parent, reply_count: r.parent.reply_count ?? (r.replies.length || null) }, {
+          instance: u.instance, channel: u.ref, channelName: recheck ? channelNames.get(u.id) : undefined, ...viaOf(c),
+        }), recheck ? 3 : 1);
+      }
       //  답글은 부모보다 뒤 · 계획 시각(+5분)보다 앞이어야 한다 — 본문이 «--- Reply» 머리를 흉내 낸 가짜 답글을 거른다.
       //   #4744 답글은 채널 읽기의 같은 글보다 이긴다(rank 2) — «채널에도 보내기» 한 답글은 채널 읽기에도 부모 표시 없이 나와, 먼저 본 쪽이
       //   남으면 부모 연결을 잃는다(맥 실측 2026-10-19: 1787467757.012329).
       for (const m of r.replies) {
         const t = Number(m.ts);
         if (!(t > Number(parentTs)) || (plannedAt != null && t > plannedAt + 300)) continue;
-        put(u, slackItem(m, { instance: u.instance, channel: u.ref, threadParentTs: parentTs, ...viaOf(c) }), 2);
+        if (!needed(m.ts)) continue;
+        put(u, slackItem(m, { instance: u.instance, channel: u.ref, threadParentTs: parentTs, ...viaOf(c) }), recheck ? 3 : 2);
       }
       push(threadPages, u.id, { ts: parentTs, inCursor: str(c.input.cursor), outCursor: r.cursor, end: r.end });
     } else if (c.tool === SLACK_SEARCH_TOOL.public || c.tool === SLACK_SEARCH_TOOL.private) {

@@ -40,6 +40,7 @@ import {
   type UnitPlan, type UnitState, type UnitVisibility,
 } from "./unit-plan.js";
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
+import { eligibleRoom, personalCandidates } from "./personal-scope.js";
 import { collectProviderOf, isCollectProvider, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
 import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";   // #5999 ChatGPT 길의 출시 스위치(담당 판정의 관문)
 import { loadAiOffRows, lockAiCollectionAllowed } from "../store/connect-pref.js";
@@ -418,7 +419,14 @@ export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.n
   const { off, unread } = await memberAiOff(units, q);
   const idx = healthIndex(health);
   const plans = new Map<number, UnitPlan>();
-  for (const u of units) plans.set(u.id, planUnit(toPlanUnit(u, collectors, off), idx, { now, providers, ...(unread ? { prefUnread: true } : {}) }));
+  // 두 제공자에서 확인한 같은 채널을 기본 순서(Claude 우선)로 읽지 않는다.
+  const scope = currentTenant() && units.some(u => u.app === "slack" && u.members.some(m => m.seen_via.length > 1))
+    ? (await q.query("SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider FROM org_runtime_config WHERE id=1")).rows[0]
+    : null;
+  for (const u of units) {
+    const row = scope?.ids?.includes(u.id) && isCollectProvider(scope.provider) ? personalCandidates(u,scope.provider) : u;
+    plans.set(u.id, planUnit(toPlanUnit(row, collectors, off), idx, { now, providers, ...(unread ? { prefUnread: true } : {}) }));
+  }
   return { units, plans, idx };
 }
 
@@ -694,6 +702,28 @@ async function verifyMember(q: Q, unitId: number, member: string): Promise<boole
   return r.rows.length > 0;
 }
 
+/** 읽기와 저장 사이에 사용자가 범위를 줄이거나 다른 AI를 선택할 수 있다. */
+async function lockPersonalRead(q: Q, member: string, u: UnitRow, provider: CollectProvider, it: RawItem) {
+  if (u.app !== "slack" || it.provenance.external_id.split(":")[0] !== u.ref) return false;
+  const consent = await q.query(
+    `SELECT 1 FROM org_runtime_config WHERE id=1 AND $1=ANY(personal_liv_sources)
+       AND personal_liv_source_provider=$2 AND personal_liv_provider=$2
+       AND (personal_liv_member IS NULL OR personal_liv_member=$3)
+       AND EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id=$3)
+       AND NOT EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id<>$3)
+       AND coalesce(visibility_axes->>'source','true')<>'false' FOR SHARE`, [u.id, provider, member]);
+  if (!consent.rowCount) return false;
+  const current = (await q.query(
+    `SELECT ref,kind,name FROM collect_unit WHERE id=$1 AND app='slack' AND route='member_ai'
+       AND instance=$2 AND ref=$3 AND state='active' AND visibility='me' AND owner_member=$4 FOR SHARE`,
+    [u.id, u.instance, u.ref, member])).rows[0];
+  if (!current || !eligibleRoom(current)) return false;
+  const access = await q.query(
+    `SELECT 1 FROM collect_unit_member WHERE unit_id=$1 AND member_id=$2 AND ai
+       AND verified_at IS NOT NULL AND $3=ANY(seen_via) FOR SHARE`, [u.id, member, provider]);
+  return !!access.rowCount;
+}
+
 export interface StoreResult {
   stored: number; inserted: number; skipped: number; conflicts: number; failed: number;
   /** 저장 도중 단위가 «나만» 으로 바뀌어(주인이 아닌 실행) 버린 항목 · 그새 지워진 단위. */
@@ -716,7 +746,10 @@ export interface StoreResult {
  *  한계: 쪼개기 전에 부모로 모은 자료는 부모 대상 그대로다(쪼개기는 앞으로 모을 것만 나눈다).
  */
 export async function storeUnitItems(
-  unitId: number, items: readonly RawItem[], by: { member?: string | null; collector_id?: number | null; directProvider?: CollectProvider },
+  unitId: number, items: readonly RawItem[], by: {
+    member?: string | null; collector_id?: number | null;
+    directProvider?: CollectProvider; personalProvider?: CollectProvider;
+  },
 ): Promise<StoreResult> {
   const u = await getUnit(unitId);
   if (!u) throw new UnitError(404, `수집 단위 #${unitId} 가 없습니다`);
@@ -752,8 +785,15 @@ export async function storeUnitItems(
           res.refused++;
           continue;
         }
-        //  단위 행을 먼저 잡고(FOR SHARE) 잡은 뒤의 값으로 «나만» 을 다시 본다 — 저장 도중 공개범위가 바뀌었을 수 있다.
-        const now = (await client.query(`SELECT visibility, owner_member FROM collect_unit WHERE id=$1 FOR SHARE`, [unitId])).rows[0];
+        // 개인용은 동의 → 단위 → 구성원 순서로 잠근다(commitRooms와 같은 순서).
+        // 따로 설정한 수집으로 단위가 계속 active여도 해제된 리브가 가져온 글은 저장하지 않는다.
+        if (by.personalProvider && (!member || !await lockPersonalRead(client, member, u, by.personalProvider, it))) {
+          await client.query("ROLLBACK");
+          res.refused++;
+          continue;
+        }
+        const now = by.personalProvider ? u :
+          (await client.query(`SELECT visibility, owner_member FROM collect_unit WHERE id=$1 FOR SHARE`, [unitId])).rows[0];
         if (!now || (member && now.visibility === "me" && now.owner_member !== member)) {
           await client.query("ROLLBACK");
           res.refused++;

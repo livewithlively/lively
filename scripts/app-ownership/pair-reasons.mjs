@@ -190,6 +190,8 @@ export const routeRules = [
     GET:node-agent GET:nodes/:id/storage GET:nodes/:id/storage/artifact POST:node/session-host/ensure
     POST:nodes/:id/storage/auto POST:nodes/:id/storage/run
   `),
+  route("human", "개인용 리브의 AI 계정, 읽을 채널과 비공개 초대 대상은 가입한 본인이 직접 확인한다.",
+    "POST:me/personal-liv"),
   route("human", "기기 등록·삭제·토큰·공유와 사용 한도는 소유자가 확인한다.", `
     DELETE:nodes/:id GET:nodes POST:nodes POST:nodes/:id/enable POST:nodes/:id/guest POST:nodes/:id/guest/wake
     POST:nodes/:id/keep-awake POST:nodes/:id/name POST:nodes/:id/revoke-token POST:nodes/:id/rotate

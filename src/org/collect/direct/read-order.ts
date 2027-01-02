@@ -5,7 +5,7 @@
 //  하네스를 모른다 — ReadIo.call 만 쓴다. 다음 쪽 · 펼칠 스레드 · 링크는 저장 단계와 **같은 해석기**로 얻는다(새 풀이를 만들지 않는다).
 //  한 호출이 실패하면 그 단위만 덜 읽은 것으로 끝난다(멈춤의 판정은 access.ts — 여기로는 던져져 온다).
 import {
-  PAGES_PER_UNIT, SLACK_LIST_TYPES, SLACK_SEARCH_LIMIT, SLACK_SEARCH_TOOL, THREADS_PER_UNIT, gmailQuery, harvestListing, harvestUnits, sameRunLinkUnit, slackSearchArgs,
+  PAGES_PER_UNIT, CHANNEL_LIST_TYPES, SLACK_LIST_TYPES, SLACK_SEARCH_LIMIT, SLACK_SEARCH_TOOL, THREADS_PER_UNIT, gmailQuery, harvestListing, harvestUnits, sameRunLinkUnit, slackSearchArgs,
   type CollectPlan, type PlannedUnit,
 } from "../collect-plan.js";
 import {
@@ -73,7 +73,10 @@ async function slackUnit(io: ReadIo, u: PlannedUnit, opened: Set<string>, noteRe
     }, { cursor: "cursor", max: PAGES_PER_UNIT, next: (c) => parseSlackSearch(c).cursor });
     for (const c of found.caps) for (const h of parseSlackSearch(c).hits) if (h.channel === u.ref && h.thread_ts && h.thread_ts !== h.ts) threads.add(h.thread_ts);
   }
-  for (const ts of [...threads].slice(0, THREADS_PER_UNIT)) {
+  // 제안에 인용한 스레드가 채널의 새 글을 밀어내지 않게 별도로 더하고 같은 스레드는 한 번만 연다.
+  const requested = new Set([...threads].slice(0, THREADS_PER_UNIT));
+  for (const m of u.originals?.slice(0,4) ?? []) requested.add(m.thread);
+  for (const ts of requested) {
     opened.add(threadKey(u.ref, ts));
     await pages(io, "slack", "slack_read_thread", { channel_id: u.ref, message_ts: ts, limit: 200 }, {
       cursor: "cursor", max: PAGES_PER_UNIT, next: (c) => parseSlackThread(c).cursor,
@@ -150,9 +153,9 @@ function requireParsedListing(app: string, caps: readonly Capture[], failure: Fa
   if (!listing.units.length && listing.unparsed > 0) throw new AppStop("other");
 }
 
-export async function readListing(io: ReadIo, provider: CollectProvider, app: string, mailbox: string | null): Promise<void> {
+export async function readListing(io: ReadIo, provider: CollectProvider, app: string, mailbox: string | null, channelsOnly = false): Promise<void> {
   if (app === "slack") {
-    const result = await pages(io, "slack", "slack_list_user_channels", { types: SLACK_LIST_TYPES.join(","), limit: 200, exclude_archived: true }, {
+    const result = await pages(io, "slack", "slack_list_user_channels", { types: (channelsOnly ? CHANNEL_LIST_TYPES : SLACK_LIST_TYPES).join(","), limit: 200, exclude_archived: true }, {
       cursor: "cursor", max: SLACK_LIST_PAGES, next: (c) => parseSlackChannelList(c).cursor,
     });
     requireParsedListing(app, result.caps, result.failure);
@@ -234,7 +237,7 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
     if (follow) found.set(u.id, unitLinks(u, caps, plan.planned_at ?? null));
   }
 
-  const collecting = units.filter((u) => !u.proof);
+  const collecting = units.filter((u) => !u.proof && !u.noLinks);
   //  «위 목록에 이미 있는 페이지는 열지 않는다» — 단위로 실린 페이지 · 이미 펼친 스레드는 링크로 다시 열지 않는다.
   for (const u of units) if (u.app === "notion") opened.add(`notion\u0001${u.ref}`);
   const targetKey = (l: Pick<AppLink, "app" | "ref" | "channel" | "thread">): string => (l.app === "slack" ? threadKey(l.channel ?? "", l.thread ?? "") : `${l.app}\u0001${l.ref}`);

@@ -100,6 +100,21 @@ async function PAGE_MAIN() {
   const OB = (new Function(document.getElementById("src").textContent + "\n;return OB;"))();
   const shown = (n) => !!n && getComputedStyle(n).display !== "none";
 
+  // P0 — 처음 설정 도중에 뒤로 갔다. 주소는 곧바로 되돌아온다(main.ts setupHolds) — 안내가 온보딩 창 위에 겹치지 않고, 정말 홈에 오면 그때 뜬다
+  {
+    const O2 = (new Function(document.getElementById("src").textContent + "\n;return OB;"))();   // «한 번 봤다» 를 따로 쥔 새 판
+    profile = { share_guide_seen_at: null };
+    history.replaceState(null, "", location.pathname + "#/welcome");
+    await O2.maybeShowShareGuide();
+    const hold = () => { if (location.hash === "#/") location.hash = "#/welcome"; };
+    window.addEventListener("hashchange", hold);
+    location.hash = "#/"; await sleep(80);
+    R.p0 = { at: location.hash, over: document.querySelectorAll(".sg-back").length };
+    window.removeEventListener("hashchange", hold);
+    location.hash = "#/"; await sleep(80);
+    R.p0.home = document.querySelectorAll(".sg-back").length;
+    document.querySelectorAll(".sg-back").forEach((n) => n.remove());
+  }
   // P1 — 처음 설정을 지난 사람(due)이 셸에 왔다
   plays = 0; history.replaceState(null, "", location.pathname + "#/");
   profile = { share_guide_seen_at: "2026-11-24T00:00:00Z", welcome_film_due_at: "2026-11-24T00:00:01Z", welcome_film_seen_at: null };
@@ -189,6 +204,9 @@ assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
 assert.ok(!R.fatal, R.fatal);
 
+t("P0 ★ 처음 설정 도중의 뒤로 가기에는 안내가 뜨지 않는다 — 정말 홈에 오면 그때 뜬다", () => {
+  assert.deepEqual(R.p0, { at: "#/welcome", over: 0, home: 1 });
+});
 t("P1 처음 설정을 지난 사람이 셸에 오면 온보딩 영상(기초)이 창으로 한 번 — 머리말 글 없음 · «띄웠다» 표식 · 카드 팝업 없음", () => {
   assert.equal(R.p1.modal, true, "★ 영상 창이 안 뜬다");
   assert.equal(R.p1.first, true); assert.equal(R.p1.head, false, "★ 영상 위에 머리말이 남았다");

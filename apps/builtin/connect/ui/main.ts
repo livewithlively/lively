@@ -57,10 +57,18 @@ export const mount: MountApp = (root, { shell }) => {
       root.replaceChildren(host);
       hub = renderConnectHub(host, { mode: 'onboarding', drive: hubDrive(desk!), onDone, onFirstRun });
     } else {
-      hub = renderConnectHub(root, {
-        mode: 'normal', pane: pane || null, drive: hubDrive(desk!), take: take ? take.split(',') : null, noticeSid: take ? '' : noticeSid, login, returnToSource: desk!.back, onDone,
-        onFirstRun,   // 평소 주소로 왔어도 처음 설정이 남았으면 잠근다
-      });
+      // 개인용 관리 창으로 오갈 때는 처음 주소의 일회성 인수를 다시 실행하지 않는다.
+      const showNormal = (personalManage: boolean, first = false): void => {
+        if (!first) hub?.destroy();
+        const drive = hubDrive(desk!, personalManage);
+        hub = renderConnectHub(root, {
+          mode: 'normal', pane: at || null, drive, personalManage,
+          onWebPersonal: personalManage || !drive ? showNormal : undefined,
+          ...(first ? { take: take ? take.split(',') : null, noticeSid: take ? '' : noticeSid, login } : {}),
+          returnToSource: desk!.back, onDone, onFirstRun,
+        });
+      };
+      showNormal(false, true);
     }
   }
   open();

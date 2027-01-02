@@ -67,6 +67,8 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
     const auto = row.interval_auto !== false;
     const interval = effectiveIntervalSec({ interval_sec: row.interval_sec, interval_auto: auto }, hist, nowSec);
     const verdict = nextCheck({
+      personalStartSec: auto ? undefined : note.personalStartSec,
+      previousCheckSec: auto ? undefined : note.previousCheckSec,
       nowSec, intervalSec: interval, outcome: note.outcome, behind: note.behind, shrunk: note.shrunk, stuck: note.stuck,
       fails: Number.isFinite(Number(sched.fails)) ? Number(sched.fails) : 0,
     });
@@ -128,7 +130,7 @@ export async function releaseRunLeases(runId: string, nowMs = Date.now()): Promi
     const r = await dataStores.brain(itemsPool).query(
       `UPDATE collect_unit SET
           next_at = LEAST(COALESCE(next_at, 'infinity'::timestamptz), $2::timestamptz),
-          sched = sched - 'lease'
+          sched = (sched - 'lease') || jsonb_build_object('why', 'retry')
         WHERE sched->'lease'->>'run' = $1`, [runId, new Date(nowMs + RETRY_BASE_SEC * 1000).toISOString()]);
     return r.rowCount ?? 0;
   } catch (e) {

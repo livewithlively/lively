@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { providerOf } from "../ai-accounts/choose.js";
 import { createAccounts, type AccountDeps } from "./account.js";
-import type { AccountTarget } from "./contract.js";
+import type { AccountTarget, Requester } from "./contract.js";
 import { SegmentStartError, type SegmentStart } from "./executor.js";
 import { jobExecutor, type JobExecutorDeps } from "./job-executor.js";
 
@@ -57,4 +57,29 @@ test("실행기에 잘못된 계정과 모델이 넘어와도 양쪽 모두 로�
     } as unknown as SegmentStart), e => e instanceof SegmentStartError && e.code === "start_failed" && !e.retry);
   }
   assert.equal(leases, 0);
+});
+
+test("개인용 리브의 질문과 새 대화 확인은 본인이 고른 구독으로만 실행한다", async () => {
+  for (const trigger of ["manual", "event"] as const) for (const provider of ["openai","anthropic"] as const) {
+    let owner = "ua", assigned = false;
+    const accounts = createAccounts({
+      surface: async (remote: boolean) => !remote,
+      runsOn: async () => ({provider: provider === "openai" ? "anthropic" : "openai",modelUnset:false,place:null}),
+      picker: { pick: async (q: {provider:string; asker:unknown; usable:(login:unknown)=>boolean}) => {
+        assert.deepEqual(q.asker,{kind:"person",memberId:"ua"});
+        assert.equal(q.provider,provider);
+        assert.equal(q.usable({kind:"login",id:"ua",provider}),true);
+        assert.equal(q.usable({kind:"login",id:"ub",provider}),false);
+        assert.equal(q.usable({kind:"key",id:"ua",provider}),false);
+        return {use:{account:{kind:"login",id:owner,provider},why:assigned?"assigned":"requester"}};
+      } },
+    } as unknown as AccountDeps);
+    const requester = { trigger, personalLiv: {member:"ua",channel:"CONE",provider} } as Requester;
+    const input = {agentKey:"liv",requester,builtin:false};
+    assert.deepEqual((await accounts.judge(input)).use,{kind:"member",memberId:"ua",provider});
+    owner = "ub";
+    assert.equal((await accounts.judge(input)).use,null);
+    owner = "ua"; assigned = true;
+    assert.equal((await accounts.judge(input)).use,null);
+  }
 });

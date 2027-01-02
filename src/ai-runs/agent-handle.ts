@@ -68,7 +68,9 @@ export async function askAgent(a: AgentAsk, d: AgentHandleDeps): Promise<AiRunRo
   const no = got.status === "refused" ? { status: STATUS[got.code], code: got.code as string, message: got.message }
     : got.status === "busy" ? { status: 409, code: "busy", message: `그 업무의 앞 실행(${got.runId})이 아직 끝나지 않았습니다. 끝난 뒤 다시 보내세요` } : { status: 500, code: "unknown", message: "에이전트에게 맡기지 못했습니다" };
   await d.store.finishAiRun(row.id, { status: "failed", result: null, error: no.message }).catch(() => null);
-  throw new HttpError(no.status, no.message, { body: { code: no.code, run_id: row.id } });
+  const accountIssue = got.status === "refused" && got.accountIssue;
+  throw new HttpError(no.status, no.message, { body: { code: no.code, run_id: row.id,
+    ...(accountIssue ? { accountIssue } : {}) } });
 }
 
 /** 손잡이를 실제 실행에 맞춘다 — 몇 번 불러도 같다(끝내기는 조건부 쓰기). 결과 형식이 어긋나면 앞 답과 까닭을 실어 한 번만 다시 맡긴다(cancelled — 취소하는 중이면 다시 맡기지 않고 취소로 닫는다). */

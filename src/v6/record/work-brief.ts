@@ -6,6 +6,7 @@ import { itemsPool } from "../../db/client.js";
 import { manualWake } from "../../agent-runtime/contract.js";
 import type { Audience, PolicyInput, Requester, RunSetup, ScheduleClaim, WorkBrief, WorkBriefInput, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
 import { workDelivery } from "../../agent-runtime/work-delivery.js";
+import { providerOf } from "../../ai-accounts/choose.js";
 import { workModelIssue } from "../../agent-runtime/work-settings.js";
 import type { TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { checkWorkNode, limitedWorkSettings, proposedWorkSettings, routineSettings } from "./work-limits.js";
@@ -56,6 +57,12 @@ export async function workSettings(agent: Row, duty: Routine | null | undefined,
   // 사건 번호 없이 등록값만 확인할 때는 지정한 예약도 포함한다. 수동 실행에서는 이 예약이 시작 원인이 아니다.
   const cause=eventId ? (manualWake(requester,eventId) ? "manual" : requester.trigger) : undefined;
   const work=await limitedWorkSettings(routineSettings(inherited,duty,condition,cause));
+  const liv = requester.personalLiv;
+  if (liv) {
+    work.setup = { ...work.setup, builtin: false, home: "fresh", node: null,
+      model: work.setup.model && providerOf(work.setup.model) === liv.provider ? work.setup.model : null };
+    Object.assign(work.scope, { tools: [], apps: [], skills: [], hooks: [], subagents: [], commands: [] });
+  }
   const delivery=duty ? workDelivery({id:String(agent.id),key:agentKey,sponsor:String(agent.sponsor_member ?? "")},
     duty.key,work.effective.values,requester,audience) : undefined;
   return {...work,delivery};
@@ -133,7 +140,7 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
     if (!revision) return { ok: false, code: "not_allowed", message: "예약한 업무나 요청자가 바뀌어 실행하지 않았습니다." };
     dutyRevision = revision;
   }
-  const fresh = r?.execution?.feedback === false || condition?.execution?.feedback === false ? { rows: [], hidden: 0 }
+  const fresh = i.request?.requester.personalLiv || r?.execution?.feedback === false || condition?.execution?.feedback === false ? { rows: [], hidden: 0 }
     : await freshFeedback(a, i.request ? answerReader(i.request.requester, i.request.audience, i.agentKey) : null, i.viewer);
   const fb = feedbackSection(fresh.rows, BRIEF_MAX - task.length);
   return { ok: true, ...(dutyRevision ? { dutyRevision } : {}), ...(target ? { target } : {}),

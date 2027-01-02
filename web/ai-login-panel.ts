@@ -65,19 +65,43 @@ export function confirmSharedLogin(a: AiLoginAccount): boolean {
  *  사람이 예측하지 못했다 → 복사는 이름 붙은 버튼이 맡고, 코드를 눌러도 여전히 복사된다(익숙해진 사람용).
  *  [나] 창 [AI 계정 연결](me-ai.ts)의 자동 작업용 카드도 이 한 벌을 쓴다.
  */
-export function aiLoginCodeRow(): { row: HTMLElement; set(c: string): void } {
+export function aiLoginCodeRow(manual?: () => void): { row: HTMLElement; set(c: string): void; copy(): Promise<boolean> } {
   const code = el('button', { type: 'button', class: 'aiacct-code', title: '눌러서 복사' });
   const btn = el('button', { type: 'button', class: 'btn btn-sm aiacct-copy', text: '복사' }) as HTMLButtonElement;
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const copy = () => {
-    void navigator.clipboard?.writeText(code.textContent || '').then(() => {
-      btn.textContent = '복사됨 ✓'; clearTimeout(t); t = setTimeout(() => { btn.textContent = '복사'; }, 1800);
-      toast('코드를 복사했습니다. 브라우저에 붙여넣으세요.');
-    }, () => toast('코드를 복사하지 못했습니다. 브라우저에 직접 입력하세요.', true));
-  };
-  code.onclick = copy; btn.onclick = copy;
   const row = el('div', { class: 'aiacct-coderow', hidden: true }, code, btn);
-  return { row, set: (c) => { code.textContent = c; row.hidden = false; } };
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const copy = async () => {
+    const value = code.textContent;
+    if (!value || row.hidden || !code.isConnected) return false;
+    const current = () => !row.hidden && code.isConnected && code.textContent === value;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      if (!current()) return false;
+      if (manual) manual();
+      else toast('코드를 복사할 수 없어요. 로그인 화면에 직접 입력해 주세요.', true);
+      return false;
+    }
+    if (!current()) return false;
+    btn.textContent = '복사됨 ✓'; clearTimeout(t); t = setTimeout(() => { btn.textContent = '복사'; }, 1800);
+    toast('코드를 복사했습니다. 브라우저에 붙여넣으세요.');
+    return true;
+  };
+  code.onclick = btn.onclick = () => { void copy(); };
+  return { row, copy, set: (c) => {
+    if (code.textContent !== c) {
+      code.textContent = c;
+      btn.textContent = '복사';
+      clearManualValue(row);
+      row.replaceChildren(code, btn);
+    }
+    row.hidden = false;
+  } };
+}
+
+// 칸이 교체된 뒤에도 앞의 요소를 참조하는 곳에 이전 번호가 남지 않게 한다.
+function clearManualValue(root: ParentNode) {
+  root.querySelectorAll<HTMLInputElement>('.aiacct-manual-value').forEach(field => { field.value = ''; });
 }
 
 export interface AiLoginPanel {
@@ -234,7 +258,7 @@ const CHECK_LATE_MS = 25_000;
  *  opts.then(#6324 원준 2026-12-20 «왜 일을 여러번하게하는거야») — 로그인을 마치면 묻는다: 서버가 더 필요하다고 하면 **이 칸에서** 둘째 걸음을 잇는다
  *   (이 PC 로그인 뒤 서버 로그인 · 로그인 뒤 자료 정리 승인). 나중에 다른 창이 «한 번 더 로그인» 을 묻지 않게. peek — 시작할 때 미리 물어 «두 번» 을 알린다.
  */
-export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean; central?: boolean; onCentral?: () => void; onDone?: () => void; then?: (o: { pc: boolean; peek?: boolean }) => Promise<AiLoginNext> } = {}): AiLoginPanel {
+export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; copyDeviceCode?: boolean; headless?: boolean; central?: boolean; onCentral?: () => void; onDone?: () => void; then?: (o: { pc: boolean; peek?: boolean }) => Promise<AiLoginNext> } = {}): AiLoginPanel {
   const panel = el('div', { class: 'aiacct-login' + (opts.guide ? ' ob-guide' : ''), hidden: true });
   let handle: InlineLoginHandle | null = null;
   //  (#6324) 둘째 걸음 — 어느 것을 잇는 중인가(null = 아직 첫 로그인) · 그동안 칸을 붙들어 둔다 · 서버 로그인으로 잇는 중이면 이 PC · 앱 길을 타지 않는다.
@@ -337,6 +361,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   //  (#6324) 첫 로그인을 마쳤다 — opts.then 이 있으면 둘째 걸음을 물어 이 칸에서 잇는다. 묻는 동안 칸을 붙들고(줄이 «연결됨» 이 돼도 걷지 않게) 마친 줄을 보인다.
   //   목록은 첫 로그인이 끝난 그때 새로 읽는다(카드가 «연결됨» 이 된다) — 둘째 걸음을 잇는 동안 칸은 holding 이 붙든다.
   const finish = (text: string) => {
+    if (opts.copyDeviceCode) clearManualValue(panel);
     try { opts.onDone?.(); } catch (_) { /* 비치명 */ }
     if (!opts.then || chained === 'seat') { end(text); return; }
     setTimeout(() => void reload(), 800);
@@ -376,8 +401,27 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   //   반면 터미널 경로는 **세션 컨테이너**를 만들고 그쪽엔 하네스가 있다. 그러니 사람을 막다른 곳에
   //   세우지 말고 되는 길로 옮긴다. (근본 수정은 카드도 세션 경계에서 돌리는 것 — 별건.)
   let uncheck = (): void => {};   // (#6911) 확인하던 코드 칸을 되돌린다 — 번호 안내가 세운다
+  const clearFailedCode = () => {
+    if (opts.copyDeviceCode) (panel as HTMLElement).querySelectorAll<HTMLAnchorElement>('a.ob-gs-open').forEach(open => {
+      panel.dataset.deviceFailed = 'true';
+      open.hidden = true;
+      open.removeAttribute('href');
+    });
+    // 서버가 이번 시도를 실패로 확정한 경우만 번호를 지운다. 상태 조회 지연은 그대로 기다린다.
+    (panel as HTMLElement).querySelectorAll<HTMLElement>('.aiacct-coderow').forEach(row => {
+      row.hidden = true;
+      const code = row.querySelector('.aiacct-code');
+      if (code) code.textContent = '';
+      const manual = row.querySelector<HTMLInputElement>('.aiacct-manual-value');
+      if (manual) { clearManualValue(row); row.replaceChildren(); }
+    });
+  };
   const cardFailed = (m: string) => {
     uncheck();
+    clearFailedCode();
+    if (/device/i.test(m) && /timeout|timed out|expir/i.test(m)) {
+      m = '기기 코드의 유효 시간이 지났어요. [다시 시도]를 눌러 새 코드를 받으세요.';
+    }
     if (/없음|not found|127/.test(String(m)) && !fellBack) {
       fellBack = true; handle?.stop();
       note('');
@@ -411,8 +455,57 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       return li;
     };
     const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중…' });
-    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', glyph: '브라우저 열기 ↗', hidden: true });
-    const code = aiLoginCodeRow();
+    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', glyph: '브라우저 열기 ↗', hidden: true }) as HTMLAnchorElement;
+    // 복사에 실패한 채로 다른 창을 열면 사용자가 이전 창을 찾아 돌아와야 한다.
+    // 개인용 웹에서만 복사 성공을 기다리고 실패하면 현재 화면에서 직접 복사하도록 한다.
+    delete panel.dataset.deviceFailed;
+    const activeDevice = opts.copyDeviceCode && a.key === 'codex' && shape === 'code';
+    const deviceAddress = () => /^https:\/\/(auth\.openai\.com|chatgpt\.com)\/codex\/device\/?$/.test(open.getAttribute('href') ?? '');
+    let copying = false, copied = false;
+    const showManual = () => {
+      const value = code.row.querySelector('.aiacct-code')?.textContent;
+      if (!value || !deviceAddress() || !panel.contains(code.row) || code.row.hidden) return;
+      const tip = el('p', { class: 'aiacct-manual-tip', role: 'status',
+        text: '자동 복사가 차단됐어요. 아래 코드를 직접 복사한 다음 ChatGPT를 열어 붙여넣으세요.' });
+      const field = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false',
+        class: 'aiacct-code aiacct-manual-value', 'aria-label': '직접 복사할 코드' }) as HTMLInputElement;
+      field.readOnly = true;
+      field.value = value;
+      field.onclick = () => field.select();
+      code.row.replaceChildren(tip, field);
+      refreshDeviceLink();
+      field.focus();
+      field.select();
+    };
+    const code = aiLoginCodeRow(activeDevice ? showManual : undefined);
+    const manual = () => !!code.row.querySelector('.aiacct-manual-value');
+    const refreshDeviceLink = () => {
+      if (!activeDevice) return;
+      open.hidden = code.row.hidden || !deviceAddress();
+      wait.hidden = !open.hidden;
+      wait.textContent = open.hasAttribute('href') && !deviceAddress()
+        ? '로그인 주소를 확인할 수 없어요. 새 코드를 받아 주세요.' : 'ChatGPT 로그인 코드를 받고 있어요.';
+      open.textContent = manual() ? '직접 복사했어요. ChatGPT 열기' : copied ? 'ChatGPT 다시 열기' : '코드 복사하고 ChatGPT 열기';
+      open.setAttribute('rel', 'noreferrer noopener');
+    };
+    if (activeDevice) open.addEventListener('click', async ev => {
+      if (ev.defaultPrevented) return;
+      if (!deviceAddress() || code.row.hidden || open.hidden || !panel.contains(open)) {
+        ev.preventDefault();
+        return;
+      }
+      if (manual() || copied) return;
+      ev.preventDefault();
+      if (!ev.isTrusted || copying) return;
+      copying = true;
+      try {
+        if (!await code.copy() || !panel.contains(open) || open.hidden || code.row.hidden || !deviceAddress()) return;
+        // 브라우저가 비동기 처리 뒤의 새 창을 막아도, 다음 클릭은 복사 없이 바로 연다.
+        copied = true;
+        refreshDeviceLink();
+        open.click();
+      } finally { copying = false; }
+    });
     const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '복사한 코드를 여기에 붙여넣으세요', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
     const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '확인' }) as HTMLButtonElement;
     const pasteRow = el('div', { class: 'ob-gs-paste' }, inp, put);
@@ -442,7 +535,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const showPaste = () => { if (pasteShown) return; pasteShown = true; step(AI_GUIDE_STEPS.paste[2]!, pasteRow); };
 
     step(steps[0]!, el('div', { class: 'ob-gs-row' }, wait, open));
-    step(steps[1]!, code.row);   // 코드는 서버가 보낼 때만 보인다(codex · grok)
+    // ChatGPT에서 먼저 만료됐다고 해도 라이블리의 확인이 끝날 때까지 기다리지 않는다.
+    // 새 번호는 본인이 눌렀을 때만 요청한다. 앞의 로그인과 함께 이 단추도 즉시 걷는다.
+    const renew = activeDevice ? el('button', { type: 'button', class: 'ob-linkbtn aiacct-renew', text: '새 코드 받기',
+      onclick: () => { if (code.row.hidden || !panel.contains(code.row)) return; handle?.stop(); run(true); } }) : null;
+    step(steps[1]!, code.row, renew);   // 코드는 서버가 보낼 때만 보인다(codex · grok)
     if (shape === 'paste') { pasteShown = true; step(steps[2]!, pasteRow); }
     else if (steps[2]) step(steps[2]);
     noteEl = el('span', { class: 'aiacct-note' }); waitEl = wait;
@@ -453,8 +550,12 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         noteEl,
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', glyph: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
-      url: (u: string) => { note(''); open.setAttribute('href', u); open.hidden = false; wait.hidden = true; },
-      code: (c: string) => code.set(c),
+      url: (u: string) => { note(''); open.setAttribute('href', u); open.hidden = false; wait.hidden = true; refreshDeviceLink(); },
+      code: (c: string) => {
+        if (code.row.querySelector('.aiacct-code')?.textContent !== c) copied = false;
+        code.set(c);
+        refreshDeviceLink();
+      },
       needsPaste: () => { showPaste(); setTimeout(() => inp.focus(), 100); },
       done: () => finish('✓ 연결됐습니다'),
       failed: cardFailed,
@@ -715,6 +816,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   };
 
   const run = (restart?: boolean) => {
+    if (opts.copyDeviceCode) clearManualValue(panel);
     panel.hidden = false;
     //  (#6324) 잇는 칸은 시작부터 붙든다(armed 머리말). 목록이 먼저 끝을 보면 settle 로 마친다.
     arm();

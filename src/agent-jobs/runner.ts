@@ -92,7 +92,13 @@ export const BOOT_SOURCE = [
  *  · 셸이 열려도 설정으로 모델 요청의 주소를 바꾸지는 못했다(같은 실측 — 작업 폴더의 .codex/config.toml 을 미리 둔 것, 도는 중에 설정 폴더의 config.toml 을 바꾼 것 둘 다). 셸은 설정 폴더의
  *    로그인 파일을 읽을 수 있다 — 그래서 갱신 자격은 싣지 않고 곧 끝나는 접근 토큰만 둔다(job-bridge.ts codexScheduleEnv).
  */
-export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
+export function codexScheduleArgv(model: string | null, effort: Effort | null, textOnly = false): string[] {
+  // 개인용 리브의 단발 답변은 입력으로 받은 자료만 쓴다. 작업 폴더, 연결 앱, 네트워크 검색을 열지 않는다.
+  if (textOnly) return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
+    "--sandbox", "read-only", "--ignore-rules", "-c", 'web_search="disabled"',
+    ...["shell_tool", "unified_exec", "apps", "plugins", "hooks", "image_generation", "multi_agent"]
+      .flatMap(key => ["-c", "features." + key + "=false"]),
+    "--model", model ?? "gpt-sol", ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
   return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-sol",
     ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
 }
@@ -100,6 +106,7 @@ export function codexScheduleArgv(model: string | null, effort: Effort | null): 
 /** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
 export interface RunnerJob {
   codex?: boolean;
+  textOnly?: boolean;
   id: number;
   /** 콜백 비밀(Bearer) — 판 메모리에만 있다. */
   secret: string;
@@ -298,16 +305,22 @@ if (cfgDir && Array.isArray(J.files)) for (const f of J.files) if (f && safeRel(
 let setupError = "";
 if (J.codex) {
   try {
-    const servers = J.mcp.mcpServers, live = servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
-    if (!cfgDir || !auth || !live.headers.Authorization) throw Error();
+    const servers = J.mcp && J.mcp.mcpServers, live = servers && servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
+    if (!cfgDir || !auth) throw Error();
+    if (J.textOnly) {
+      if (J.computer || J.mcp || J.files?.length || !argv.includes("read-only") || !argv.includes("features.shell_tool=false")) throw Error();
+    } else if (!live?.headers?.Authorization) throw Error();
     const q = JSON.stringify;
     const config = ['cli_auth_credentials_store = "file"', 'forced_login_method = "chatgpt"',
       'developer_instructions = ' + q(J.system || ""),
       //  계정 주인이 ChatGPT 에 연결한 앱을 끈다 — 계정은 빌려도 그 사람의 앱(지메일 · 노션 …)은 이 실행에 보이지 않는다(#6745). 에이전트의 도구는 라이블리가 준 것뿐이다.
-      '[features]', 'apps = false', 'plugins = false', '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
-      '[mcp_servers.lively.http_headers]', 'Authorization = ' + q(live.headers.Authorization)];
-    if (live.headers["x-lively-workspace"]) config.push('"x-lively-workspace" = ' + q(live.headers["x-lively-workspace"]));
-    if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
+      '[features]', 'apps = false', 'plugins = false'];
+    if (!J.textOnly) {
+      config.push('[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
+        '[mcp_servers.lively.http_headers]', 'Authorization = ' + q(live.headers.Authorization));
+      if (live.headers["x-lively-workspace"]) config.push('"x-lively-workspace" = ' + q(live.headers["x-lively-workspace"]));
+      if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
+    }
     lay(cfgDir, {path:"config.toml", text:config.join("\n") + "\n"}, 0o600);
     lay(cfgDir, {path:"auth.json", text:auth}, 0o600);
   } catch (_) { setupError = "코덱스의 실행 계정과 도구를 준비하지 못했습니다"; }

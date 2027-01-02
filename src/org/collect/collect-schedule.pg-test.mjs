@@ -501,6 +501,36 @@ try {
       wl.sched?.fails == null && wl.sched?.lease == null && new Date(wl.next_at).getTime() <= Date.now() + 1000
         && late.per_unit?.[0]?.next == null,
       JSON.stringify({ next: wl.next_at, sched: wl.sched, per: late.per_unit?.[0] }));
+
+    // 개인용만 직전 실행을 시작한 시각으로 다음 차례를 잡아야 한다. 실제 저장 경로를 지나기로 한다.
+    const scheduled = [33, 34, 35];
+    const [personal, ordinary, byModel] = await Promise.all(scheduled.map(n => makeUnit(CH(n), A, {
+      set: "interval_auto=false, interval_sec=300",
+    })));
+    const intervalUnit = (x) => ({
+      id: x.id, app: "slack", instance: TEAM, ref: x.ref, kind: "channel", connector: "Slack", since, until: null,
+      ...(x === ordinary ? {} : { noLinks: true }),
+    });
+    for (const group of [[personal, ordinary], [byModel]]) {
+      const read = await ingestRun({
+        member: A, now: NOW + 10_000, direct: group[0] !== byModel,
+        plan: { mode: "collect", planned_at: PLANNED, units: group.map(intervalUnit) },
+        files: group.map(x => chFile(x.ref, [])),
+      });
+      for (const x of group) {
+        const next = read.per_unit?.find(p => p.id === x.id)?.next;
+        const row = await unitBy(x.ref);
+        const expected = NOW + (x === personal ? 295_000 : 310_000);
+        chk("R11e 10초 뒤 저장해도 개인용 슬랙의 직접 수집만 시작 후 5분에 맞춘다 " + x.ref,
+          next?.why === "interval" && row.interval_sec === 300 && new Date(row.next_at).getTime() === expected,
+          JSON.stringify({ next, expected, state: read.state, error: read.error }));
+      }
+    }
+    const early = await store.dueAssignments(NOW + 240_000);
+    const due = await store.dueAssignments(NOW + 300_000);
+    chk("R11f 5분 차례에는 개인용 슬랙 직접 수집만 다시 가져올 수 있다",
+      !early.some(d => d.unit_id === personal.id) && due.some(d => d.unit_id === personal.id)
+        && !due.some(d => d.unit_id === ordinary.id || d.unit_id === byModel.id));
   }
   // ── R12 수집 실행 띄우기 — 같은 사람을 동시에 두 번 부르면 하나만 지나간다 ──
   {

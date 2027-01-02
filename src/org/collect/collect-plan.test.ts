@@ -367,6 +367,20 @@ t("H16b 첫 응답이 출력 상한을 넘으면 읽은 위치는 유지하고 �
   const stuck = harvestUnits([], [small], { failed: [failed("slack_read_channel", { ...slackInput, latest: small.until })] }).byUnit.get(small.id)!;
   assert.deepEqual([stuck.advanced, stuck.stuck, stuck.nextCursor], [false, true, { ts: SINCE, span: MIN_WINDOW_SEC }]);
 });
+t("개인용에서 처음 고른 채널은 오늘 글까지 읽고 팀 수집, 사용자 기간, 재시도 범위는 유지한다", () => {
+  const room: AssignedLike = { id: 1, app:"slack", instance:"", ref:"C000123456", kind:"private_channel",
+    read_at:null, cursor:null, last_item_at:null, from_collector:false };
+  const plan = (u: AssignedLike, personalSlack: boolean) => pickUnitsForRun([u], {now: NOW, personalSlack})[0];
+  const first = plan(room, true), normal = plan(room, false);
+  assert.ok(normal.until && Number(normal.until) < NOW / 1000);
+  assert.equal(first.since,normal.since);
+  assert.equal(first.until,null);
+  for (const more of [{first_days:30},{read_at:new Date(NOW-10000).toISOString()},
+    {cursor:{ts:normal.since,span:86400}},{cursor:{ts:normal.since}},{from_collector:true},{app:"gmail",ref:"a@example.test"}]) {
+    const u = {...room,...more};
+    assert.deepEqual(plan(u,true),plan(u,false));
+  }
+});
 t("K1 한 판에 실을 단위 — 아는 앱·모양 맞는 ref·정한 앱만 · 오래 안 읽은 것부터(처음 읽는 단위가 맨 앞, 같으면 id) · 상한 · 커넥터 이름은 앱 키에서", () => {
   const A = (id: number, o: Partial<AssignedLike> = {}): AssignedLike => ({ id, app: "slack", instance: "T0", ref: `C0AAAAAA${String(id).padStart(2, "0")}`, kind: "channel",
     read_at: null, cursor: null, last_item_at: null, from_collector: false, ...o });

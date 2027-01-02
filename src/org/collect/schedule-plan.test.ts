@@ -116,6 +116,34 @@ test("N4b 못 다 읽음 + 줄일 구간이 없다(노션) → 물러서기 — 
     { nextSec: NOW + RETRY_BASE_SEC, fails: 1, why: "retry" });
   assert.equal(nextCheck({ nowSec: NOW, intervalSec: D, outcome: "incomplete" }).why, "retry", "줄였다는 표시가 없으면 줄이지 않은 것");
 });
+test("개인용 슬랙을 다 읽는 데 걸린 시간 때문에 다음 5분 확인을 건너뛰지 않는다", () => {
+  const run = {nowSec: NOW + 10, intervalSec: 300, outcome: "complete" as const};
+  const done = nextCheck({ ...run, personalStartSec: NOW });
+  assert.ok(done.nextSec >= NOW + 290 && done.nextSec <= NOW + 295);
+  assert.equal(done.why, "interval");
+  assert.equal(nextCheck(run).nextSec, NOW + 310, "다른 경로의 주기는 유지한다");
+  for (const value of [0, NaN, NOW + 11, NOW - 3600]) {
+    assert.deepEqual(nextCheck({ ...run, personalStartSec:value }), nextCheck(run));
+  }
+  for (const other of [
+    { ...run, intervalSec: 700 }, { ...run, behind: true },
+    { ...run, outcome: "incomplete" as const, shrunk: true }, { ...run, outcome: "blocked" as const, fails:2 },
+  ]) {
+    assert.deepEqual(nextCheck({ ...other, personalStartSec:NOW }), nextCheck(other));
+  }
+  const slow = nextCheck({ ...run, personalStartSec: NOW - 257 });
+  assert.ok(slow.nextSec >= run.nowSec + 60);
+  const extra = { ...run, personalStartSec: NOW };
+  assert.equal(nextCheck({...extra,previousCheckSec:NOW+128}).nextSec, NOW+128, "질문 직후에도 기존 차례를 유지한다");
+  assert.equal(nextCheck({...extra,previousCheckSec:NOW+15}).nextSec, NOW+70);
+  assert.deepEqual(nextCheck({...extra,previousCheckSec:NOW-5}),done);
+  assert.deepEqual(nextCheck({...extra,previousCheckSec:NOW+800}),done);
+  for (const outcome of ["blocked","incomplete"] as const) {
+    const failed = {...extra, outcome};
+    assert.deepEqual(nextCheck({...failed,previousCheckSec:NOW+125}), nextCheck(failed));
+  }
+});
+
 test("N5 못 다 읽음 + 줄였지만 더 못 줄임(stuck) → 물러서기 · 실패 수 + 1", () => {
   assert.deepEqual(nextCheck({ nowSec: NOW, intervalSec: H, outcome: "incomplete", shrunk: true, stuck: true, fails: 1 }),
     { nextSec: NOW + 2 * RETRY_BASE_SEC, fails: 2, why: "retry" });

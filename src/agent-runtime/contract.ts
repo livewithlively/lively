@@ -78,6 +78,8 @@ export interface Requester {
   outside?: boolean;
   /** 서버가 수신한 사건·업무 요청의 번호. 실행·재개 직전의 구독과 동의를 다시 본다. */
   signalId?: string;
+  /** 전용 슬랙의 연결과 소유자를 서버가 확인한 뒤에만 설정한다. 계정 선택을 좁히고 도구를 끈다. */
+  personalLiv?: { member: string; channel: string; scopeId?: string | null; provider: "anthropic" | "openai" };
 }
 
 /**
@@ -160,7 +162,7 @@ export type ReceiveResult =
   | { status: "duplicate"; conversationId: string | null; runId: string | null }
   /** 끝난 실행 · 지난 버튼 · 이미 답한 항목. 화면을 «지난 항목» 으로 바꾸면 된다. */
   | { status: "stale"; conversationId: string; runId: string | null; message: string }
-  | { status: "refused"; code: RefusalCode; message: string };
+  | { status: "refused"; code: RefusalCode; message: string; accountIssue?: AvailabilityCode };
 
 // ── 대화의 말이 아닌 일 ──────────────────────────────────────────────────────────────────────
 
@@ -668,6 +670,21 @@ export function workError(r: unknown): string | null {
   if (!WORK_TRIGGERS.has(String(q.trigger))) return "requester.trigger 를 모릅니다";
   const who = actorError(q.actor);
   if (who) return who;
+  if (q.personalLiv !== undefined) {
+    const p = q.personalLiv, a = q.actor as ActorRef;
+    const dest = isObj(r.handed) && isObj(r.handed.audience) ? r.handed.audience : null;
+    if (!isObj(p) || typeof p.member !== "string" || !p.member || typeof p.channel !== "string" ||
+        (p.scopeId != null && (typeof p.scopeId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.scopeId))) ||
+        !/^[CG][A-Z0-9]+$/.test(p.channel) || (p.provider !== "anthropic" && p.provider !== "openai") ||
+        r.routine !== null || r.reply !== null || r.scheduleClaim || q.signalId || q.asker || q.outside ||
+        !dest || dest.scope !== "person" || dest.hasExternal !== true || dest.memberId !== p.member ||
+        dest.placeKey !== "slack:channel:" + p.channel ||
+        !(q.trigger === "manual" && a.system === "slack" && a.kind === "person" &&
+            a.standing === "member" && a.assurance === "matched" && a.memberId === p.member && !q.createdBy ||
+          q.trigger === "event" && a.system === "lively" && a.kind === "automation" &&
+            a.externalId === "agent:" + r.agentKey && a.memberId === null && q.createdBy === p.member))
+      return "개인용 리브의 요청자와 수신자를 확인할 수 없습니다.";
+  }
   if (q.trigger === "manual" && (q.actor as { kind?: unknown }).kind !== "person") return "깨우기는 사람이 합니다";
   if ((q.trigger === "app_call") !== (typeof q.appId === "string" && q.appId !== "")) return "requester.appId 는 앱의 부탁에만, 그때는 반드시 채웁니다";
   if (r.handed != null) {

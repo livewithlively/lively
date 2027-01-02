@@ -156,7 +156,7 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
       const listing = apps.get(app)!;
       if (!listing.code) {
         try {
-          await readListing(gate, provider, app, mailbox);
+          await readListing(gate, provider, app, mailbox, plan.channelsOnly);
         } catch (e) {
           if (!(e instanceof AppStop)) throw e;
           onAppStop(app, e);

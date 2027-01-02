@@ -80,7 +80,7 @@ async function play(provider: CollectProvider, script: Script, body: { plan: Col
   const read = (): Capture[] => (provider === "chatgpt" ? readChatgptCaptures(files) : files.map((f) => readCapture(f)!));
   let stop: string | null = null;
   try {
-    if (body.plan.mode === "listing") await readListing(gate, provider, body.plan.app!, body.mailbox ?? null);
+    if (body.plan.mode === "listing") await readListing(gate, provider, body.plan.app!, body.mailbox ?? null, body.plan.channelsOnly);
     else await readUnits(gate, provider, body.plan, { mailbox: body.mailbox ?? null, skip: (a) => !!appCodes[a], onAppStop: (a, e) => { appCodes[a] = e.code; } });
   } catch (e) {
     if (e instanceof AppStop) appCodes[String(body.plan.app)] = e.code;
@@ -159,6 +159,156 @@ await t("A1 슬랙 단위 — 지시와 같은 도구 · 인자 · 차례 · 옛
   assert.deepEqual(h.items.map((i) => i.provenance.external_id).sort(), [OLD, P1, P2, R1, "1787194200.111111", "1787194300.000001"].map((x) => `${CH}:${x}`).sort());
   assert.deepEqual([r.stats.calls, r.stats.failed, r.h!.stray], [7, 0, 0]);
 });
+await t("A1a 제안의 옛 글과 해당 답글은 새 글이나 검색 결과가 없어도 원래 스레드에서 다시 확인한다", async () => {
+  const original = { ...SLACK, noLinks: true as const, until: null,
+    originals: [{thread:OLD,ts:OLD},{thread:OLD,ts:R1}] };
+  const plan = collect([original]);
+  for (const provider of ["chatgpt","claude"] as const) {
+    const r = await play(provider, {
+      slack_read_channel: () => channelPage(CH, []),
+      slack_search_public: () => searchPage(CH, []),
+      slack_read_thread: () => threadPage(OLD,[R1]),
+    },{plan});
+    const requests=r.calls.filter(([tool])=>tool==="slack_read_thread");
+    assert.deepEqual(requests,[["slack_read_thread",{channel_id:CH,message_ts:OLD,limit:200}]]);
+    const h=r.unit(1);
+    assert.equal(h.originalsConfirmed,true);
+    assert.equal(h.complete,true);
+    assert.equal(h.items.find(i=>i.provenance.external_id===CH+":"+OLD)?.container_name,"general");
+    const normal = await play(provider, {
+      slack_read_channel: () => channelPage(CH, []), slack_search_public: () => searchPage(CH, []),
+    },{plan:collect([{...SLACK,until:null,noLinks:true}])});
+    assert.deepEqual(h.nextCursor,normal.unit(1).nextCursor);
+    assert.equal(normal.unit(1).originalsConfirmed,undefined);
+  }
+});
+
+await t("A1b 잘못된 스레드와 삭제된 답글은 근거가 될 수 없고 일반 채널 확인 시각은 유지한다",async () => {
+  const u = { ...SLACK,noLinks:true as const,until:null,originals:[{thread:OLD,ts:R1}] };
+  for (const reply of [threadPage(OLD,[]),threadPage(P1,[R1]),threadPage(OLD,[R1],"more"),{__err:"thread_not_found"}]) {
+    const r=await play("chatgpt",{
+      slack_read_channel:()=>channelPage(CH,[]),slack_search_public:()=>searchPage(CH,[]),
+      slack_read_thread:()=>reply,
+    },{plan:collect([u])});
+    assert.equal(r.unit(1).originalsConfirmed,false);
+    assert.equal(r.unit(1).complete,true);
+  }
+});
+
+await t("A1c 원문 조회가 앞선 채널의 내용보다 새로우면 마지막 원문을 쓴다", async () => {
+  const plan=collect([{...SLACK,until:null,noLinks:true,originals:[{thread:P1,ts:P1}]}]);
+  const r=await play("chatgpt",{
+    slack_read_channel:()=>channelPage(CH,[[P1,"수정 전",1]]),
+    slack_search_public:()=>searchPage(CH,[]),
+    slack_read_thread:()=>{
+      const reply=threadPage(P1,[]);
+      return {...reply,messages:reply.messages.replace("부모","수정 후")};
+    },
+  },{plan});
+  const h=r.unit(1);
+  assert.equal(h.originalsConfirmed,true);
+  assert.equal(h.items.length,1);
+  assert.equal(h.items[0].body,"수정 후");
+  assert.equal(r.calls.filter(([tool])=>tool==="slack_read_thread").length,1);
+});
+
+await t("A1d 제안 원문이 서로 달라지거나 쪽이 잘리거나 모양을 확인할 수 없으면 일부만 덮어쓰지 않는다", async () => {
+  const plan=collect([{...SLACK,until:null,noLinks:true,originals:[{thread:OLD,ts:OLD}]}]);
+  const repeat=threadPage(OLD,[]);
+  for(const page of [
+    {...repeat,messages:repeat.messages.replace("부모","변경됨")},
+    {...repeat,messages:"Unrecognized page"},
+    threadPage(OLD,[],"next"),
+    {...repeat,messages:repeat.messages+"\n--- Reply 1 of 1 ---\n알 수 없는 답글"},
+    threadPage(P1,[]),
+  ]) {
+    const r=await play("chatgpt",{
+      slack_read_channel:()=>channelPage(CH,[[P2,"새 글"]]),slack_search_public:()=>searchPage(CH,[]),
+      slack_read_thread:a=>a.cursor?page:threadPage(OLD,[],"next"),
+    },{plan});
+    const h=r.unit(1);
+    assert.equal(h.originalsConfirmed,false);
+    assert.equal(h.complete,true);
+    assert.deepEqual(h.items.map(it=>it.body),["새 글"]);
+  }
+});
+
+await t("A1e 정기 수집에서 스레드 20개를 읽을 때 추가 원문 확인이 마지막 한 개를 밀어내지 않는다",async()=>{
+  const ids=Array.from({length:THREADS_PER_UNIT},(_,i)=>tsAt(100+i));
+  const script:Script={
+    slack_read_channel:()=>channelPage(CH,ids.map(ts=>[ts,"새 글",1])),
+    slack_search_public:()=>searchPage(CH,[]),
+    slack_read_thread:a=>threadPage(String(a.message_ts),[]),
+  };
+  const plain={...SLACK,until:null,noLinks:true as const};
+  const ordinary=await play("chatgpt",script,{plan:collect([plain])});
+  const r=await play("chatgpt",script,{plan:collect([{...plain,originals:[{thread:OLD,ts:OLD}]}])});
+  const h=r.unit(1);
+  assert.equal(h.originalsConfirmed,true);
+  assert.equal(h.complete,true);
+  assert.deepEqual(h.nextCursor,ordinary.unit(1).nextCursor);
+  assert.equal(r.calls.filter(([tool])=>tool==="slack_read_thread").length,THREADS_PER_UNIT+1);
+});
+
+await t("A1f 표시한 답글 수와 각 쪽에서 확인한 답글을 대조하고 설명만 있는 쪽은 저장하지 않는다",async()=>{
+  const plan=collect([{...SLACK,until:null,noLinks:true,originals:[{thread:OLD,ts:OLD}]}]);
+  const page=threadPage(OLD,[R1]);
+  const prefix=page.messages.split("--- Reply ")[0].replace("(n)","(2 total)");
+  const first=prefix+page.messages.slice(page.messages.indexOf("--- Reply ")).replace("1 of 1","1 of 2");
+  const last="--- Reply 2 of 2 ---\nFrom: Lee (U0CCCCCCC3)\nTime: y\nMessage TS: "+P1+"\n둘째";
+  const read=(messages:string,second?:string)=>play("chatgpt",{
+    slack_read_channel:()=>channelPage(CH,[]),slack_search_public:()=>searchPage(CH,[]),
+    slack_read_thread:a=>a.cursor?{...page,messages:second!}:
+      {messages,pagination_info:second?MORE("last"):END},
+  },{plan});
+  for (const [a,b] of [[first],[prefix+"Unreadable reply"],[first,last.replace(P1,R1)],
+    [prefix+"Unreadable reply\n"+first.slice(prefix.length),last],[first,last.replace("2 of 2","2 of 3")],
+    [first,last.replace("2 of 2","1 of 2")],[first.replace("2 total","1 total"),last]]) {
+    const h=(await read(a,b)).unit(1);
+    assert.equal(h.originalsConfirmed,false);
+    assert.deepEqual(h.items,[]);
+    assert.equal(h.complete,true);
+  }
+  assert.equal((await read(first,"Channel: "+CH+"\n"+last)).unit(1).originalsConfirmed,true);
+  assert.equal((await read(first,"Channel: C0WRONG000\n"+last)).unit(1).originalsConfirmed,false);
+  assert.equal((await read("Channel: C0WRONG000\n"+first,last)).unit(1).originalsConfirmed,false);
+  const ok=(await read(first,last)).unit(1);
+  assert.equal(ok.originalsConfirmed,true);
+  assert.equal(ok.items[0].body,"부모");
+});
+
+await t("A1g 답글 없는 두 원문도 정기 수집과 제안 단추를 눌러 다시 읽을 때 본문이 같다", async () => {
+  const posts: Array<[string, string]> = [
+    [P1, "> 교육 확정은 목요일 오전 11시\n> *다음을 사용하여 보냄* <@U0AAAAAAA2>"],
+    [P2, "> 예약한 안내는 수요일 오후 3시"],
+  ];
+  const plan = (again: boolean) => collect([{ ...SLACK, until: null, noLinks: true,
+    ...(again ? { originals: posts.map(([ts]) => ({ thread: ts, ts })) } : {}) }]);
+  for (const provider of ["chatgpt", "claude"] as const) {
+    const read = (again: boolean, edit = false) => play(provider, {
+      slack_read_channel: () => channelPage(CH, again ? [] : posts),
+      slack_search_public: () => searchPage(CH, []),
+      slack_read_thread: a => {
+        const [ts, body] = posts.find(([id]) => a.message_ts === id)!;
+        const text = edit && ts === P1 ? body.replace("11시", "10시") : body;
+        return { messages: ["Channel: #general (" + CH + ")", "", "=== THREAD PARENT MESSAGE ===",
+          "From: Kim <kim@example.com> (U0AAAAAAA1)", "Time: x", "Message TS: " + ts, text,
+          "", "No thread messsages", ""].join("\n"), pagination_info: "There are no more messages in this thread.\n" };
+      },
+    }, { plan: plan(again) });
+    const before = (await read(false)).unit(1);
+    const after = (await read(true)).unit(1);
+    assert.equal(after.originalsConfirmed, true);
+    const compare = (items: typeof before.items) => items.map(i =>
+      [i.provenance.external_id, i.container_name, i.body, i.actor?.external_id]).sort();
+    assert.equal(before.items.length, 2);
+    assert.deepEqual(compare(after.items), compare(before.items));
+    const changed = (await read(true, true)).unit(1);
+    assert.equal(changed.originalsConfirmed, true);
+    assert.equal(changed.items.find(i => i.fields?.ts === P1)?.body, posts[0][1].replace("11시", "10시"));
+  }
+});
+
 await t("A2 끝이 «지금» 이고 검색이 없는 단위 — latest 없음 · 검색 없음 · 비공개는 비공개 검색(before 없음)", async () => {
   const open = { ...PLAIN, until: null };
   const a = await play("claude", { slack_read_channel: () => channelPage(CH, []) }, { plan: collect([open]) });
@@ -192,6 +342,25 @@ await t("A5 지메일 단위 — 검색 쪽을 다 넘긴 뒤 찾은 스레드�
   assert.deepEqual([r.unit(2).complete, r.unit(2).nextCursor, r.unit(2).items.length], [true, { after: 1790986400 }, 2]);
 });
 const listRow = (id: string) => `### #${id}\n- **ID:** ${id}\n- **Type:** Public Channel\n`;
+await t("개인용 채널 목록에는 DM을 요청하지 않고 전체 목록 판정에도 쓰지 않는다", async () => {
+  for (const provider of ["claude", "chatgpt"] as const) {
+    const plan: CollectPlan = { mode: "listing", app: "slack", channelsOnly: true };
+    const s = await play(provider, { slack_list_user_channels: () => ({ result: listRow(CH) }) }, { plan });
+    assert.equal(s.calls[0][1].types, "public_channel,private_channel");
+    assert.deepEqual(s.calls[0], instructed(listingPrompt("slack", true))[0]);
+    assert.equal(harvestListing(s.caps, "slack").complete, false);
+  }
+});
+await t("개인용 채널 대화의 다른 채널 링크는 읽지 않는다", async () => {
+  const plan = collect([{ ...PLAIN, noLinks: true }]);
+  const r = await play("claude", {
+    slack_read_channel: () => channelPage(CH, [[P1, "https://x.slack.com/archives/C0ZZZZZZZ9/p" + OLD.replace(".", ""), 0]]),
+    slack_read_thread: (a) => threadPage(String(a.message_ts), []),
+  }, { plan });
+  assert.deepEqual(r.tools, ["slack_read_channel"]);
+  assert.equal(r.unit(PLAIN.id).items.length, 1);
+  assert.equal(r.h!.linked.length, 0);
+});
 await t("A6 목록 실행 — 슬랙(모든 종류 · 쪽 끝까지 → «전부») · 노션(갈래 셋, 갈래마다 쪽) · 옛 노션 도구 셋 · 지메일 한 번", async () => {
   const s = await play("claude", { slack_list_user_channels: (a) => ({ result: a.cursor ? listRow("C0BBBBBBB2") : `${listRow(CH)}---\nPagination: More results available. Use cursor: "n2"` }) }, { plan: { mode: "listing", app: "slack" } });
   const want = instructed(listingPrompt("slack"))[0];

@@ -88,7 +88,11 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       if (central === false) throw noSeat();
       const own = s.account.kind === "workspace_key" ? null : s.account.memberId;
       const harness = s.account.provider === "openai" ? "codex" : "claude";
-      if (harness === "codex") {
+      const liv = s.requester?.personalLiv;
+      if (liv && (s.account.kind !== "member" || own !== liv.member || s.account.provider !== liv.provider ||
+          setup.builtin || setup.node || setup.home !== "fresh" || s.resumeRef || s.policy.tools.length))
+        throw new SegmentStartError("개인용 리브의 실행 계정과 범위를 확인할 수 없어요.", false, "executor_off");
+      if (harness === "codex" && !liv) {
         //  내장 도구를 끄고 라이블리 도구만 쓰게 하는 자리가 Codex 실행에는 아직 없다 — 셸을 쓰는 에이전트만 돈다.
         if (!own || !s.policy.setup?.builtin || s.resumeRef) throw new SegmentStartError("ChatGPT로는 컴퓨터를 쓰는 에이전트만 돌 수 있어요. 에이전트 설정에서 모델이나 실행 환경을 바꿔 주세요.", false, "executor_off");
       }
@@ -120,7 +124,7 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
         const row = await enqueueAgentJob({
           requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: folder ?? appFolderCwd(d.appId), harness,
           model: use.model, label: (s.title ?? `대화 실행 ${s.runId}`).slice(0, LABEL_MAX), prompt: s.prompt, resumeConversation: prev?.conversation_id ?? null, resumeJobId: prev?.id ?? null, timeoutSec: timeoutSecOf(s.timeoutMin, p),
-          homeless: true, nodeId: node, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
+          bare: !!liv, homeless: true, nodeId: node, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
           recordAgent: s.policy.agent.key, runSegment: segment,
         }, p, jobs);
         return { ref: String(row.id) };

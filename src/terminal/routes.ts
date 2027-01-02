@@ -577,6 +577,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
 
   // ── 내 AI 계정(#1085) — 관리탭 [내 설정 ▸ 내 AI 계정] 카드가 읽고 쓴다. **본인 것만**: 경로에 멤버 id 가
   //  없고 principal(userOf) 로만 대상이 정해진다 → 남의 계정을 조회·로그아웃할 표면이 아예 없다(admin 도 마찬가지).
+  app.post("/api/ui/me/personal-liv", auth, wrap(async (req, res) => {
+    const { personalAction } = await import("./personal-liv.js");
+    res.set("Cache-Control", "no-store");
+    res.json(await personalAction(userOf(req).userId || "", req.body ?? {}));
+  }));
+
   app.get("/api/ui/me/ai-accounts", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const accounts = await recentAiAccounts(userOf(req));

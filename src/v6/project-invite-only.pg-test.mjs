@@ -174,7 +174,9 @@ try {
     await axes.setVisAxes({ project: true }); axes.invalidateVisAxes(); fresh();
     chk("M8c ★축을 다시 켜도 그 프로젝트는 닫히지 않는다(만들 때 화면이 «나만» 이라고 말한 적이 없다)", (await vis.canSeeProjectRow(offDefault, B)) && (await inList(B, offDefault)));
     //  M9 — 설정 행이 없는 워크스페이스. 행을 지웠다가 저장 → 생기고 값이 읽힌다. 끝나면 원래 행을 되살린다.
-    const keep = (await itemsPool.query(`SELECT * FROM org_runtime_config WHERE id=1`)).rows[0];
+    // JSONB 값의 배열과 PostgreSQL 배열은 JS에서는 둘 다 배열이다. 원래 열의 타입으로 복원한다.
+    const snapshot = async () => (await itemsPool.query(`SELECT to_jsonb(cfg)::text AS body FROM org_runtime_config cfg WHERE id=1`)).rows[0]?.body;
+    const keep = await snapshot();
     await itemsPool.query(`DELETE FROM org_runtime_config WHERE id=1`);
     try {
       access.invalidateProjectAccessMode();
@@ -185,9 +187,8 @@ try {
     } finally {
       await itemsPool.query(`DELETE FROM org_runtime_config WHERE id=1`);
       if (keep) {
-        const cols = Object.keys(keep);
-        await itemsPool.query(`INSERT INTO org_runtime_config(${cols.map((c) => `"${c}"`).join(",")}) VALUES(${cols.map((_, i) => `$${i + 1}`).join(",")})`,
-          cols.map((c) => (keep[c] !== null && typeof keep[c] === "object" && !(keep[c] instanceof Date) ? JSON.stringify(keep[c]) : keep[c])));
+        await itemsPool.query(`INSERT INTO org_runtime_config SELECT * FROM jsonb_populate_record(NULL::org_runtime_config,$1::jsonb)`,[keep]);
+        chk("M9c 설정을 모두 원래 값으로 되살린다", (await snapshot()) === keep);
       }
       await setMode("invite");
     }

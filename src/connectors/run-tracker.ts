@@ -13,6 +13,8 @@
 import { dataStores } from "../db/data-stores.js";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { buildChildEnv } from "./child-env.js";
+import { managedMode } from "../org/tenant-context.js";
+import { WorkSlots, WorkSlotTimeout } from "../util/work-slots.js";
 import { itemsPool, tenantBindingActive, tenantBindingSql, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import { HttpError } from "../http-error.js";
@@ -211,6 +213,22 @@ export async function appendRunLog(runId: number, text: string, o: { onlyRunning
     [runId, text]).catch((e) => logger.warn({ e: (e as Error)?.message, runId }, "connector_run 로그 추가 실패(무시)"));
 }
 
+// 별도 실행 환경을 쓸 수 없을 때 수집이 한꺼번에 게이트웨이의 메모리를 쓴다.
+// 2 GiB에서 수집 12개로 질문과 로그인이 중단됐다. 테넌트별로 나누면 동시에 다시 몰린다.
+const gatewaySyncSlots = new WorkSlots("수집");
+async function reserveGatewaySync(trigger: "cron" | "manual") {
+  if (!managedMode()) return;
+  // 수동 요청은 오래 붙잡지 않는다. 예약 수집은 앞서 시작한 짧은 작업이 끝날 때까지 기다린다.
+  const waitMs = trigger === "manual" ? 1_000 : 75_000;
+  try {
+    return await gatewaySyncSlots.take(3, Date.now() + waitMs);
+  } catch (err) {
+    if (err instanceof WorkSlotTimeout)
+      throw new RunCapacityError("다른 자료를 수집하고 있어요. 잠시 뒤 다시 시도해 주세요.");
+    throw err;
+  }
+}
+
 export async function startConnectorRun(
   system: string,
   opts: { full?: boolean; trigger?: "cron" | "manual"; startedBy?: string | null; collectorId?: number | null } = {},
@@ -269,7 +287,23 @@ export async function startConnectorRun(
     if (viaUnit.kind === "started") return viaUnit.result;
     note = `[tracker] 게이트웨이 자식으로 실행 — 판을 세우지 못했다(${viaUnit.why}). 게이트웨이 교대에 끊길 수 있습니다.`;
   }
-  return await startRunAsChild(system, opts, note, { scopeSql, scopeVal });
+  // DB 연결이나 잠금을 쥔 채 기다리지 않는다. 자리를 얻은 뒤 같은 수집이 이미 도는지 다시 확인한다.
+  const trigger = opts.trigger ?? "cron";
+  const release = await reserveGatewaySync(trigger);
+  try {
+    if (release && trigger === "cron" && opts.collectorId) {
+      const configured = await itemsPool.query(
+        "SELECT 1 FROM org_collector WHERE id=$1 AND preset_key=$2 AND enabled", [opts.collectorId, system]);
+      if (!configured.rowCount)
+        throw new HttpError(409, "자료를 수집하기 전에 수집기가 중지되거나 바뀌었어요.");
+    }
+    const run = await startRunAsChild(system, opts, note, { scopeSql, scopeVal });
+    if (release) void run.done.then(release, release);
+    return run;
+  } catch (err) {
+    release?.();
+    throw err;
+  }
 }
 
 async function lockScopeAndFindRunning(

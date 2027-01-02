@@ -537,14 +537,14 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   let counts: PreparedSettings["applied"] | undefined;
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
-    if (live) {
+    if (live && !booted.bare) {
       // 모델을 지정하지 않은 업무도 실제 선택된 계정에 맞는 파일만 받는다.
       if (booted.harness !== "codex" && booted.harness !== "claude") throw new Error("업무를 실행할 AI 도구를 확인할 수 없습니다.");
       kit = await d.conversation!.kit(booted.id, { harness: booted.harness, hooks: booted.harness !== "codex" });
       counts = kitCounts(kit);
     }
     if (d.paneView) view = await d.paneView(booted);
-    if (live && booted.harness === "claude" && (await transcriptKept(d))) save = (await d.conversation!.saves?.boot(booted.session_id ?? "", { gateway: view.gateway, slug: d.workspaceSlug() })) ?? null;
+    if (live && !booted.bare && booted.harness === "claude" && (await transcriptKept(d))) save = (await d.conversation!.saves?.boot(booted.session_id ?? "", { gateway: view.gateway, slug: d.workspaceSlug() })) ?? null;
     if (save?.gate) kit = { ...kit, ...(await withEffectGate(kit)) };
     env = d.jobEnv ? await d.jobEnv(booted, { gateway: view.gateway, workspace: view.workspace }) : {};
     if (bundledTranscript(booted.account_kind, d, booted.homeless || live) && booted.resume_job_id != null && booted.resume_conversation) {
@@ -567,8 +567,11 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
       system = prepared.system;
       standalone = prepared.report;
     }
+    if (live && booted.bare && (!mcpOnly || !booted.homeless || toolCeiling?.length !== 0 ||
+        booted.resume_job_id || booted.resume_conversation || booted.account_kind !== "subscription"))
+      throw new Error("개인용 리브의 실행 범위가 달라졌습니다");
     if (booted.harness === "codex") {
-      if (!live || mcpOnly || booted.bare || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
+      if (!live || (mcpOnly && !booted.bare) || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
       //  모두의 기본값으로 온 훅은 kit 이 이미 뺐다(left). 남아 있으면 이 에이전트에게 정해 주었거나 필수로 정한 것이다 — 그것 없이 돌리지 않는다.
       if (kit.hooks && Object.keys(kit.hooks).length) throw new Error("이 에이전트에 지정된 훅을 코덱스에서 적용할 수 없어 실행을 멈췄습니다");
       if (booted.model && !isCodexModelId(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
@@ -595,8 +598,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, ...(kit.left?.length ? { hooksLeft: kit.left } : {}), computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   const payload: RunnerJob = {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, guideOnly, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
+    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort, !!booted.bare) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, guideOnly, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true, ...(booted.bare ? { textOnly: true } : {}) } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
     ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·

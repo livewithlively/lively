@@ -39,6 +39,7 @@ import { aiOffHas, aiOffIndex, aiOffPairs, aiOffRunMessage } from "../org/connec
 import { loadAiOffRows } from "../org/store/connect-pref.js";
 import { itemsPool } from "../db/client.js";
 import { readDirectRun, startDirectRun } from "./direct-collect-run.js";
+import { replyRooms, replyPlan, type ReplyRead } from "../org/collect/personal-refresh.js";
 import { directCollectionAvailable } from "./direct-collect-seat.js";
 import {
   COLLECT_CAPTURE_JS, COLLECT_GATE_JS, COLLECT_PROBE_PROMPT, COLLECT_RUNNER_JS, COLLECT_RUN_ID_RE, COLLECT_SESSION_LABEL,
@@ -52,6 +53,10 @@ const POLL_MS = 5_000;
 const GRACE_MS = 180_000;
 
 export interface CollectRunStart {
+  /** 개인용 리브의 내부 요청만 쓴다. 일반 수집 API에서는 받지 않는다. */
+  replyRead?: ReplyRead;
+  /** 개인용 채널 선택 화면의 내부 요청. */
+  channelsOnly?: true;
   /** 실행 종류 — 기본 probe(점검). listing · collect 는 지시를 서버가 만들고 끝나면 저장 단계가 돈다. */
   mode?: CollectMode | null;
   /** listing 의 앱(slack · notion · gmail) · collect 에서 주면 그 앱 단위만. */
@@ -152,6 +157,9 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
 }> {
   const owner = ownerOf(user);
   const { provider, direct } = await collectAccess(user, input);
+  if (input.replyRead && (!direct || input.mode !== "collect" || input.app !== "slack" || input.trigger ||
+      input.replyRead.member !== user.userId || input.replyRead.provider !== provider || !currentTenant()))
+    throw new HttpError(409, "현재 개인용 슬랙 연결로 새 글을 확인할 수 없습니다");
   const slot = availableSlot(owner);
   starting.add(slot);
   try {
@@ -215,7 +223,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
   const plan = planned.plan ? planWithProvider(planned.plan, provider) : null;
   const runId = newCollectRunId(new Date(), crypto.randomBytes(8).toString("base64url").toLowerCase());
   if (direct && plan) {
-    const timeoutSec = await startDirectRun(user, runId, plan, input.timeoutSec);
+    const timeoutSec = await startDirectRun(user, runId, plan, input.timeoutSec, input.replyRead);
     const rec: RunRec = {
       runId, owner, user, osUser: null, dir: "", deadline: Date.now() + timeoutSec * 1000 + GRACE_MS,
       sessionId: null, done: false, tenant: currentTenant(), goneStrikes: 0, mode, plan, provider, direct: true,
@@ -301,13 +309,15 @@ async function planRun(user: LivelyUser, input: CollectRunStart, provider: Colle
   if (app && !collectsApp(provider, app)) throw new HttpError(400, "이 계정 방식으로 수집할 수 있는 앱을 선택해 주세요");
   if (mode === "listing") {
     if (!app) throw new HttpError(400, "목록 실행에 필요한 앱을 선택해 주세요");
-    return { mode, prompt: listingPrompt(app), apps: [COLLECT_APPS[provider][app]], maxTurns: 30, plan: { mode: "listing", app } };
+    const channelsOnly = app === "slack" && input.channelsOnly === true;
+    return { mode, prompt: listingPrompt(app, channelsOnly), apps: [COLLECT_APPS[provider][app]], maxTurns: 30,
+      plan: { mode: "listing", app, ...(channelsOnly ? { channelsOnly: true as const } : {}) } };
   }
   const now = Date.now();
   const scheduled = input.trigger === "schedule";
   //  이 계정 방식으로 맡은 단위, 확인 대기, 링크만 싣는다.
   const { prompt, units, links } = await planCollectUnits(memberOf(user), {
-    app, dueOnly: input.dueOnly === true, scheduled, now, provider, preview,
+    app, dueOnly: input.dueOnly === true, scheduled, now, provider, preview, replyRead: input.replyRead,
   });
   //  허락할 앱은 앱 키에서 고정 이름으로 — 비면 러너가 «연결된 것 전부» 를 허락하므로 여기서 비지 않음을 보장한다.
   const apps = [...new Set(units.map((u) => COLLECT_APPS[provider][u.app]))];
@@ -333,7 +343,7 @@ async function planRun(user: LivelyUser, input: CollectRunStart, provider: Colle
 export async function planCollectUnits(member: string, opts: {
   /** 미리보기에서는 확인 대기를 저장하지 않고 이번 조회에만 합친다. */
   preview?: boolean;
-  app?: string | null; dueOnly?: boolean; scheduled?: boolean; now?: number;
+  app?: string | null; dueOnly?: boolean; scheduled?: boolean; now?: number; replyRead?: ReplyRead;
   /** (#5999) 이 판의 제공자(비우면 claude) — 그 제공자로 맡은 단위 · 그 제공자로 본 단위의 확인 대기 · 그 제공자가 열 수 있는 링크만 싣는다. */
   provider?: CollectProvider;
 } = {}): Promise<{
@@ -347,19 +357,60 @@ export async function planCollectUnits(member: string, opts: {
   const { guardsByUnitId, pendingProofs, requestProof } = await import("../org/collect/unit-proof.js");
   //  보호 단위는 고르기 **전에** 뺀다 — 확인을 못 받는 보호 단위가 한 판의 자리를 늘 차지해 다른 맡은 단위가 밀리지 않게.
   //   #4744 주기 판은 곧 때가 될 단위도 함께 싣는다(soon).
-  const assigned = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
+  // 전체 가져오기에서 이미 켠 슬랙과 개인용 리브에 동의한 슬랙은 다른 차례에 읽는다.
+  // 두 종류를 섞으면 일반 수집의 링크 읽기 지시가 개인용 대화에도 적용된다.
+  const readScope = async () => currentTenant() && (!app || app === "slack") ? (await itemsPool.query(
+    `SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider, personal_liv_scope_id AS version,
+            personal_liv_provider=personal_liv_source_provider
+              AND EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id=$1)
+              AND NOT EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id<>$1) AS enabled
+       FROM org_runtime_config WHERE id=1 AND personal_liv_source_provider IS NOT NULL
+       AND (personal_liv_member IS NULL OR personal_liv_member=$1)`, [member])).rows[0] : null;
+  const scope = await readScope();
+  const all = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
+  // 역할을 배정하는 사이에 해제한 채널을 일반 수집으로 다시 열지 않는다.
+  if (all.some(u => u.app === "slack")) {
+    const latest = await readScope();
+    if (latest?.version !== scope?.version || latest?.enabled !== scope?.enabled)
+      throw new HttpError(409, "슬랙 채널 선택이 바뀌었어요. 현재 설정으로 다시 확인해 주세요.");
+  }
+  if (opts.replyRead) {
+    // 사용자가 방금 물어본 범위만 읽는다. 일반 수집의 다른 채널, 검증 대기와 링크는 여기서 처리하지 않는다.
+    const request = opts.replyRead;
+    if (app !== "slack" || provider !== request.provider || member !== request.member ||
+        !scope?.enabled || scope.version !== request.scope || scope.provider !== provider)
+      throw new HttpError(409, "선택했던 슬랙 연결이 바뀌었어요.");
+    const rooms = await replyRooms(itemsPool, request);
+    const guards = await guardsByUnitId(member, rooms.map(r => r.id));
+    const result = replyPlan(request, rooms, all, guards, now);
+    if (!result) throw new HttpError(409, "선택한 슬랙 채널의 새 글을 확인할 수 없어요.");
+    return result;
+  }
+  const selected = new Set<number>(scope?.ids);
+  // 목록에만 뜬 채널은 candidate다. 현재 담당으로 배정된 active 채널만 독립 수집으로 인정한다.
+  const separate = new Set(scope ? all.filter(u => u.app === "slack" && !selected.has(u.id)).map(u => u.id) : []);
+  const personal = !!scope?.enabled && scope?.provider === provider;
+  const firstSlack = scope ? pickUnitsForRun(all.filter(u => personal || !selected.has(u.id)),
+    { now, app:"slack", provider })[0] : undefined;
+  const independent = !!firstSlack && separate.has(firstSlack.id);
+  const allowed = (id: number, appName: string) => !scope || appName !== "slack" ||
+    (independent ? separate.has(id) : personal && selected.has(id));
+  const assigned = scope ? all.filter(u => allowed(u.id,u.app)) : all;
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length && !opts.preview) await requestProof(member, held);
-  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app, provider });
+  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), {
+    now, app, provider, personalSlack: personal && !independent,
+  });
   const slots = planned.length ? PROOF_PER_RUN : PROOF_ONLY_PER_RUN;
   const candidates = await pendingProofs(member, slots + planned.length, {
     app, provider, now, previewRequests: opts.preview ? held : undefined,
   });
-  const proofs = planProofUnits(candidates, planned, { app, max: slots, provider });
+  const proofs = planProofUnits(candidates, planned, { app, max: slots, provider }).filter(u => allowed(u.id, u.app));
+  if (scope && !independent) for (const u of [...planned, ...proofs]) if (u.app === "slack") u.noLinks = true;
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
-  const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
+  const pending = await pendingLinksFor(member, [...new Set(planned.filter(u => !u.noLinks).map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
   const r = collectPrompt([...planned, ...proofs], pending);
   //  #4744 이 판이 맡아야 했던(때가 된 · 정한 앱의) 보호 단위 가운데 확인 읽기로도 못 실은 것(시도 상한 · 간격 안 · 확인 창 없음)은
   //   «막힘» 으로 물러서게 한다 — 안 그러면 그 단위가 계속 때가 된 단위로 남아 주기 틱이 이 사람을 매번 골라 409 로 자리만 차지한다.
