@@ -1,6 +1,6 @@
-#!/usr/bin/env node
 // 직접 받은 스킬(#7117) 사양 테스트 — 컴퓨터 여러 대(샌드박스 HOME)와 가짜 게이트웨이로 훅을 실제로 돌린다(네트워크 · 실 홈 미접촉).
-//  실행: node scripts/run-tests.mjs my-skills
+//  실행: node scripts/run-tests.mjs my-skills · 하나만: node kit/hooks/my-skills-1.test.mjs M5
+//  훅을 200번쯤 띄워 파일당 시간 예산을 넘으므로 kit/hooks/my-skills-{1..4}.test.mjs 가 나눠 돌린다.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,10 +8,10 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
+import { offlineLivelyEnv } from "./os-sandbox.mjs";
 import { restoreHeldSkills } from "../setup/user-uninstall.mjs";
 
-const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "sync-harness-assets.mjs");
+const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "..", "hooks", "sync-harness-assets.mjs");
 const BOX = mkdtempSync(join(tmpdir(), "my-skills-test-"));
 let pass = 0, fail = 0;
 const eq = (n, got, want) => { if (JSON.stringify(got) === JSON.stringify(want)) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); } };
@@ -379,9 +379,13 @@ const cases = {
     restoreHeldSkills(b.lv, false, true); eq("M33c", readdirSync(join(b.home, "lively-skills-backup")).length, 2);
   },
 };
+/** part 번째 몫(0부터)만 돌린다. */
+export const PARTS = 4;
+export async function runPart(part) {
 try {
   const only = process.argv[2];
-  for (const [name, run] of Object.entries(cases)) { if (only && name !== only) continue; reset(); try { await run(); } catch (e) { fail++; console.error(`FAIL ${name} — ${e.stack}`); } }
+  for (const [i, [name, run]] of Object.entries(cases).entries()) { if (only ? name !== only : i % PARTS !== part) continue; reset(); try { await run(); } catch (e) { fail++; console.error(`FAIL ${name} — ${e.stack}`); } }
 } finally { server.close(); rmSync(BOX, { recursive: true, force: true }); }
 console.log(`\n${fail ? "실패" : "통과"} — ${pass} ok · ${fail} fail`);
-process.exit(fail ? 1 : 0);
+process.exit(fail || !pass ? 1 : 0);
+}
