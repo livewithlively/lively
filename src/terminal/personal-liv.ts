@@ -90,12 +90,18 @@ export async function personalAction(
   body: Record<string, unknown>,
 ) {
   if (!member || !currentTenant()) return { on: false };
-  const target = await resolveCpTarget(memberUser(member), { optional: true });
-  if (!target) return { on: false };
   const action = String(body.action || "status");
   if (!["status", "prepare", "invite", "code", "disconnect", "useEmail", "findRooms", "roomStatus", "selectRooms"].includes(action))
     throw Error("지원하지 않는 요청입니다.");
-  if (!(await onlyOwner(member))) return { on: false };
+  const people = (await listMembers()).filter(m => m.kind === "human" && m.state === "active");
+  if (!people.some(person => person.id === member)) return { on: false };
+  const uncertain = { on: true, phase: "blocked", channelStep: true, statusUnavailable: true };
+  // 다른 구성원이 생긴 뒤에는 기존 소유자의 동의 철회만 허용한다.
+  if (people.length !== 1) {
+    if ((action !== "status" && action !== "disconnect") || (await readConfig())?.personal_liv_member !== member)
+      return { on: false };
+    if (action === "status") return uncertain;
+  }
   if (action === "disconnect") {
     // 계정 서버가 응답하지 않아도, 새 자료를 읽고 답하는 동의부터 즉시 거둔다.
     const current = await readConfig();
@@ -108,13 +114,32 @@ export async function personalAction(
     }
     forgetRoomReview(member);
     try {
+      const target = await resolveCpTarget(memberUser(member), { optional: true });
+      if (!target) return disconnected();
       return { ...await request(target, action), channelStep: true };
     } catch {
       return disconnected();
     }
   }
-  const state = { ...await request(target, "status"), channelStep:true };
-  if (!state.on) return { on: false };
+  const unavailable = async () => {
+    const cfg = await readConfig();
+    return cfg?.personal_liv_member === member || (!cfg?.personal_liv_member && selectionCount(cfg))
+      ? uncertain : { on: false };
+  };
+  let target: CpTarget, state: State & { channelStep: boolean };
+  try {
+    const resolved = await resolveCpTarget(memberUser(member), { optional: true });
+    if (!resolved) return action === "status" ? unavailable() : { on: false };
+    target = resolved;
+    state = { ...await request(target, "status"), channelStep: true };
+  } catch (error) {
+    if (action === "status") {
+      const local = await unavailable();
+      if (local.on) return local;
+    }
+    throw error;
+  }
+  if (!state.on) return action === "status" ? unavailable() : { on: false };
   if (["waiting","confirming","active"].includes(state.phase ?? "") && !selectionCount(await readConfig()))
     return disconnected();
   const provider = body.provider === "chatgpt" ? "chatgpt" : "claude";
@@ -424,12 +449,18 @@ async function respond(member: string, job: NonNullable<State["job"]>, link: Con
   if (job.sources) {
     const sources = job.sources;
     // 저장한 답글을 다시 보낼 때도 원문을 확인하되 AI로 작업을 다시 작성하지 않는다.
-    if (sources.length && await refresh() === "unconfirmed") {
+    const status = sources.length ? await refresh() : undefined;
+    if (status === "unconfirmed") {
       return { text: "제안 이후에 바뀐 내용이 있는지 확인하지 못해 작업을 멈췄어요. 제안한 지 한 시간 안에는 같은 단추를 다시 누를 수 있어요.", retryable:true };
     }
-    return finishProposal({ ...job, sources },
+    const result = await finishProposal({ ...job, sources },
       () => evidence(member, job.channel, 0, { proposal: sources }, undefined, job.sender),
       (prompt, rows) => answer(member, prompt, job.sender, job.channel, { evidence: rows, originals:sources, scope }));
+    const notice = "마지막으로 가져온 대화로 작성했어요. 이후의 변경은 확인하지 못했어요.\n\n";
+    if (status === "periodic" && result.basis && !result.text.startsWith(notice)) {
+      return { ...result, text: notice + result.text };
+    }
+    return result;
   }
   if (job.prepared) {
     if (job.basis) {
@@ -443,7 +474,7 @@ async function respond(member: string, job: NonNullable<State["job"]>, link: Con
   if (!change) {
     const status = await refresh();
     const result = await answer(member, job.question, job.sender, job.channel, { history: job.history, scope });
-    if (status === "unconfirmed" && result.text !== changedEvidence) {
+    if (status !== "updated" && result.text !== changedEvidence) {
       result.text = "선택한 채널의 새 글을 모두 확인하지 못해, 지금까지 가져온 대화를 기준으로 답해요.\n\n" + result.text;
     }
     return result;

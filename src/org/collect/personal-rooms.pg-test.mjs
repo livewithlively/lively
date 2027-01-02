@@ -379,8 +379,16 @@ try {
   assert.deepEqual(await evidence(),[]);
   assert.equal((await late(1,"C000001")).refused,1);
   console.log("PASS change consent on active channel, reject late reads and stale saves, retain rules, never reinvite");
+  await query("INSERT INTO org_member(id) VALUES('second')");
+  assert.equal((await late(2,"G000002")).refused,1);
+  assert.equal((await personalAction("second",{action:"disconnect"})).on,false);
+  assert.equal((await act("status")).statusUnavailable,true);
+  await query("DELETE FROM org_member WHERE id='second'");
   offline=true;
+  assert.equal((await act("status")).statusUnavailable,true);
+  await query("INSERT INTO org_member(id) VALUES('second')");
   const stopped=await act("disconnect");
+  await query("DELETE FROM org_member WHERE id='second'");
   assert.equal(stopped.phase,"blocked");
   assert.equal((await cfg()).personal_liv_member,null);
   assert.deepEqual(await active(),[3]);

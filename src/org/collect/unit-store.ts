@@ -709,6 +709,8 @@ async function lockPersonalRead(q: Q, member: string, u: UnitRow, provider: Coll
     `SELECT 1 FROM org_runtime_config WHERE id=1 AND $1=ANY(personal_liv_sources)
        AND personal_liv_source_provider=$2 AND personal_liv_provider=$2
        AND (personal_liv_member IS NULL OR personal_liv_member=$3)
+       AND EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id=$3)
+       AND NOT EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id<>$3)
        AND coalesce(visibility_axes->>'source','true')<>'false' FOR SHARE`, [u.id, provider, member]);
   if (!consent.rowCount) return false;
   const current = (await q.query(

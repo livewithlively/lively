@@ -361,14 +361,19 @@ export async function planCollectUnits(member: string, opts: {
   // 두 종류를 섞으면 일반 수집의 링크 읽기 지시가 개인용 대화에도 적용된다.
   const readScope = async () => currentTenant() && (!app || app === "slack") ? (await itemsPool.query(
     `SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider, personal_liv_scope_id AS version,
-            personal_liv_provider=personal_liv_source_provider AS enabled
+            personal_liv_provider=personal_liv_source_provider
+              AND EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id=$1)
+              AND NOT EXISTS (SELECT 1 FROM org_member WHERE kind='human' AND state='active' AND id<>$1) AS enabled
        FROM org_runtime_config WHERE id=1 AND personal_liv_source_provider IS NOT NULL
        AND (personal_liv_member IS NULL OR personal_liv_member=$1)`, [member])).rows[0] : null;
   const scope = await readScope();
   const all = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
   // 역할을 배정하는 사이에 해제한 채널을 일반 수집으로 다시 열지 않는다.
-  if (all.some(u => u.app === "slack") && (await readScope())?.version !== scope?.version)
-    throw new HttpError(409, "슬랙 채널 선택이 바뀌었어요. 현재 설정으로 다시 확인해 주세요.");
+  if (all.some(u => u.app === "slack")) {
+    const latest = await readScope();
+    if (latest?.version !== scope?.version || latest?.enabled !== scope?.enabled)
+      throw new HttpError(409, "슬랙 채널 선택이 바뀌었어요. 현재 설정으로 다시 확인해 주세요.");
+  }
   if (opts.replyRead) {
     // 사용자가 방금 물어본 범위만 읽는다. 일반 수집의 다른 채널, 검증 대기와 링크는 여기서 처리하지 않는다.
     const request = opts.replyRead;

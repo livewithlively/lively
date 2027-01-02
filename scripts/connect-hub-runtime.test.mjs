@@ -3934,6 +3934,35 @@ async function PAGE_MAIN() {
   const pnGo = async (act, ms) => { await press((pnSheet() || host).querySelector('[data-act="' + act + '"]'), ms || 200); return pnAt(); };
   const pnBase = (pn, o) => { srv = base(); srv.claude = false; srv.pn = { phase: "idle", ...pn }; Object.assign(srv, o || {}); for (const k of ["lively_personal_run", "lively_personal_intro"]) localStorage.removeItem(k); };
   const PN_SLACK = { app: "slack", label: "슬랙", app_ready: true, routes: [{ kind: "ai", state: "collecting", ai_app: "slack" }, { kind: "app", state: "connect" }], recommended: 0, blocked_before: [] };
+  await step("pn21", async () => {
+    pnBase();
+    const original = Storage.prototype.setItem;
+    let start;
+    try {
+      Storage.prototype.setItem = function(k,v) {
+        if (k === "lively_personal_intro") throw Error("storage unavailable");
+        return original.call(this,k,v);
+      };
+      await mount("onboarding", { drive: mkDrive() });
+      start = (await pnGo("start"))?.at;
+    } finally { Storage.prototype.setItem = original; }
+
+    pnBase({ phase: "waiting", claude: true }, { claude: true });
+    await mount("onboarding", { drive: mkDrive() });
+    let release;
+    srv.pn.holdStatus = new Promise(resolve => { release = resolve; });
+    const count = srv.pnCalls.length;
+    await sleep(4500);
+    const polling = srv.pnCalls.length > count;
+    const during = (await pnGo("code", 300))?.at;
+    release(); await sleep(200);
+    const after = pnAt()?.at;
+    pnBase({phase:"blocked", channelStep:true, statusUnavailable:true}, {claude:true});
+    await mount("onboarding", {drive:mkDrive()});
+    const disconnected = pnSheet().innerText;
+    const fallback = disconnected.includes("자료 가져오기 중단") && !disconnected.includes("멈췄어요");
+    srv = base(); return {start, polling, during, after, fallback};
+  });
   await step("pn1", async () => {
     pnBase(); const D = mkDrive(); const r = { seen: [] };
     await mount("onboarding", { drive: D }); r.seen.push(pnAt());
@@ -5035,6 +5064,9 @@ t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 �
 });
 t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
   assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,expired:true,again:true,prev:"pick",combo:true,oldLink:false,otherOrigin:false});
+});
+t("PN21 저장을 막아도 시작하고, 확인 중에도 누른 단추를 처리하며 연결 상태를 모를 때 수집을 중단할 수 있다",()=>{
+  assert.deepEqual(got("pn21"), {start:"pick", polling:true, during:"code", after:"code", fallback:true});
 });
 t("PN20 복사가 거부되면 현재 칸에서 직접 복사하고 번호를 바꾸거나 만료되면 이전 칸을 비운다",()=>{
   assert.deepEqual(got("pn20"),{early:0,wrote:2,chosen:true,guide:true,manual:true,fresh:true,emptied:true},JSON.stringify(got("pn20")));

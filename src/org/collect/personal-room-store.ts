@@ -33,7 +33,8 @@ export async function commitRooms(member: string, consent: Consent | null): Prom
           !ids.length || Date.now() >= consent.expires) return false;
     }
     const people = await client.query("SELECT id FROM org_member WHERE kind='human' AND state='active' FOR SHARE");
-    if (people.rows.length !== 1 || people.rows[0].id !== member) return false;
+    if (!people.rows.some(p => p.id === member)) return false;
+    if (people.rows.length !== 1 && (consent || cfg.personal_liv_member !== member)) return false;
     previous = cfg.personal_liv_sources ?? [];
     const added = new Set<number>(cfg.personal_liv_added ?? []);
     const locked = [...new Set([...ids, ...added])].sort((a,b) => a-b);

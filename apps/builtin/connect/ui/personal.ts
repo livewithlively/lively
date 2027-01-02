@@ -27,6 +27,7 @@ export interface PersonalView {
   direct?: boolean;
   channelStep?: boolean;
   needsDisconnect?: boolean;
+  statusUnavailable?: boolean;
   stopFailed?: boolean;
   sourceCount?: number;
   selected?: number[];
@@ -170,6 +171,8 @@ export function personalPanel(o: {
   let code = '', codeAt = 0, copied = false, celebrate = false, repick = false, looked = false;
   let choosing = false, query = '';
   let pendingLogin: Provider | undefined;
+  let checking: symbol | undefined;
+  let started = false;
   const chosen = new Set<number>();
   let shown = '', demo: DemoStage | null = null, tick: ReturnType<typeof setInterval> | undefined;
 
@@ -196,7 +199,7 @@ export function personalPanel(o: {
     if (p === 'confirming') return 'check';
     if (p === 'waiting') return code ? 'code' : 'accept';
     if (view.channelStep && !repick && view.provider && (choosing || !view.sourceCount)) return 'rooms';
-    if (!linked() || repick || (view.channelStep && (!view.provider || !view.sourceCount))) return !repick && !managed && !o.seen.get() && !linked() ? 'intro' : 'pick';
+    if (!linked() || repick || (view.channelStep && (!view.provider || !view.sourceCount))) return !repick && !managed && !started && !o.seen.get() && !linked() ? 'intro' : 'pick';
     return p === 'failed' ? 'failed' : p === 'unavailable' ? 'off' : 'ask';
   }
 
@@ -213,6 +216,7 @@ export function personalPanel(o: {
   }
   async function run(action: Action, loginAgain=false): Promise<void> {
     if (busy) return;
+    checking = undefined;
     pendingLogin = undefined;
     busy = true; err = ''; note = ''; paint();
     try {
@@ -244,27 +248,31 @@ export function personalPanel(o: {
   /** 뒤에서 상태만 다시 본다 — 바뀐 것이 있을 때만 다시 그린다(누르려던 단추와 움직이는 그림을 그대로 둔다). */
   async function look(): Promise<void> {
     if (!live()) { stopLook(); return; }
-    if (busy || document.hidden) return;
-    if (screen() === 'rooms' && ['checking', 'listing', 'saving'].includes(view.listing?.phase ?? '')) {
-      busy = true;
-      try {
-        const v = await o.request('roomStatus', picked);
-        if (!live()) return;
-        if (v.listing?.phase !== view.listing?.phase || v.error || v.listing?.error) {
-          take(v); syncPicks(v); busy = false; paint();
-        }
-      } catch { err = C.err; busy = false; paint(); } finally { busy = false; }
-      return;
-    }
-    if (!['making', 'accept', 'code', 'check'].includes(screen())) return;
-    if (screen() === 'code' && !codeOk()) { paint(); return; }
-    busy = true;
+    if (busy || checking || document.hidden) return;
+    const phase = screen(), previous = view;
+    const listing = phase === 'rooms' && ['checking', 'listing', 'saving'].includes(view.listing?.phase ?? '');
+    if (!listing && !['making', 'accept', 'code', 'check'].includes(phase)) return;
+    if (phase === 'code' && !codeOk()) { paint(); return; }
+    // 상태 조회 중에도 단추는 작동해야 한다. 사용자가 먼저 진행하면 늦게 온 답은 버린다.
+    const id = checking = Symbol();
+    const current = () => checking === id && live() && !busy && previous === view && screen() === phase;
     try {
-      const v = await o.request('status', picked);
-      if (live() && v.on && v.phase !== view.phase) { take(v); busy = false; paint(); }
-    } catch (_) { /* 다음 번에 다시 본다 */ } finally { busy = false; }
+      const v = await o.request(listing ? 'roomStatus' : 'status', picked);
+      if (!current()) return;
+      if (listing ? v.listing?.phase !== view.listing?.phase || v.error || v.listing?.error : v.on && v.phase !== view.phase) {
+        take(v);
+        if (listing) syncPicks(v);
+        paint();
+      }
+    } catch {
+      if (listing && current()) { err = C.err; paint(); }
+    } finally { if (checking === id) checking = undefined; }
   }
-  function stopLook(): void { if (tick) { clearInterval(tick); tick = undefined; } }
+  function stopLook(): void {
+    checking = undefined;
+    document.removeEventListener('visibilitychange', look);
+    if (tick) { clearInterval(tick); tick = undefined; }
+  }
   function close(): void { stopLook(); demo?.stop(); demo = null; shown = ''; box.remove(); document.body.classList.remove('cnh-cover'); }
   function leave(): void {
     if (leaving) return;
@@ -445,6 +453,9 @@ export function personalPanel(o: {
     }, ...(managed && !view.sourceCount ? { skip: C.cut, onSkip: () => void cut() } : exit), err });
     if (s === 'off') return personalCard({ sad: true, t: C.offT, s: C.offS, go: C.offGo, onGo: () => void run('status'), ...exit, err });
     if (s === 'stopped') {
+      if (view.statusUnavailable) return personalCard({ sad: true, t: '슬랙 연결 상태를 확인할 수 없어요',
+        s: '선택한 채널에서 자료를 계속 가져올 수 있어요. 여기서 중단하거나 잠시 뒤 다시 확인해 주세요.',
+        go: C.stopReading, onGo: () => void cut(), skip: '다시 확인하기', onSkip: () => void run('status'), err });
       const t = view.stopFailed ? '연결을 해제하지 못했어요' : view.needsDisconnect ? '자료 가져오기와 답변을 멈췄어요' : C.stopT;
       const body = view.stopFailed ? '아직 연결이 남아 있어요.' : view.needsDisconnect
         ? '이전 슬랙 연결이 남아 있어요. 연결 해제를 마치면 다시 시작할 수 있어요.' : C.stopS;
@@ -469,7 +480,7 @@ export function personalPanel(o: {
   let intro = false;
   function paint(): void {
     const s: Screen = intro && screen() === 'pick' ? 'intro' : screen();
-    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.channel, view.slackTeam, view.invitedTeam, view.sourceCount, view.direct, view.inviteUncertain, view.receiver?.id, view.needsDisconnect, view.stopFailed, picked].join('|');
+    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.channel, view.slackTeam, view.invitedTeam, view.sourceCount, view.direct, view.inviteUncertain, view.receiver?.id, view.needsDisconnect, view.statusUnavailable, view.stopFailed, picked].join('|');
     if (key === shown && live()) return;
     //  같은 장에서 단추만 잠글 때는 다시 그리지 않는다 — 움직이는 그림이 처음부터 다시 돌지 않게.
     if (live() && busy && shown.startsWith(s + '|')) { sheet.querySelectorAll('button').forEach((b) => { (b as HTMLButtonElement).disabled = b !== shut; }); shown = ''; return; }
@@ -481,11 +492,14 @@ export function personalPanel(o: {
     pct.replaceChildren(C.pct + ' ', el('b', { text: `${n}%` })); pct.hidden = wide;
     shut.hidden = !managed;
     body.replaceChildren(...(s === 'intro' ? [el('div', { class: 'cnh-tintro' }, livWave('cnh-tintro-liv'), el('h3', { class: 'cnh-tintro-h', text: C.introT }), el('p', { class: 'cnh-psn-intro-s', text: C.introS }),
-        el('button', { class: 'cnh-tintro-go', type: 'button', 'data-act': 'start', text: C.introGo, onclick: () => { intro = false; o.seen.set(); paint(); } })) as HTMLElement]
+        el('button', { class: 'cnh-tintro-go', type: 'button', 'data-act': 'start', text: C.introGo, onclick: () => { intro = false; started = true; o.seen.set(); paint(); } })) as HTMLElement]
       : wide ? [el('aside', { class: 'cnh-sh-left' }, el('div', { class: 'cnh-plan' }, full(s))) as HTMLElement] : [left(s), right(s)]));
     if (!live()) { back.fill(); o.host.append(box); document.body.classList.add('cnh-cover'); }
     (demo as DemoStage | null)?.play();
-    if (!tick) tick = setInterval(() => void look(), LOOK_MS);
+    if (!tick) {
+      tick = setInterval(() => void look(), LOOK_MS);
+      document.addEventListener('visibilitychange', look);
+    }
   }
 
   return {
@@ -503,6 +517,7 @@ export function personalPanel(o: {
       take(latest); syncPicks(latest); paint();
     },
     open(v, how) {
+      checking = undefined; started = false;
       pendingLogin = how.pendingLogin;
       managed = how.managed; busy = false; err = ''; note = ''; repick = false; looked = false; intro = false; celebrate = false; code = ''; shown = '';
       choosing = false; chosen.clear(); query = ''; view = { on: true }; take(v); repick = !!how.chooseAi; syncPicks(v); paint();
