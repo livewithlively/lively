@@ -29,7 +29,7 @@ export async function getMemberSkill(member: string, id: string): Promise<(Membe
   return r ? { ...map(r), files: r.files as SkillFile[] } : null;
 }
 
-export interface SaveSkill { files: SkillFile[]; /** 이 내용을 고쳐 만들었다. 그사이 바뀌었으면 저장하지 않는다. 새로 만들 때는 null. */ base: string | null; machine?: string | null; host?: string | null; source?: { member: string }; /** 실행 권한을 모르는 컴퓨터(윈도우)에서 올렸다. 있던 파일의 권한을 이어 쓴다. */ noMode?: boolean }
+export interface SaveSkill { files: SkillFile[]; /** 이 내용을 고쳐 만들었다. 그사이 바뀌었으면 저장하지 않는다. 새로 만들 때는 null. */ base: string | null; machine?: string | null; host?: string | null; source?: { member: string; note?: string }; /** 실행 권한을 모르는 컴퓨터(윈도우)에서 올렸다. 있던 파일의 권한을 이어 쓴다. */ noMode?: boolean }
 /** 내용을 저장한다. 지운 스킬을 다시 받은 것이면 새로 받은 것으로 되살린다. */
 export async function saveMemberSkill(member: string, id: string, v: SaveSkill): Promise<string> {
   const hash = skillHash(v.files);
@@ -53,9 +53,11 @@ export async function saveMemberSkill(member: string, id: string, v: SaveSkill):
       const n = (await tx.query(`SELECT count(*)::int AS n FROM member_skill WHERE member_id = $1 AND deleted_at IS NULL`, [member])).rows[0].n as number;
       if (n >= MEMBER_SKILL_MAX) throw new HttpError(409, `받은 스킬은 ${MEMBER_SKILL_MAX}개까지 저장할 수 있습니다.`, { body: { code: "skill_count" } });
       if (cur) await dataStores.agents(tx).query(`DELETE FROM member_skill WHERE member_id = $1 AND id = $2`, [member, id]);
-      await dataStores.agents(tx).query(`INSERT INTO member_skill(member_id, id, description, files, content_hash, origin_machine, origin_host, source_member, source_hash)
-        VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9)`,
-        [member, id, skillDescription(v.files), JSON.stringify(v.files), hash, v.machine ?? null, v.host ?? null, v.source?.member ?? null, v.source ? hash : null]);
+      //  메모는 무엇을 하는 스킬인지로 시작한다(공유한 사람의 설명이 있으면 그것). 그 뒤로는 본인만 고친다.
+      const about = skillDescription(v.files);
+      await dataStores.agents(tx).query(`INSERT INTO member_skill(member_id, id, description, files, content_hash, origin_machine, origin_host, source_member, source_hash, memo)
+        VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10)`,
+        [member, id, about, JSON.stringify(v.files), hash, v.machine ?? null, v.host ?? null, v.source?.member ?? null, v.source ? hash : null, (v.source?.note || about).slice(0, 2000)]);
     } else {
       await dataStores.agents(tx).query(`UPDATE member_skill SET description = $3, files = $4::jsonb, content_hash = $5, resolve = '{}'::jsonb, updated_at = now(),
         source_member = COALESCE($6, source_member), source_hash = CASE WHEN $6::text IS NULL THEN source_hash ELSE $5 END

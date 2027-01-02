@@ -145,7 +145,7 @@ export const meSkillsCapabilities: Capability[] = [
         if (cur.source_member !== owner) throw new HttpError(409, "이름이 같은 스킬이 이미 있습니다.", { body: { code: "skill_name" } });
         if (cur.content_hash !== cur.source_hash) throw new HttpError(409, "받은 뒤에 내가 고친 스킬입니다.", { body: { code: "skill_edited" } });
       }
-      await store.saveMemberSkill(member, id, { files: s.files, base: cur?.content_hash ?? null, source: { member: owner } });
+      await store.saveMemberSkill(member, id, { files: s.files, base: cur?.content_hash ?? null, source: { member: owner, note: s.shared_note } });
       return { ok: true };
     }),
 

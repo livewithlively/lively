@@ -48,7 +48,7 @@ try {
   chk("T1 새 표 둘에 워크스페이스 정책이 걸렸다", (await all(`SELECT p.tablename, c.relforcerowsecurity f FROM pg_policies p JOIN pg_class c ON c.relname = p.tablename WHERE p.policyname = 'tenant_isolation' AND p.tablename LIKE 'member_skill%' ORDER BY 1`)).map((r) => [r.tablename, r.f]), [["member_skill", true], ["member_skill_device", true]]);
 
   await up(0, "sk-a", "가"); await up(1, "sk-a", "나");
-  chk("T2 같은 사람 · 같은 이름이어도 워크스페이스마다 제 내용", [await desc(0, "sk-a"), await desc(1, "sk-a")], [[["가", ""]], [["나", ""]]]);
+  chk("T2 같은 사람 · 같은 이름이어도 워크스페이스마다 제 내용", [await desc(0, "sk-a"), await desc(1, "sk-a")], [[["가", "가"]], [["나", "나"]]]);
 
   await call(0, "me_skill_update", "sk-a", { id: "sk-x", shared: true });
   chk("T3 공유한 것이 다른 워크스페이스에 안 보이고 받을 수도 없다", [(await call(0, "me_skills", "sk-b")).shared.length, (await call(1, "me_skills", "sk-b")).shared.length, await status(call(1, "me_skill_take", "sk-b", { id: "sk-x", owner: "sk-a" })), await status(call(0, "me_skill_take", "sk-b", { id: "sk-x", owner: "sk-a" }))], [1, 0, 404, "ok"]);

@@ -35,7 +35,7 @@ try {
     const got = await call("me_skills_files", A, { id: T });
     assert.deepEqual([got.hash, got.files.map((f) => f.path)], [h1, ["SKILL.md", "grouping.md"]]);
     const s = await mine(A);
-    assert.deepEqual([s.description, s.origin_host, s.paths, s.memo, s.source], ["설명 v1", "h1", ["SKILL.md", "grouping.md"], "", null]);
+    assert.deepEqual([s.description, s.origin_host, s.paths, s.memo, s.source], ["설명 v1", "h1", ["SKILL.md", "grouping.md"], "설명 v1", null]);
   });
   await t("S2 그사이 바뀌었으면 덮지 않는다 · 같은 내용은 통과", async () => {
     h2 = (await up(A, "v2", h1)).hash;
@@ -59,6 +59,7 @@ try {
   });
   await t("S5 메모 · 켜기와 끄기 · 컴퓨터별", async () => {
     await call("me_skill_update", A, { id: T, memo: " 발표 자료용 " }); assert.equal((await mine(A)).memo, "발표 자료용");
+    await call("me_skill_update", A, { id: T, memo: "" }); for (const v of ["v2b", "v2"]) await up(A, v, (await plan(A)).hash); assert.equal((await mine(A)).memo, ""); await call("me_skill_update", A, { id: T, memo: "발표 자료용" });
     await call("me_skill_update", A, { id: T, machine_id: "m1", machine_on: false }); await call("me_skill_update", A, { id: T, machine_id: "m1", machine_on: false });
     assert.deepEqual([(await plan(A, "m1")).on, (await plan(A, "m2")).on, (await mine(A)).off_machines], [false, true, ["m1"]]);
     await call("me_skill_update", A, { id: T, enabled: false }); assert.equal((await plan(A, "m2")).on, false);
@@ -85,7 +86,7 @@ try {
     assert.equal(await fails(call("me_skill_take", A, { id: T, owner: A })), 400);
     assert.equal(await mine(B), undefined);   // 받기를 누르기 전에는 아무것도 들어가지 않는다
     await call("me_skill_take", B, { id: T, owner: A });
-    const m = await mine(B); assert.deepEqual([m.source, m.memo, m.shared_at, (await pool(B)).state], [{ member: A, name: "가람" }, "", null, "taken"]);
+    const m = await mine(B); assert.deepEqual([m.source, m.memo, m.shared_at, (await pool(B)).state], [{ member: A, name: "가람" }, "화면 배치", null, "taken"]);
     await up(A, "v3", h2); assert.deepEqual([(await pool(B)).state, (await plan(B)).hash], ["update", h2]);
     await call("me_skill_take", B, { id: T, owner: A }); assert.equal((await pool(B)).state, "taken"); assert.notEqual((await plan(B)).hash, h2);
   });
