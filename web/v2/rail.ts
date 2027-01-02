@@ -508,7 +508,7 @@ function inviteAxisOn(): boolean { return spaces.some((w) => typeof w.member_cou
 // ── 행의 [더 보기] — 사람 초대와 나가기(혼자 쓰는 곳이면 삭제) (#7109 원준 2027-01-02) ────────
 //
 // 데스크톱은 단추 아래에 뜨는 작은 메뉴, 폰은 아래에서 올라오는 판이다. 세션 · 프로젝트 줄의 [⋯] 와 같은 부품(ctx-menu.ts)이라 여기서 따로 그리지 않는다.
-// 지우고 나가는 일은 공용 확인창(confirmDialog)이 묻는다. 어느 워크스페이스인지는 메뉴의 머리글과 확인 문장이 말한다.
+// 지우고 나가는 일은 공용 확인창(confirmDialog)이 묻는다. 어느 워크스페이스인지는 확인 문장이 말한다(폰은 메뉴 머리글도).
 //
 // 갈래는 서버와 **같은 규칙**이다(registry.planWorkspaceLeave): 어드민 수가 문을 정한다.
 //   · 혼자                     → 삭제 (되돌릴 수 없다고 말한다)
@@ -534,7 +534,9 @@ function rowMoreBtn(w: WsRow): HTMLElement | null {
   const b = el('button', { class: 'v2-wspop-more', type: 'button', title: `${w.name} 더 보기`, 'aria-label': `${w.name} 더 보기`, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
     onclick: (e: Event) => {
       e.stopPropagation();
-      showRowMenu(b, wsRowActions(w), { title: w.name, sub: w.kind === 'personal' ? '개인 워크스페이스' : '팀 워크스페이스', lead: wsTile(w as never, 'v2-wscard-big'),
+      //  폰의 판은 누른 줄에서 떨어져 서므로 어느 워크스페이스인지 머리글로 적는다. 작은 메뉴는 그 줄에 붙어 있어 되풀이하지 않는다.
+      const head = window.matchMedia(PHONE_MQ).matches ? { title: w.name, sub: w.kind === 'personal' ? '개인 워크스페이스' : '팀 워크스페이스', lead: wsTile(w as never, 'v2-wscard-big') } : {};
+      showRowMenu(b, wsRowActions(w), { ...head,
         onClose: () => b.setAttribute('aria-expanded', 'false') });
       b.setAttribute('aria-expanded', 'true');
     } }, icon('more')) as HTMLElement;
@@ -548,10 +550,10 @@ async function exitWorkspace(w: WsRow): Promise<void> {
   const others = Math.max(0, (w.member_count ?? 2) - 1);
   const heir = soleAdmin ? heirPicker(w) : null;
   const ok = await confirmDialog(alone
-    ? { title: '워크스페이스 삭제', message: `${w.name} 워크스페이스를 삭제할까요?`, lines: ['혼자 쓰는 워크스페이스입니다. 삭제하면 되돌릴 수 없습니다.'], confirmText: '삭제', danger: true }
+    ? { title: '워크스페이스 삭제', message: `${w.name} 워크스페이스를 삭제할까요?`, lines: ['혼자 쓰는 워크스페이스입니다. 삭제하면 되돌릴 수 없습니다.'], confirmText: '삭제', danger: true, cls: 'v2-wsexit' }
     : heir
-      ? { title: '워크스페이스 나가기', message: `${w.name}의 관리자가 나 혼자입니다.`, lines: ['나가려면 관리자를 넘겨받을 사람을 골라 주세요.'], extra: heir.el, hold: heir.hold, confirmText: '넘기고 나가기', danger: true }
-      : { title: '워크스페이스 나가기', message: `${w.name}에서 나갈까요?`, lines: [`함께 쓰는 ${others}명과 올린 지식, 프로젝트는 그대로 남습니다.`, '다시 들어오려면 초대를 받아야 합니다.'], confirmText: '나가기', danger: true });
+      ? { title: '워크스페이스 나가기', message: `${w.name}의 관리자가 나 혼자입니다.`, lines: ['나가려면 관리자를 넘겨받을 사람을 골라 주세요.'], extra: heir.el, hold: heir.hold, confirmText: '넘기고 나가기', danger: true, cls: 'v2-wsexit' }
+      : { title: '워크스페이스 나가기', message: `${w.name}에서 나갈까요?`, lines: [`함께 쓰는 ${others}명과 올린 지식, 프로젝트는 그대로 남습니다.`, '다시 들어오려면 초대를 받아야 합니다.'], confirmText: '나가기', danger: true, cls: 'v2-wsexit' });
   if (!ok) return;
   try {
     if (alone) await archiveWorkspace(w.slug); else await leaveWorkspace(w.slug, heir?.value());
@@ -568,7 +570,7 @@ function heirPicker(w: WsRow): { el: HTMLElement; value(): string; hold(ready: (
     //   그래서 서버가 실어 주는 is_me 를 먼저 믿고, 없을 때만(옛 게이트웨이) member_id 로 떨어진다.
     const me = state.me && (state.me as { userId?: string }).userId;
     const cand = ms.filter((m) => (typeof m.is_me === 'boolean' ? !m.is_me : m.member_id !== me));
-    pick.replaceChildren(el('option', { value: '', text: cand.length ? '사람 고르기' : '넘겨받을 사람이 없습니다. 먼저 초대해 주세요.' }),
+    pick.replaceChildren(el('option', { value: '', text: cand.length ? '사람 고르기' : '넘겨받을 사람이 없습니다.' }),
       ...cand.map((m) => el('option', { value: m.member_id, text: personName(m as never) || m.display_name || m.email || m.member_id })));
   }).catch(() => pick.replaceChildren(el('option', { value: '', text: '구성원을 불러오지 못했습니다.' })));
   return { el: pick, value: () => pick.value, hold: (ready) => { ready(false); pick.addEventListener('change', () => ready(!!pick.value)); } };

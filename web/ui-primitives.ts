@@ -57,6 +57,8 @@ export function confirmDialog(opts: {
   primary?: 'confirm' | 'cancel';
   /** extra 에서 먼저 골라야 할 것이 있을 때 — 받은 함수에 false 를 주면 확인 단추를 막고 true 를 주면 푼다(#7109). */
   hold?: (ready: (ok: boolean) => void) => void;
+  /** 이 창에만 줄 class. */
+  cls?: string;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false;
@@ -77,7 +79,7 @@ export function confirmDialog(opts: {
     const cancel = el('button', { class: 'btn ' + (cancelPrimary ? 'btn-primary' : 'btn-ghost'), type: 'button', text: opts.cancelText || '취소', onclick: () => finish(false) });
     const ok = el('button', { class: 'btn ' + (opts.danger ? 'btn-danger' : cancelPrimary ? 'btn-ghost' : 'btn-primary'), type: 'button', text: opts.confirmText || '확인', onclick: () => finish(true) });
     opts.hold?.((v) => { (ok as HTMLButtonElement).disabled = !v; });
-    const box = el('div', { class: 'ov-box ov-confirm' + (opts.danger ? ' danger' : ''), 'data-primary': opts.primary || 'confirm' },
+    const box = el('div', { class: 'ov-box ov-confirm' + (opts.danger ? ' danger' : '') + (opts.cls ? ' ' + opts.cls : ''), 'data-primary': opts.primary || 'confirm' },
       el('div', { class: 'ov-head' }, el('h3', { text: opts.title })),
       body, el('div', { class: 'ov-confirm-acts' }, cancel, ok));
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box);

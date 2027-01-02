@@ -1203,3 +1203,6 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-ss-row.on { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-net); font-weight: 600; }
 .v2-ss-row.on .ic { color: var(--blue); }
 .v2-ss-row.child { min-height: 28px; margin-left: 24px; font-size: 12.5px; color: var(--ink-sub); }
+
+/* 워크스페이스를 나가거나 지울 때 묻는 창 — 제목 왼쪽 세로줄 없이 쓴다(원준 2027-01-02). 위험은 빨간 단추가 말한다. */
+.ov-box.ov-confirm.danger.v2-wsexit .ov-head h3 { border-left: 0; padding-left: 0; }
