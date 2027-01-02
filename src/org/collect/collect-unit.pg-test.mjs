@@ -980,6 +980,11 @@ try {
     try {
       await itemsPool.query("UPDATE collect_unit SET state='active',visibility='me',owner_member=$1,next_at=now()-interval '2 hours',read_at=CASE WHEN id=$3 THEN now()-interval '3 hours' END WHERE id=ANY($2::int[])",[A,ids,ids[1]]);
       await link([ids[0]],"claude",A,"claude");
+      const shared=await run();
+      chk("N7a 다른 구성원이 있는 동안은 개인용으로 고른 채널을 읽지 않는다",
+        !shared.units.some(u=>u.ref===personal || u.ref===listed) && shared.units.some(u=>u.ref===separate));
+      // 앞의 팀 수집 시험에서 만든 동료 셋만 비활성화해 개인용 가입자의 단독 공간을 재현한다.
+      await itemsPool.query("UPDATE org_member SET state='inactive' WHERE id=ANY($1::text[])",[[B,C,D]]);
       const first=await run();
       chk("N7 개인용 슬랙은 그 채널만 따로 읽고 링크를 열지 않는다",
         first.units.some(u=>u.ref===personal && u.noLinks) && !first.units.some(u=>u.ref===separate||u.ref===listed)
@@ -989,6 +994,7 @@ try {
       chk("N8 이미 켜 둔 독립 수집은 다음 차례에 계속되고 확인만 한 채널은 어느 쪽에도 들어가지 않는다",
         next.units.some(u=>u.ref===separate && !u.noLinks) && !next.units.some(u=>u.ref===personal||u.ref===listed));
     } finally {
+      await itemsPool.query("UPDATE org_member SET state='active' WHERE id=ANY($1::text[])",[[B,C,D]]);
       await link(prior.personal_liv_sources,prior.personal_liv_source_provider,prior.personal_liv_member,prior.personal_liv_provider);
     }
   }
