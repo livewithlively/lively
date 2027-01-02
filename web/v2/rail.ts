@@ -35,7 +35,8 @@ import { appPropertiesRow } from './app-properties.js';
 import { openMeModal } from './me-modal.js';
 import { ctxMenu } from './panes-kit.js';   // 우클릭 메뉴 — 곁칸·프로젝트 행과 같은 부품
 import { copyLinkRow, windowRow } from './ctx-registry.js';
-import { type CtxRow } from './ctx-menu.js';
+import { ctxIsOpen, showRowMenu, type CtxRow } from './ctx-menu.js';
+import { confirmDialog } from '../ui-primitives.js';
 import {
   activeWorkspaceSlug, listWorkspaces, managedWorkspaces, myInvites, registerWorkspaceMenu, registryActive, switchWorkspace, workspaceFace, workspaceInfo,
   archiveWorkspace, createWorkspace, leaveWorkspace, workspaceMembers,
@@ -359,9 +360,9 @@ function closePopover(): void {
 }
 function onDocDown(e: MouseEvent): void {
   const t = e.target as HTMLElement;
-  if (popEl && !popEl.contains(t) && !t.closest('.v2-rail-stack') && !t.closest('.v2-secdd') && !t.closest('.v2-ws') && !t.closest('.v2-mws')) closePopover();   // .v2-mws — 폰 맨 윗줄 타일(#5615): 제 클릭이 여닫기다
+  if (popEl && !popEl.contains(t) && !t.closest('.v2-rail-stack') && !t.closest('.v2-secdd') && !t.closest('.v2-ws') && !t.closest('.v2-mws') && !t.closest('.pn-ctx, .pn-ctx-scrim')) closePopover();   // .v2-mws — 폰 맨 윗줄 타일(#5615): 제 클릭이 여닫기다
 }
-function onDocKey(e: KeyboardEvent): void { if (e.key === 'Escape') closePopover(); }
+function onDocKey(e: KeyboardEvent): void { if (e.key === 'Escape' && !ctxIsOpen()) closePopover(); }   // 행의 [더 보기] 가 떠 있으면 Esc 는 그것만 닫는다(#7109)
 //  #3870 — 본문(앱 액자·세션 터미널)을 누른 것은 위 mousedown 에 오지 않는다. 그걸 안 받으면 메뉴는 빈 사이드바를
 //   찾아 눌러야만 닫혔다(원준 2026-09-13 "억지로 빈화면 찾아서 눌러야"). 프레임이 포커스를 가져간 blur 로 받는다.
 function onWinBlur(): void { if (focusMovedIntoFrame()) closePopover(); }
@@ -436,14 +437,12 @@ function openPopover(anchor: HTMLElement): void {
     else void refreshSpaces();
   });
 
-  const pop = el('div', { class: 'v2-wspop', role: 'menu', 'aria-label': '워크스페이스' },
+  const pop = el('div', { class: 'v2-wspop v2-wspop--ws', role: 'menu', 'aria-label': '워크스페이스' },
     ...(inbox ? [inbox, hr()] : []),
-    //  #1875 — 각 워크스페이스 행 오른쪽에 「사람 추가」 아이콘. 초대는 목록의 형제 항목이 아니라 **그 워크스페이스에
-    //   딸린 행동**이라, 어느 워크스페이스에 넣는지가 그 자리에서 보인다(원준 2026-08-26 "어디서 추가하는지 느낌이 안 온다").
-    //   행 전체는 전환, 아이콘만 모달 — 버튼 안 버튼을 피하려 div 로 감싼다.
+    //  행 전체는 전환, 오른쪽 [더 보기] 는 그 워크스페이스에 딸린 일(사람 초대 · 나가기)이다(#7109). 버튼 안 버튼을 피하려 div 로 감싼다.
     ...rows.map((w) => el('div', { class: 'v2-wspop-row' + (w.active ? ' cur' : '') },
       el('button', { class: 'v2-wspop-switch', type: 'button', role: 'menuitemradio', 'aria-checked': String(w.active), 'data-ctx-name': w.active ? '' : '열기',
-        title: w.active ? '지금 이 워크스페이스예요' : (wsStatus(w.tenant_state)?.title || `${w.name} 워크스페이스로 전환`),
+        title: w.active ? '지금 이 워크스페이스예요' : (wsStatus(w.tenant_state)?.tone === 'wait' ? wsStatus(w.tenant_state)!.title : `${w.name} 워크스페이스로 전환`),
         onclick: () => { closePopover(); if (!w.active) switchWorkspace(w.slug, (w as any).enter_url); } },
         wsTile(w, 'v2-wscard-big'),
         //  #2188 — 매니지드에서 갓 만든 워크스페이스는 뜨는 데 시간이 걸린다(테넌트 프로비저닝).
@@ -451,7 +450,7 @@ function openPopover(anchor: HTMLElement): void {
         //  #4122(원준 2026-09-21) — 종전엔 running 이 아니면 전부 «준비 중이에요 — 곧 열립니다» 였는데 실제로는
         //   셋 다 절전(stopped)이었다. 켜짐·꺼짐·만드는 중을 점 하나와 한 낱말로 가른다(판정은 lib/ws-status.ts).
         wsRowText(w)),
-      addPeopleBtn(w), exitBtn(w))),
+      rowMoreBtn(w))),
     //  #1875 D5″ — 워크스페이스가 하나도 없을 때(매니지드에서 마지막 것을 지운 직후). 다른 줄을 그리면
     //   **누를 수 없는 것을 그리는 것**이라 거짓이다 — 할 일이 하나뿐이니 그 하나만 남긴다.
     rows.length ? null : hint('워크스페이스가 하나도 없어요. 하나 만들면 거기서 다시 시작합니다.'),
@@ -478,12 +477,14 @@ function openPopover(anchor: HTMLElement): void {
 const hr = (): HTMLElement => el('div', { class: 'v2-wspop-hr', role: 'separator' });
 const tt = (b: string, sub: string, wrap?: boolean): HTMLElement =>
   el('span', { class: 'v2-wspop-tt' }, el('b', { text: b }), sub ? el('span', wrap ? { class: 'wrap', text: sub } : { text: sub }) : null);
-/** 워크스페이스 행의 이름 + 부제. 부제 = 종류(개인/팀) + 상태(온라인·오프라인·만드는 중 — 매니지드만). */
+/** 워크스페이스 행의 이름 + 개인/팀 배지(#7109 원준 2027-01-01 «이름하고 [개인] [팀] 뱃지 정도만»). 절전이 없어져 늘 «온라인» 이던 상태 줄은 걷었다.
+ *  «만드는 중» 만 남긴다 — 갓 만든 워크스페이스는 몇 분 동안 눌러도 빈 화면이라 그 사정을 말해야 한다. */
 function wsRowText(w: { name: string; kind: string; tenant_state?: string | null }): HTMLElement {
   const st = wsStatus(w.tenant_state);
-  return el('span', { class: 'v2-wspop-tt' }, el('b', { text: w.name }),
-    el('span', {}, w.kind === 'personal' ? '개인 워크스페이스' : '팀 워크스페이스',
-      st ? el('i', { class: 'v2-wspop-st ' + st.tone, text: st.text }) : null));
+  const personal = w.kind === 'personal';
+  return el('span', { class: 'v2-wspop-nm' }, el('b', { text: w.name }),
+    st?.tone === 'wait' ? el('span', { class: 'v2-wspop-making', text: st.text }) : null,
+    el('span', { class: 'v2-wspop-badge ' + (personal ? 'personal' : 'team'), text: personal ? '개인' : '팀' }));
 }
 function row(ic: string, label: string, sub: string, run: () => void, extra?: { cls?: string; tail?: HTMLElement | null; subWrap?: boolean }): HTMLElement {
   return el('button', { class: 'v2-wspop-row' + (extra?.cls ? ' ' + extra.cls : ''), type: 'button', role: 'menuitem', onclick: () => { closePopover(); run(); } },
@@ -504,142 +505,73 @@ const hint = (t: string): HTMLElement => el('p', { class: 'v2-wspop-hint', text:
  *  없는 게이트웨이(서버 반영 전 dev)에서 구성원 행을 그리면 눌렀을 때 404 만 난다 — 그리지 않는다. */
 function inviteAxisOn(): boolean { return spaces.some((w) => typeof w.member_count === 'number' || w.member_count === null); }
 
-/** 워크스페이스 행 오른쪽 「사람 추가」 아이콘 — 그 워크스페이스의 구성원 모달을 연다(#1875, ws-people.ts).
- *  primary(박스의 팀)도 **같은 창**이다 — 거긴 명부 대신 박스 계정이라 초대 = 계정 생성이고, 그 임시 비밀번호가
- *  창 안에 바로 나온다(설정으로 보내지 않는다 — 원준 2026-08-26). 초대 축이 아직 없는 게이트웨이(서버 반영 전)의
- *  일반 워크스페이스에서는 안 그린다. */
-function addPeopleBtn(w: { slug: string; name: string; kind: string; is_primary?: boolean }): HTMLElement | null {
-  const isPrimary = !!w.is_primary || w.slug === 'primary';
-  if (!isPrimary && !inviteAxisOn()) return null;
-  return el('button', { class: 'v2-wspop-add', type: 'button', title: `${w.name} 에 사람 초대`, 'aria-label': `${w.name} 에 사람 초대`,
-    onclick: (e: Event) => { e.stopPropagation(); closePopover(); openMemberModal(w.slug, w.name, { primary: isPrimary, face: workspaceFace(w, 'v2-wscard-big') }); } },
-    icon('adduser')) as HTMLElement;
-}
-
-// ── ✕ — 이 워크스페이스를 «치우는» 문 (#1875 D5″, 2026-08-28 장원준) ────────
+// ── 행의 [더 보기] — 사람 초대와 나가기(혼자 쓰는 곳이면 삭제) (#7109 원준 2027-01-02) ────────
 //
-// 원준 지시: 「구성원 추가 옆에 X 아이콘 하나 추가로 만들어서」. 그래서 사람+ 와 **같은 자리·같은 규격**이다.
-//
-// ★ 누르면 다른 판으로 보내지 않고 **그 행 아래가 그 자리에서 열린다**(안 A, 2026-08-28 선택).
-//  목록을 안 떠나므로 «어느 워크스페이스 얘기인지»가 눈에서 안 사라진다 — 확인창이 가장 자주 틀리는 자리다.
+// 데스크톱은 단추 아래에 뜨는 작은 메뉴, 폰은 아래에서 올라오는 판이다. 세션 · 프로젝트 줄의 [⋯] 와 같은 부품(ctx-menu.ts)이라 여기서 따로 그리지 않는다.
+// 지우고 나가는 일은 공용 확인창(confirmDialog)이 묻는다. 어느 워크스페이스인지는 메뉴의 머리글과 확인 문장이 말한다.
 //
 // 갈래는 서버와 **같은 규칙**이다(registry.planWorkspaceLeave): 어드민 수가 문을 정한다.
 //   · 혼자                     → 삭제 (되돌릴 수 없다고 말한다)
 //   · 팀 · 어드민 아님/여럿     → 그냥 나가기
 //   · 팀 · 어드민이 나뿐        → 넘길 사람을 고르고 나가기
 //  화면이 여기서 더 좁게/넓게 세면 «눌렀더니 안 되더라» 가 된다. 그래도 서버가 정본이라 틀리면 서버가 막는다.
-//
-// primary 에는 안 그린다 — 박스 그 자체라 나갈 수도 지울 수도 없다(명부가 없다 = 로그인이 곧 접근).
-type WsRow = { slug: string; name: string; is_primary?: boolean; role?: string | null; member_count?: number | null; owner_count?: number | null; face?: { color?: string; char?: string } | null };
+type WsRow = { slug: string; name: string; kind: string; is_primary?: boolean; role?: string | null; member_count?: number | null; owner_count?: number | null; face?: { color?: string; char?: string } | null };
 
-function exitBtn(w: WsRow): HTMLElement | null {
-  if (w.is_primary || w.slug === 'primary') return null;
-  if (!inviteAxisOn()) return null;   // 서버가 아직 이 축을 모르는 게이트웨이 — 그리면 404 만 난다
+/** 그 행에서 할 수 있는 일. 초대 축이 없는 게이트웨이(서버 반영 전)에서는 누르면 404 만 나므로 그 줄을 세우지 않는다.
+ *  primary(박스의 팀)는 초대만 된다 — 박스 그 자체라 나갈 수도 지울 수도 없다. 초대 창은 같은 창이고 거기서는 초대 = 계정 만들기다. */
+function wsRowActions(w: WsRow): CtxRow[] {
+  const isPrimary = !!w.is_primary || w.slug === 'primary', axis = inviteAxisOn();
   const alone = (w.member_count ?? 1) < 2;
-  return el('button', { class: 'v2-wspop-x', type: 'button',
-    title: alone ? `${w.name} 삭제` : `${w.name} 에서 나가기`,
-    'aria-label': alone ? `${w.name} 삭제` : `${w.name} 에서 나가기`,
-    onclick: (e: Event) => { e.stopPropagation(); openExitInline(e.currentTarget as HTMLElement, w); } },
-    icon('x')) as HTMLElement;
+  const rows: CtxRow[] = [];
+  if (isPrimary || axis) rows.push({ label: '사람 초대', icon: 'adduser', run: () => { closePopover(); openMemberModal(w.slug, w.name, { primary: isPrimary, face: workspaceFace(w, 'v2-wscard-big') }); } });
+  if (!isPrimary && axis) rows.push({ label: '', sep: true },
+    { label: alone ? '워크스페이스 삭제' : '워크스페이스 나가기', icon: alone ? 'trash' : 'leave', danger: true, run: () => { closePopover(); void exitWorkspace(w); } });
+  return rows;
 }
 
-/** 열려 있는 확인은 언제나 하나다 — 둘이 열리면 어느 것에 답하는 중인지가 사라진다. */
-function closeExitInline(): void { popEl?.querySelectorAll('.v2-wspop-exit').forEach((n) => n.remove()); }
+function rowMoreBtn(w: WsRow): HTMLElement | null {
+  if (!wsRowActions(w).length) return null;
+  const b = el('button', { class: 'v2-wspop-more', type: 'button', title: `${w.name} 더 보기`, 'aria-label': `${w.name} 더 보기`, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (e: Event) => {
+      e.stopPropagation();
+      showRowMenu(b, wsRowActions(w), { title: w.name, sub: w.kind === 'personal' ? '개인 워크스페이스' : '팀 워크스페이스', lead: wsTile(w as never, 'v2-wscard-big'),
+        onClose: () => b.setAttribute('aria-expanded', 'false') });
+      b.setAttribute('aria-expanded', 'true');
+    } }, icon('more')) as HTMLElement;
+  return b;
+}
 
-function openExitInline(btn: HTMLElement, w: WsRow): void {
-  const row = btn.closest('.v2-wspop-row') as HTMLElement | null;
-  if (!row) return;
-  const already = row.nextElementSibling?.classList.contains('v2-wspop-exit');
-  closeExitInline();
-  if (already) return;   // 같은 ✕ 를 다시 누르면 닫힌다(토글)
-
-  const box = el('div', { class: 'v2-wspop-exit', role: 'group', 'aria-label': `${w.name} 정리` }) as HTMLElement;
-  row.after(box);
+/** 지우거나 나간다 — 묻고, 하고, 알린다. */
+async function exitWorkspace(w: WsRow): Promise<void> {
   const alone = (w.member_count ?? 1) < 2;
-  const iAmAdmin = w.role === 'owner';
-  const soleAdmin = iAmAdmin && (w.owner_count ?? 1) < 2;
-
-  if (alone) paintDelete(box, w);
-  else if (soleAdmin) paintTransfer(box, w);
-  else paintLeave(box, w);
-  (box.querySelector('button, select') as HTMLElement | null)?.focus();
-}
-
-/** 확인 한 벌 — 문장 + [취소][실행]. 세 갈래가 같은 모양이어야 «무엇이 다른지»가 문장에서만 읽힌다. */
-function exitForm(box: HTMLElement, opts: { lines: string[]; extra?: HTMLElement | null; go: string; danger?: boolean; run: () => Promise<void> }): void {
-  const note = el('span', { class: 'v2-wspop-note' });
-  //  버튼 규격은 이 팝오버가 이미 쓰는 공용 btn 을 그대로 쓴다 — 여기만 새 클래스를 만들면
-  //   같은 메뉴 안에서 «만들기» 와 «나가기» 가 서로 다른 시대의 버튼이 된다.
-  const go = el('button', { class: 'btn btn-sm ' + (opts.danger ? 'btn-danger' : 'btn-primary'), type: 'button', text: opts.go,
-    onclick: async () => {
-      (go as HTMLButtonElement).disabled = true; note.textContent = '';
-      try { await opts.run(); }
-      catch (e: any) { (go as HTMLButtonElement).disabled = false; sayInto(note, String(e?.message || e)); }
-    } });
-  box.append(
-    ...opts.lines.map((t) => el('p', { class: 'v2-wspop-exit-l', text: t })),
-    ...(opts.extra ? [opts.extra] : []),
-    el('div', { class: 'v2-wspop-actions' },
-      el('button', { class: 'btn btn-sm', type: 'button', text: '취소', onclick: () => closeExitInline() }),
-      go, note));
-}
-
-function paintDelete(box: HTMLElement, w: WsRow): void {
-  exitForm(box, {
-    lines: [`'${w.name}' 을(를) 삭제할까요?`, '혼자 쓰는 워크스페이스라 나만 잃습니다. 되돌릴 수 없어요.'],
-    go: '삭제', danger: true,
-    run: async () => {
-      await archiveWorkspace(w.slug);
-      closePopover(); toast(`「${w.name}」을(를) 삭제했습니다.`);
-      await afterExit(w.slug);
-    },
-  });
-}
-
-function paintLeave(box: HTMLElement, w: WsRow): void {
+  const soleAdmin = !alone && w.role === 'owner' && (w.owner_count ?? 1) < 2;
   const others = Math.max(0, (w.member_count ?? 2) - 1);
-  exitForm(box, {
-    lines: [`'${w.name}' 에서 나갈까요?`,
-      `나만 빠집니다. 함께 쓰는 분 ${others}명과 올린 지식·프로젝트는 그대로 남아요.`,
-      '다시 들어오려면 초대를 받아야 해요.'],
-    go: '나가기', danger: true,
-    run: async () => {
-      await leaveWorkspace(w.slug);
-      closePopover(); toast(`「${w.name}」에서 나왔습니다.`);
-      await afterExit(w.slug);
-    },
-  });
+  const heir = soleAdmin ? heirPicker(w) : null;
+  const ok = await confirmDialog(alone
+    ? { title: '워크스페이스 삭제', message: `${w.name} 워크스페이스를 삭제할까요?`, lines: ['혼자 쓰는 워크스페이스입니다. 삭제하면 되돌릴 수 없습니다.'], confirmText: '삭제', danger: true }
+    : heir
+      ? { title: '워크스페이스 나가기', message: `${w.name}의 관리자가 나 혼자입니다.`, lines: ['나가려면 관리자를 넘겨받을 사람을 골라 주세요.'], extra: heir.el, hold: heir.hold, confirmText: '넘기고 나가기', danger: true }
+      : { title: '워크스페이스 나가기', message: `${w.name}에서 나갈까요?`, lines: [`함께 쓰는 ${others}명과 올린 지식, 프로젝트는 그대로 남습니다.`, '다시 들어오려면 초대를 받아야 합니다.'], confirmText: '나가기', danger: true });
+  if (!ok) return;
+  try {
+    if (alone) await archiveWorkspace(w.slug); else await leaveWorkspace(w.slug, heir?.value());
+    toast(alone ? `${w.name} 워크스페이스를 삭제했습니다.` : heir ? `${w.name}의 관리자를 넘기고 나왔습니다.` : `${w.name}에서 나왔습니다.`);
+  } catch (e: any) { toast(String(e?.message || e), { error: true }); return; }
+  await afterExit(w.slug);
 }
 
-/**
- * 어드민이 나뿐일 때 — **넘길 사람을 고르고서야** 나간다(#1875 D5″).
- *  8/27 엔 여기서 막고 "준비 중"이라 말했다. 막힌 문을 그리는 대신 답할 수 있는 컨트롤을 준다는 것이
- *  이번 변경의 핵심이다([[ui-question-needs-answerable-control]]).
- */
-function paintTransfer(box: HTMLElement, w: WsRow): void {
-  const pick = el('select', { class: 'v2-wspop-in', 'aria-label': '주인을 넘길 사람' }) as HTMLSelectElement;
-  pick.append(el('option', { value: '', text: '불러오는 중…' }));
-  exitForm(box, {
-    lines: [`'${w.name}' 의 관리자가 나 하나예요.`,
-      '나가려면 관리자를 넘겨야 해요. 넘기지 않으면 아무도 이 워크스페이스를 관리할 수 없어요.'],
-    extra: pick, go: '넘기고 나가기', danger: true,
-    run: async () => {
-      const to = pick.value;
-      if (!to) throw new Error('넘길 분을 골라 주세요');
-      await leaveWorkspace(w.slug, to);
-      closePopover(); toast(`「${w.name}」의 관리자를 넘기고 나왔습니다.`);
-      await afterExit(w.slug);
-    },
-  });
+/** 관리자를 넘겨받을 사람 고르기 — 고르기 전에는 확인 단추가 눌리지 않는다([[ui-question-needs-answerable-control]]). */
+function heirPicker(w: WsRow): { el: HTMLElement; value(): string; hold(ready: (ok: boolean) => void): void } {
+  const pick = el('select', { class: 'v2-wspop-in', 'aria-label': '관리자를 넘겨받을 사람' }, el('option', { value: '', text: '불러오는 중…' })) as HTMLSelectElement;
   void workspaceMembers(w.slug).then((ms) => {
     //  ⚠ «나» 를 가리키는 키가 배포마다 다르다 — 셀프호스트는 core member_id, 매니지드는 CP 계정 이메일.
     //   그래서 서버가 실어 주는 is_me 를 먼저 믿고, 없을 때만(옛 게이트웨이) member_id 로 떨어진다.
     const me = state.me && (state.me as { userId?: string }).userId;
     const cand = ms.filter((m) => (typeof m.is_me === 'boolean' ? !m.is_me : m.member_id !== me));
-    pick.replaceChildren(...(cand.length
-      ? cand.map((m) => el('option', { value: m.member_id, text: personName(m as never) || m.display_name || m.email || m.member_id }))
-      : [el('option', { value: '', text: '넘길 분이 없어요. 먼저 초대하세요' })]));
-  }).catch(() => pick.replaceChildren(el('option', { value: '', text: '구성원을 불러오지 못했어요' })));
+    pick.replaceChildren(el('option', { value: '', text: cand.length ? '사람 고르기' : '넘겨받을 사람이 없습니다. 먼저 초대해 주세요.' }),
+      ...cand.map((m) => el('option', { value: m.member_id, text: personName(m as never) || m.display_name || m.email || m.member_id })));
+  }).catch(() => pick.replaceChildren(el('option', { value: '', text: '구성원을 불러오지 못했습니다.' })));
+  return { el: pick, value: () => pick.value, hold: (ready) => { ready(false); pick.addEventListener('change', () => ready(!!pick.value)); } };
 }
 
 /** 나가거나 지운 뒤 — 지금 보고 있던 곳이면 옮겨 가야 하고, 아니면 목록만 새로 그리면 된다. */

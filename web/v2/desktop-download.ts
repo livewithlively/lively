@@ -12,6 +12,8 @@ import { toast } from '../core.js';
  *  ⚠ 실패하면 릴리스 페이지로 보낸다 — 절대 던지지 않는다. */
 const DL_API = 'https://api.github.com/repos/livewithlively/lively/releases/latest';
 const DL_PAGE = 'https://github.com/livewithlively/lively/releases/latest';
+/** 받는 곳 — 다른 기기에서 열도록 건넬 때 쓴다(#7109). */
+export const DESKTOP_PAGE = DL_PAGE;
 const WIN_INSTALLER = 'https://github.com/livewithlively/lively/releases/download/win-installer/Lively-Setup.exe';
 
 /** 이 브라우저가 도는 OS. 못 가리면 null. */

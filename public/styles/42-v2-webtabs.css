@@ -1,0 +1,133 @@
+/* 42-v2-webtabs.css — 웹 탭 줄(web/v2/web-tabstrip.ts) · 탭 전체 보기 · 웹판 안내(web-page-card.ts). #7109
+   켜진 탭 = 흰 바탕 + 파란 번호 + 굵은 이름. 줄 바탕은 옅은 회색이라 켜진 탭과 그 아래 주소 줄이 한 덩어리로 보인다. */
+.wts { flex: none; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 6px 12px; background: var(--bg-tint); border-bottom: 1px solid var(--line); }
+.wts[hidden] { display: none; }
+.wts-tabs { flex: 1 1 0; min-width: 0; display: flex; gap: 4px; position: relative; scrollbar-width: none; }
+.wts-tabs::-webkit-scrollbar { display: none; }
+.wts-tab { position: relative; flex: none; display: flex; min-width: 0; border-radius: 8px; color: var(--ink-sub); }
+.wts-tab:hover { background: var(--bg-tint-2); color: var(--ink); }
+.wts-tab.on { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line-net), 0 1px 3px rgba(var(--shadow-ink), .12); }
+.wts-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
+.wts button:focus-visible, .wts-list button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.wts-no { order: -1; flex: none; min-width: 8px; font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; color: var(--muted); }
+.on > button > .wts-no { color: var(--blue); font-weight: 700; }
+.wts-fav { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+.wts-fav img { width: 16px; height: 16px; object-fit: contain; border-radius: 3px; }
+.wts-fav svg { width: 16px; height: 16px; }
+.wts-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wts-tab.on .wts-t { font-weight: 700; }
+.wts-x { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: 5px 4px 5px -4px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.wts-x:hover { background: var(--bg-tint-2); color: var(--ink); }
+.wts-x svg { width: 12px; height: 12px; }
+.wts-acts { flex: none; display: flex; gap: 4px; }
+.wts-b { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 32px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: none; color: var(--ink-sub); font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.wts-b:hover { background: var(--bg-tint-2); color: var(--ink); }
+.wts-b svg { width: 14px; height: 14px; }
+/* 탭 수 — 탭 번호와 섞여 보이지 않게 네모 안에 쓴다(휴대폰 브라우저의 탭 수 단추와 같은 모양). */
+.wts-all .wts-n { display: grid; place-items: center; box-sizing: border-box; min-width: 22px; height: 22px; padding: 0 4px; border: 1.5px solid currentColor; border-radius: 6px; font-size: 12px; line-height: 1; }
+/* 끌어 옮기는 중 */
+.wts-tab.drag { opacity: .5; }
+.wts-tab.drop-l::before, .wts-tab.drop-r::before { content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; border-radius: 2px; background: var(--blue); }
+.wts-tab.drop-l::before { left: -3px; } .wts-tab.drop-r::before { right: -3px; }
+
+/* 이름이 다 들어갈 때 */
+.wts[data-mode="labels"] .wts-tab { flex: 1 1 0; min-width: 92px; max-width: 208px; }
+.wts[data-mode="labels"] .wts-tab.on { min-width: 116px; }
+.wts[data-mode="labels"] .wts-tab:not(.on) .wts-x { position: absolute; right: 0; opacity: 0; background: var(--bg-tint-2); }
+.wts[data-mode="labels"] .wts-tab:not(.on):hover .wts-x, .wts[data-mode="labels"] .wts-tab:not(.on):focus-within .wts-x { opacity: 1; }
+/* 다 안 들어갈 때 — 그래도 한 줄. 이름이 없는 탭은 번호와 그림, 넘치면 민다. */
+.wts[data-mode="line"] .wts-tabs { overflow-x: auto; padding: 1px; margin: -1px; }
+.wts[data-mode="line"] .wts-tab { width: 34px; }
+.wts[data-mode="line"] .wts-tab:not(.named) .wts-pick { padding: 0; gap: 3px; justify-content: center; }
+.wts[data-mode="line"] .wts-tab.named { flex: 1 1 92px; min-width: 92px; width: auto; max-width: 208px; }
+.wts[data-mode="line"] .wts-tab.on { flex-basis: 116px; min-width: 116px; }
+.wts[data-mode="line"] .wts-tab.named:not(.on) .wts-x { display: none; }
+/* 좁은 화면 — [앞 탭] [지금 탭] [뒤 탭]. 누르는 칸은 모두 44. */
+.wts[data-mode="near"] { padding: 6px 8px; }
+.wts[data-mode="near"] .wts-tab { flex: 0 0 48px; }
+.wts[data-mode="near"] .wts-pick { height: 44px; padding: 0; gap: 4px; justify-content: center; font-size: 15px; }
+.wts[data-mode="near"] .wts-no { font-size: 13px; }
+.wts[data-mode="near"] .wts-tab.on { flex: 1 1 0; }
+.wts[data-mode="near"] .wts-tab.on .wts-pick { justify-content: flex-start; gap: 7px; padding: 0 0 0 10px; }
+.wts[data-mode="near"] .wts-tab:not(.on):not(.none) { background: var(--bg-tint-2); }
+.wts[data-mode="near"] .wts-tab.none { visibility: hidden; }
+.wts[data-mode="near"] .wts-x { width: 40px; height: 44px; margin: 0; }
+/* 새 탭은 [n] 목록 안에 있다. 윗줄의 더하기와 나란히 서지 않게 한다(#6920). 그 폭은 제목에 준다. */
+.wts[data-mode="near"] .wts-add { display: none; }
+.v2-bs-strip > .wts[data-mode="near"] .wts-add { display: flex; }   /* 이 앱에는 윗줄의 더하기가 없다 */
+.v2-bs-strip:has(> .wts[data-mode="near"]) { flex-wrap: wrap; row-gap: 0; }
+.v2-bs-strip > .wts[data-mode="near"] { flex-basis: 100%; }
+.wts[data-mode="near"] .wts-b { min-width: 44px; height: 44px; font-size: 15px; }
+
+/* [웹 브라우저] 앱 — 바탕과 아랫선은 바깥 줄(.v2-bs-strip)이 갖는다. */
+.v2-bs-strip > .wts { flex: 1 1 0; border: 0; padding: 0; background: none; }
+.v2-bs-strip:has(> .v2-bs-strip > 
+/* 좁은 화면의 윗줄 — 웹 탭은 [웹 n] 한 칸으로 접는다(panes.ts syncWebTabs). */
+.pn-pane > .pn-tabbar > .pn-tabs > .pn-tabwrap.pn-sub-off { display: none; }
+.pn-pane > .pn-tabbar > .pn-tabs > .pn-tabwrap.wts-rep .pn-tab-x { display: none; }
+.pn-pane > .pn-tabbar > .pn-tabs > .pn-tabwrap.wts-rep .pn-tab-lead { visibility: visible; }
+
+/* 탭 전체 보기 — 한 줄에 번호 · 그림 · 제목 · 닫기. */
+.wts-list { display: flex; flex-direction: column; width: 360px; max-width: calc(100vw - 16px); max-height: min(70vh, 560px); padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 32px rgba(var(--shadow-ink), .16); }
+.wts-l-h { flex: none; padding: 4px 8px 8px; font-size: 13px; line-height: 20px; color: var(--ink-sub); }
+.wts-l-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.wts-l-row { display: flex; align-items: center; border-radius: 8px; color: var(--ink); }
+.wts-l-row:hover { background: var(--bg-tint); }
+.wts-l-row.on { background: var(--bg-punch); }
+.wts-l-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 4px 0 8px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.wts-l-pick .wts-no { min-width: 20px; text-align: right; font-size: 13px; }
+.wts-l-row.on .wts-t { font-weight: 700; }
+.wts-l-row .wts-x { width: 28px; height: 28px; margin: 0 4px; }
+.wts-l-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 8px 4px 0; margin-top: 8px; border-top: 1px solid var(--line-row); }
+@media (max-width: 900px) {
+  .wts-l-pick { height: 48px; gap: 12px; font-size: 16px; }
+  .wts-l-pick .wts-no { font-size: 15px; }
+  .wts-l-row .wts-x { width: 44px; height: 44px; margin: 0; }
+  .wts-l-h { font-size: 15px; }
+  .wts-l-foot .btn { min-height: 44px; }
+}
+/* 폰 — 아래에서 올라오는 판. 목록이 길어도 엄지가 닿는다. */
+@media (max-width: 640px) {
+  .wts-list { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-width: none; max-height: 76dvh; padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .42); }
+}
+
+/* ── 웹 브라우저로 연 라이블리의 웹 칸 ── */
+.pn-web.as-card .pn-webframe, .pn-web.as-card .pn-zoom, .pn-web.as-card .pn-web-note, .pn-web-remote-host:has(.as-card) > .pn-remote-hint { display: none; }
+.wpc { position: absolute; inset: 0; overflow-y: auto; background: var(--bg-tint); scrollbar-width: thin; container: wpc / inline-size; }
+.wpc[hidden] { display: none; }
+.wpc-in { display: flex; flex-direction: column; gap: 12px; max-width: 480px; margin: 0 auto; padding: 16px 16px calc(16px + var(--pn-dock-b, 0px)); }
+.wpc-page, .wpc-app { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.wpc-page { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; }
+.wpc-from { display: flex; align-items: center; gap: 6px; max-width: 100%; margin: 0; font-size: 12.5px; line-height: 18px; color: var(--muted); }
+.wpc-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpc-fav, .wpc-fav img, .wpc-fav svg { width: 16px; height: 16px; flex: none; }
+.wpc-t { font-size: 15px; line-height: 22px; color: var(--ink); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.wpc-d { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-sub); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.wpc-d[hidden] { display: none; }
+.wpc-page .btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; }
+.wpc-page .btn svg { width: 13px; height: 13px; }
+.wpc-app { overflow: hidden; padding: 0 16px 16px; }
+.wpc-app h3 { margin: 16px 0 8px; font-size: 16px; line-height: 24px; font-weight: 700; color: var(--ink); word-break: keep-all; }
+.wpc-app ul { margin: 0 0 16px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.wpc-app li { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 20px; color: var(--ink-sub); word-break: keep-all; }
+.wpc-app li svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--blue); }
+.wpc-app > .btn { width: 100%; min-height: 40px; justify-content: center; }
+.wpc-f { margin: 8px 0 0; font-size: 12.5px; line-height: 18px; color: var(--muted); word-break: keep-all; }
+.wpc-try { align-self: center; font-size: 12.5px; }
+.wpc-pic { display: flex; flex-direction: column; gap: 8px; margin: 0 -16px; padding: 16px; background: var(--bg-punch); border-bottom: 1px solid var(--line); }
+.wpc-say { align-self: flex-end; margin: 0; padding: 6px 12px; border-radius: 12px; background: var(--blue); color: var(--surface); font-size: 12.5px; line-height: 18px; }
+.wpc-win { border: 1px solid var(--line-net); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.wpc-win-t { display: flex; gap: 4px; padding: 5px 8px 0; background: var(--bg-tint-2); }
+.wpc-win-t i { min-width: 40px; padding: 2px 0; border-radius: 6px 6px 0 0; font-style: normal; font-size: 11px; line-height: 16px; font-weight: 600; text-align: center; color: var(--muted); }
+.wpc-win-t i.on { background: var(--surface); color: var(--blue); }
+.wpc-win-b { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 12px; }
+.wpc-win-b s { display: block; height: 16px; width: 72%; border: 1px solid var(--line); border-radius: 5px; }
+.wpc-win-b s.typed { border-color: var(--blue); background: linear-gradient(var(--line-net-2), var(--line-net-2)) 7px 50% / 42% 5px no-repeat; }
+.wpc-win-b u { align-self: flex-start; padding: 2px 14px; border-radius: 6px; background: var(--blue); color: var(--surface); font-size: 11px; line-height: 18px; font-weight: 600; text-decoration: none; }
+.wpc-ai { position: absolute; left: 52px; bottom: 2px; display: flex; align-items: center; gap: 1px; padding-right: 6px; border-radius: 6px; font-size: 11px; line-height: 16px; font-weight: 700; color: var(--ink); }
+.wpc-ai svg { width: 17px; height: 17px; fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; }
+@media (max-width: 900px) {
+  .wpc-t { font-size: 17px; line-height: 24px; } .wpc-d, .wpc-app li { font-size: 15px; line-height: 22px; }
+  .wpc-app h3 { font-size: 18px; line-height: 26px; } .wpc-from, .wpc-f, .wpc-try { font-size: 14px; line-height: 20px; }
+  .wpc-app > .btn, .wpc-page .btn, .wpc-try { min-height: 44px; }
+}

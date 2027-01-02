@@ -46,6 +46,7 @@ import { FILES_TO_EVT, KDOC_EVT, fileFace, kindOf, VIEWER_EVT, VIEWER_MOVED_EVT,
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
 import { touchOnly } from '../lib/touch-only.js';
+import { webTabs } from './web-tabstrip.js';   // #7109 웹 탭 줄
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 import { MUST_APPS, addedAppsFromLast } from '../lib/default-apps.js';   // #6256 후속 — 물려받기 없앰 · 더해 둔 앱은 기본 앱으로
@@ -976,6 +977,41 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
   if (typeof MutationObserver === 'function') new MutationObserver(syncSubMore).observe(subBarSlot, { childList: true, subtree: true });
   const dockTop = (): boolean => !narrow();
+  //  #7109 웹 탭은 제 줄을 따로 갖는다(web-tabstrip.ts) — 곁칸 머리 줄 바로 아래. 번호는 열쇠의 번호(tabNum)라 AI 가 말하는 «3번 탭» 과 같다.
+  const webKeys = (): TabKey[] => zoneTabs('side').filter((k) => appOf(k) === 'web');
+  const wts = webTabs({
+    tabs: () => webKeys().map((k) => ({ key: k, no: tabNum(k), name: tabName(k), face: leadKey(k), fixed: isPinned(k) })),
+    active: () => (sidePane.act && appOf(sidePane.act) === 'web' ? sidePane.act : null),
+    art: (k) => leadArt(k, 16),
+    pick: (k) => activate('side', k),
+    close: (k) => closeTab('side', k),
+    menu: (e, k) => tabMenu(e, 'side', k),
+    move: (k, to) => { const at = webKeys()[to]; if (at) reorderTab('side', k, zoneTabs('side').indexOf(at)); },
+    newTab: () => openFromBlank('web'),
+    near: () => narrow(),
+    reopen: { hint: () => (closedStack.length ? closedHint() : null), run: () => reopenClosed() },
+  });
+  wts.el.hidden = true;
+  sidePane.bar.after(wts.el);
+  /** 웹 탭 줄을 지금 배치에 맞춘다. 좁은 화면에서는 윗줄에 웹을 한 칸(웹 n)으로 접고, 웹을 보는 동안만 이 줄이 선다. */
+  function syncWebTabs(): void {
+    const keys = webKeys(), n = narrow();
+    const on = keys.length > 0 && !!sidePane.act && appOf(sidePane.act) === 'web';
+    wts.el.hidden = !on;
+    sidePane.root.classList.toggle('wts-on', on);
+    const rep = n && keys.length ? (on ? sidePane.act! : recent.side.find((k) => keys.includes(k)) ?? keys[0]) : null;
+    for (const [k, w] of tabNodes(sidePane)) {
+      if (n && appOf(k) === 'web') w.classList.toggle('pn-sub-off', k !== rep);
+      w.classList.toggle('wts-rep', k === rep);
+      if (k !== rep) continue;
+      const name = partDef('web').name;
+      w.querySelector('.pn-tab-lead')?.replaceChildren(pnIcon(glyphAt(partDef('web').icon, 14), 'pn-i sm'));
+      const t = w.querySelector('.pn-tab-t') as HTMLElement | null;
+      if (t) { t.textContent = `${name} ${keys.length}`; delete t.dataset.full; }
+      const b = w.querySelector('.pn-tab'); b?.setAttribute('aria-label', `${name} 탭 ${keys.length}개`); b?.setAttribute('title', `${name} 탭 ${keys.length}개`);
+    }
+    if (on) wts.sync();
+  }
   //  곁칸 폭에 다 안 들어가면 독은 줄 안에서 옆으로 민다(pane-dock fit) — 세로 휠로도 밀고(탭 띠와 같은 문법), 잘린 쪽 끝은 흐린다.
   dockSlot.addEventListener('wheel', (e: WheelEvent) => {
     if (e.shiftKey || !e.deltaY || dockSlot.scrollWidth <= dockSlot.clientWidth + 1) return;
@@ -2207,7 +2243,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const actApp = actK ? appOf(actK) : blank;
     const inSub = (k: TabKey): boolean => tabBase(k) !== 'sessions' && !!actApp && appOf(k) === actApp;
     //  빈 화면이어도 아래 줄은 세운다 — 머리 높이가 출렁이지 않고, 여럿 띄우는 앱(웹)은 그 줄에 [＋ 새 탭] 이 선다.
-    const sub = top && (list.some(inSub) || !!blank);
+    //  #7109 웹은 제 탭 줄(wts)이 이 줄을 대신한다. 탭이 하나도 없을 때의 [＋ 새 탭] 은 종전 줄에 선다.
+    const sub = top && (list.some(inSub) || !!blank) && !(actApp === 'web' && !blank);
     pane.root.classList.toggle('dock-sub', sub);
     pane.root.classList.toggle('pn-blank-on', !!blank);
     for (const [k, w] of tabNodes(pane)) w.classList.toggle('pn-sub-off', top && !inSub(k));
@@ -2247,6 +2284,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       // 세션만 든 칸에는 탭도 손잡이도 없다 → 줄 자체를 감춘다(빈 띠가 남으면 그게 더 이상하다).
       pane.bar.hidden = pane.tabs.childElementCount === 0 && pane.tail.childElementCount === 0;
     }
+    if (zone === 'side') syncWebTabs();
     //  마우스로 막 닫은 줄이면 얼려 둔 폭 그대로(다음 × 가 커서 밑에 남는다), 아니면 새로 잰다.
     if (pane.frozen) applyFreeze(pane); else fit(pane);
     //  #5869 안 07 — 독 아래 탭 줄의 밑줄은 폭을 다시 잰 뒤(켜진 탭은 × 자리만큼 넓다) 같은 앱의 탭 사이에서만 옮겨 간다
@@ -2307,6 +2345,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (b && b.getAttribute('style') !== ac) { b.setAttribute('style', ac); wrapEl.style.setProperty('--ac', `var(--gi-c-${tabColor(key)})`); }
       wrapEl.classList.toggle('on', key === act);
     }
+    if (zone === 'side') syncWebTabs();
     fit(pane);
     if (zone === 'side' && pane.root.classList.contains('dock-sub')) slideMark(pane.tabs, wrapsOf(pane), (w) => w.dataset.tab || '');   // #5869 안 07
   }
@@ -2822,6 +2861,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       sessAskOff?.(); sessAskOff = null;   // #5713
       window.removeEventListener(ASK_FOCUS_EVT, onAskFocus);
       cancelTabDrag(); thawAll();   // #3870 — 끄는 중이던 탭 · 얼림 감시(window pointermove)를 걷는다
+      wts.destroy();
       dock?.destroy(); dock = null;   // #4443
       card?.destroy();
       swap?.destroy();

@@ -113,7 +113,9 @@ async function PAGE_MAIN() {
   //  부품마다(진단용) — 종류 · 숨김 · 실린 주소.
   const partsInfo = () => $$(".pn-part", side()).map((p) => ({ cls: p.className, hidden: p.hidden, src: p.querySelector("iframe") ? p.querySelector("iframe").getAttribute("src") : null }));
   //  보이는 웹 칸의 주소 — 웹 칸은 바깥 상자(원격 화면 자리) 안에 iframe 칸이 한 겹 더 있다. 숨김은 바깥 상자에 걸리므로 조상까지 본다.
-  const shownSrc = () => { const f = $$("iframe.pn-webframe", side()).find((x) => !x.closest("[hidden]")); return f ? f.getAttribute("src") : null; };
+  //  #7109 다른 사이트는 프레임 대신 안내(.wpc)로 선다. 그때 보이는 주소는 안내의 [새 탭에서 열기] 가 가진다.
+  const shownSrc = () => { const f = $$("iframe.pn-webframe", side()).find((x) => !x.closest("[hidden]")); if (!f) return null;
+    const c = f.parentElement.querySelector(".wpc:not([hidden]) .wpc-page a"); return c ? c.getAttribute("href") : f.getAttribute("src"); };
   R.before = { tabs: tabs(), on: onTab(), src: shownSrc() };
 
   try {

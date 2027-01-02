@@ -14,7 +14,7 @@ const bundle = buildSync({
   define: { "import.meta.url": "location.href" }, alias: LIVELY_NAMES, loader: { ".css": "empty" },
   bundle: true, format: "iife", logLevel: "error", globalName: "B", write: false, platform: "browser",
 }).outputFiles[0].text.replace(/<\/script/g, "<\\/script");
-const copy = ["01-base.css", "03-components.css", "40-v2.css"].map(f => path.join(root, "public/styles", f));
+const copy = ["01-base.css", "03-components.css", "40-v2.css", "42-v2-webtabs.css"].map(f => path.join(root, "public/styles", f));
 
 async function check() {
   // 가상 시계에서는 화면 갱신 시점이 일정하지 않아 폭 변경 알림만 직접 보낸다. 크기와 스크롤은 실제 DOM에서 잰다.
@@ -49,9 +49,9 @@ async function check() {
   const app = B.browserSurface({ url, onUrl: u => saved.push(u) });
   document.body.append(app.root);
   const q = sel => app.root.querySelector(sel);
-  const picks = () => [...app.root.querySelectorAll(".v2-bs-pick")];
+  const picks = () => [...app.root.querySelectorAll(".wts-pick")];
   const current = () => q(".v2-bs-panel:not([hidden])");
-  const active = () => q('.v2-bs-pick[aria-pressed="true"]').textContent;
+  const active = () => q('.wts-pick[aria-selected="true"]').textContent;
   const first = current().querySelector("webview");
   first.getWebContentsId = () => 10;
   ok(active() === "a.example" && subs === 1, "앱만 열어도 새 탭 알림 수신");
@@ -63,7 +63,7 @@ async function check() {
   ok(!routes.some(r => r.type === "lively:open-route") && first.closest(".v2-bs-panel").hidden, "원래 탭을 남기고 별도 앱을 열지 않는다");
   q(".v2-bs-acts button").click();
   ok(current().querySelector("webview") === first && !q(".pw-app"), "암호 관리를 닫으면 같은 탭으로 돌아온다");
-  q(".v2-bs-add").click();
+  q(".wts-add").click();
   const addr = current().querySelector("input");
   ok(active() === "새 탭" && document.activeElement === addr && !addr.value, "새 탭에서 주소 입력");
   addr.value = "mail.example";
@@ -78,7 +78,7 @@ async function check() {
   ok(current().contains(first) && mail.isConnected && !mail.offsetWidth && saved.at(-1) === url, "이전 탭 복귀와 원래 페이지 유지");
   mail.dispatchEvent(new Event("did-finish-load"));
   ok(saved.at(-1) === url && current().querySelector("button").disabled, "뒤 탭 사건은 현재 주소와 뒤로 버튼에 영향 없음");
-  picks()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  picks()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
   ok(document.activeElement === picks()[1], "방향키로 탭 이동");
   ok(current().contains(mail) && !current().querySelector("button").disabled, "탭별 방문 기록 유지");
   notify({ guest: 11, url: "https://verify.example/" });
@@ -102,22 +102,22 @@ async function check() {
     const strip = q(".v2-bs-strip"), bar = current().querySelector(".v2-bs-bar");
     const link = bar.querySelector("a");
     ok(link.innerText.trim() === (width <= 480 ? "↗" : "기본 브라우저에서 열기 ↗"), width + "px 외부 열기");
-    const box = q(".v2-bs-list").getBoundingClientRect();
-    const selected = q('[aria-pressed="true"]').getBoundingClientRect();
+    const box = q(".wts-tabs").getBoundingClientRect();
+    const selected = q('.wts-tab.on').getBoundingClientRect();
     ok(selected.right <= box.right + 1 && selected.left >= box.left - 1, width + "px 선택 탭 노출");
-    ok(strip.scrollWidth <= strip.clientWidth && bar.scrollWidth <= bar.clientWidth && q(".v2-bs-add").offsetWidth, width + "px 화면 폭");
+    ok(strip.scrollWidth <= strip.clientWidth && bar.scrollWidth <= bar.clientWidth && q(".wts-add").offsetWidth, width + "px 화면 폭");
   }
-  q(".v2-bs-tab:last-child .v2-bs-close").click();
+  q(".wts-tab:last-child .wts-x").click();
   ok(active() === "verify.example", "뒤 탭 닫기");
-  picks()[2].dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+  picks()[2].dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
   ok(active() === "받은편지함", "활성 탭 닫기");
   notify({ guest: 10, url: "https://other.example/", background: true });
   notify({ guest: 11, url: "https://verify.example/" });
-  q(".v2-bs-tab:last-child .v2-bs-close").click();
+  q(".wts-tab:last-child .wts-x").click();
   ok(active() === "받은편지함", "다른 탭을 건너뛰고 링크를 연 탭으로 복귀");
-  q(".v2-bs-tab:last-child .v2-bs-close").click();
-  q(".v2-bs-close").click();
-  q(".v2-bs-close").click();
+  q(".wts-tab:last-child .wts-x").click();
+  q(".wts-x").click();
+  q(".wts-x").click();
   ok(picks().length === 1 && active() === "새 탭" && !mail.isConnected, "마지막 탭을 닫으면 빈 탭");
   const last = current().querySelector("webview");
   last.getWebContentsId = () => 12;
@@ -130,7 +130,7 @@ async function check() {
   disabled.destroy();
   delete window.livelyDesktop;
   const web = B.browserSurface({ url });
-  ok(!web.root.querySelector("webview") && web.root.querySelector(".v2-bs-fallback a").href === url, "일반 웹에서 외부 열기 유지");
+  ok(!web.root.querySelector("webview") && web.root.querySelector(".wpc-page a").href === url, "일반 웹에서 외부 열기 유지");
   web.destroy();
   return checks;
 }
