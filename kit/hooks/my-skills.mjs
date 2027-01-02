@@ -6,7 +6,9 @@
 //  구성원마다 폴더가 따로 있는 자리(CLAUDE_CONFIG_DIR · CODEX_HOME 을 라이블리가 정해 준 대화)에서는 대화를 연 사람이 곧 폴더의 주인이다.
 //
 // 상태(my-skills.json): { account, all: { 계정: { skills, skip, items, sent } } }. 스킬마다
-//  hash = 모든 폴더를 맞춘 마지막 내용 · seen = 폴더마다 마지막으로 본 내용 · at = 지금 있는 폴더 · known = 놓은 적이 있는 폴더 · off = 꺼 둠.
+//  hash = 모든 폴더를 맞춘 마지막 내용 · seen = 폴더마다 마지막으로 본 내용 · at = 지금 있는 폴더 · known = 놓은 적이 있는 폴더 · t = 맞추거나 비운 때
+//  · off = 꺼 둠 · clear = 꺼 두면서 비운 폴더 · back = 다시 받은 것을 아직 알리지 못함 · used = «저장된 내용으로» 를 적용한 뒤 아직 알리지 못함 · ask = 사람이 고를 때까지 올리지 않음.
+//  skip = { 스킬: [폴더] } 다른 사람이 놓은 것. 그 폴더들이 없어질 때까지 다루지 않는다.
 //  폴더는 경로로 적는다. 같은 컴퓨터에서 설정 폴더(CLAUDE_CONFIG_DIR)를 바꿔 여는 사람이 있다.
 //
 // 지우지 않는다: 끄거나 지우거나 바꿀 때 지금 있던 폴더는 ~/.lively 안의 보관 자리로 옮긴다. 스킬 폴더 안에서 이름만 바꾸면 안 된다.
@@ -39,7 +41,9 @@ function move(from, to) {
   catch (e) {
     if (e?.code !== "EXDEV") throw e;
     cpSync(from, to, { recursive: true, verbatimSymlinks: true });
-    rmSync(from, { recursive: true, force: true });
+    try { rmSync(from, { recursive: true, force: true }); }
+    //  일부만 지워졌다(윈도우에서 열려 있는 파일). 반쪽을 남기면 다음에 고친 것으로 보인다.
+    catch (err) { cpSync(to, from, { recursive: true, verbatimSymlinks: true, force: false }); rmSync(to, { recursive: true, force: true }); throw err; }
   }
 }
 
@@ -80,6 +84,17 @@ export function writeFiles(dir, files) {
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, Buffer.from(f.data, "base64"), { mode: f.x ? 0o755 : 0o644, flag: "wx" });
     if (f.x) { try { chmodSync(p, 0o755); } catch { /* 윈도우 */ } }
+  }
+}
+
+/** 계정에 저장하지 않는 node_modules 는 새 내용으로 바꿀 때 그대로 옮긴다. */
+function carryModules(from, to) {
+  let list = []; try { list = readdirSync(from, { withFileTypes: true }); } catch { return; }
+  for (const e of list) {
+    if (!e.isDirectory()) continue;
+    const a = join(from, e.name), b = join(to, e.name);
+    if (e.name === "node_modules") { try { if (!stat(b)) move(a, b); } catch { /* 다시 설치하면 된다 */ } }
+    else if (!IGNORE.has(e.name) && stat(b)?.isDirectory()) carryModules(a, b);
   }
 }
 
@@ -135,7 +150,8 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
     catch { try { writeFileSync(STATE, JSON.stringify(s), { mode: 0o600 }); } catch { /* 다음에 다시 쓴다 */ } finally { rmSync(tmp, { force: true }); } }
   }
   //  keep- 로 시작하는 것은 기한이 지나도 치우지 않는다. 계정에 저장한 적이 없어 여기에만 있는 내용이다.
-  const stash = (dir, id, key, keep = false) => { move(dir, join(TRASH, `${keep ? "keep-" : ""}${now()}-${id}-${key}`)); };
+  const trashName = (id, key, keep) => join(TRASH, `${keep ? "keep-" : ""}${now()}-${id}-${key}`);
+  const stash = (dir, id, key, keep) => move(dir, trashName(id, key, keep));
   function sweepTrash() {
     try { for (const n of readdirSync(TRASH)) { const at = Number(n.split("-")[0]); if (at && now() - at > KEEP_DAYS * 86_400_000) rmSync(join(TRASH, n), { recursive: true, force: true }); } } catch { /* 없음 */ }
   }
@@ -157,15 +173,19 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
     return found;
   }
 
+  const offState = (id, k) => ({ hash: k?.hash, seen: k?.seen ?? {}, at: [], off: true, t: k?.off ? k.t : now(),
+    clear: [...new Set([...(k?.off && k.clear || []), ...places.filter((q) => existsSync(q.root) && !stat(join(q.root, id))).map((q) => q.root)])] });
+
   /** 다 만든 폴더를 한 번에 놓는다. 있던 폴더는 보관하고, 놓지 못하면 되돌린다. */
-  function put(place, id, files) {
+  function put(place, id, files, keep) {
     const dir = join(place.root, id), tmp = join(home.base, "skills-tmp", randomUUID());
     try {
       writeFiles(tmp, files);
       mkdirSync(place.root, { recursive: true });
       let old = null;
-      if (stat(dir)) { old = join(TRASH, `${now()}-${id}-${place.key}`); move(dir, old); }
+      if (stat(dir)) { old = trashName(id, place.key, keep); move(dir, old); }
       try { move(tmp, dir); } catch (e) { if (old) move(old, dir); throw e; }
+      if (old && !stat(old).isSymbolicLink()) carryModules(old, dir);
       return true;
     } catch { return false; }
     finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -184,44 +204,59 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
     try {
       const account = `${p.member}@${home.gateway}`, disk = loadState()?.all ? loadState() : { account: null, all: {} };
       const local = scan(team), mine = new Map(p.skills.map((s) => [s.id, s]));
-      const st = disk.all[account] ??= { skills: {}, skip: [] };
+      const st = disk.all[account] ??= { skills: {}, skip: {} };
+      for (const [id, roots] of Object.entries(st.skip)) if (!roots.some((root) => stat(join(root, id)))) delete st.skip[id];
       if (disk.account && disk.account !== account && disk.account.slice(0, disk.account.lastIndexOf("@")) !== p.member) {
-        //  다른 사람이 로그인했다. 이 사람과 맞춘 적이 없는 폴더는 앞 사람의 것이라 올리거나 지우지 않는다.
-        st.skip = [...new Set([...st.skip, ...[...local.keys()].filter((id) => !st.skills[id])])];
+        //  다른 사람이 로그인했다. 이 사람과 맞춘 내용이 아닌 폴더는 앞 사람의 것일 수 있어 올리거나 지우지 않는다. 쓰는 중인 스킬이면 사람이 고른다.
+        for (const [id, { at }] of local) {
+          const k = st.skills[id], s = mine.get(id);
+          const other = at.filter((h) => !k || k.clear?.includes(h.root) || readSkill(h.dir).hash !== (k.seen?.[h.root] ?? k.hash));
+          if (!other.length) continue;
+          if (k && !k.off && s?.on && !s.deleted_at) k.ask = true; else st.skip[id] = other.map((h) => h.root);
+        }
       }
       disk.account = account;
       const items = {}, removed = [], restored = [];
       for (const id of new Set([...mine.keys(), ...local.keys()])) {
         if (left(1) <= 0) break;
-        if (st.skip.includes(id)) continue;
-        const s = mine.get(id), here = local.get(id)?.at ?? [], teamAt = local.get(id)?.team ?? new Set(), k = st.skills[id];
+        if (st.skip[id]) continue;
+        const s = mine.get(id), here = local.get(id)?.at ?? [], teamAt = local.get(id)?.team ?? new Set();
+        //  알린 것이 서버에 닿았다(답만 받지 못했다).
+        if (s?.on && st.skills[id]?.back) { if (st.skills[id].off) delete st.skills[id]; else delete st.skills[id].back; }
+        if (!s?.use && st.skills[id]?.used) delete st.skills[id].used;
+        const k = st.skills[id];
+        //  계정에 저장된 적이 없는 내용인가.
+        const unsaved = (dir, root) => { const h = readSkill(dir).hash; return !h || (h !== s?.hash && h !== (k?.seen?.[root] ?? k?.hash)); };
+        const heldAt = (q) => join(home.base, "skills-off", `${sha(q.root).slice(0, 12)}-mine`, id);
         try {
           // ── 계정에서 지웠다 ──
           //  지운 뒤에 사람이 새로 받은 것은 지우지 않는다. 맞춘 적이 있는 폴더는 그 뒤에 바뀐 것만 새것이다(컴퓨터의 시계가 서버보다 빨라도 되살아나지 않게).
           if (s?.deleted_at && !here.some((h) => h.ctime > Math.max(Date.parse(s.deleted_at), k?.t ?? 0))) {
-            for (const h of here) { stash(h.dir, id, h.key, !k && readSkill(h.dir).hash !== s.hash); changed = true; }
-            for (const q of places) { const held = join(home.base, "skills-off", `${sha(q.root).slice(0, 12)}-mine`, id); if (stat(held)) stash(held, id, q.key); }
-            delete st.skills[id];
+            for (const h of here) { stash(h.dir, id, h.key, unsaved(h.dir, h.root)); changed = true; }
+            for (const q of places) if (stat(heldAt(q))) stash(heldAt(q), id, q.key, unsaved(heldAt(q), q.root));
+            //  다른 설정 폴더에 남은 사본도 지울 수 있게 맞춘 때를 남긴다.
+            if (k) st.skills[id] = { hash: k.hash, seen: k.seen ?? {}, at: [], t: k.t };
             continue;
           }
           const live = s && !s.deleted_at ? s : null;
           // ── 꺼 두었다 ──
           if (live && !live.on) {
-            if (here.length && k?.off) { restored.push(id); delete st.skills[id]; }   // 끈 뒤에 사람이 다시 받았다
+            //  끈 뒤에 사람이 다시 받았다: 비운 폴더에 다시 생겼거나, 끈 뒤에 쓴 것이다. 다른 설정 폴더에 남아 있던 사본은 다시 받은 것이 아니다.
+            if (here.length && (k?.back || (k?.off && here.some((h) => k.clear?.includes(h.root) || h.ctime > k.t)))) { restored.push(id); k.back = true; }
             else {
               for (const h of here) {
                 const held = join(holdDir(home.base, h.root, "mine"), id);
-                if (stat(held)) stash(held, id, h.key);
+                if (stat(held)) stash(held, id, h.key, unsaved(held, h.root));
                 move(h.dir, held); changed = true;
               }
-              st.skills[id] = { hash: k?.hash, seen: k?.seen ?? {}, at: [], off: true };
+              st.skills[id] = offState(id, k);
               continue;
             }
           }
           // ── 다시 켰다: 보관한 폴더를 되돌린다 ──
           if (live?.on && k?.off) {
             for (const q of places) {
-              const held = join(home.base, "skills-off", `${sha(q.root).slice(0, 12)}-mine`, id), dir = join(q.root, id);
+              const held = heldAt(q), dir = join(q.root, id);
               if (!stat(held) || stat(dir)) continue;
               move(held, dir); changed = true;
               here.push({ ...q, dir, link: !!stat(dir)?.isSymbolicLink(), git: !!stat(join(dir, ".git")), ctime: now() });
@@ -232,12 +267,12 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
           //  스킬 폴더가 통째로 없는 것은 지운 것이 아니라 아직 안 보이는 것일 수 있다(디스크를 잇기 전). AI 도구를 지운 자리는 세지 않는다.
           const were = live && k && !k.off && !here.length && !teamAt.size ? k.at.filter((root) => existsSync(dirname(root))) : [];
           if (were.length && were.every((root) => existsSync(root) && !stat(join(root, id)))) {
-            removed.push([id, k]); st.skills[id] = { hash: k.hash, seen: k.seen ?? {}, at: [], off: true };
+            removed.push([id, k]); st.skills[id] = offState(id, k);
             continue;
           }
           const read = here.map((h) => ({ ...h, ...readSkill(h.dir) })), bad = read.find((h) => h.why);
           if (bad) { items[id] = { s: "blocked", why: bad.why }; continue; }
-          const use = live?.use, hashes = new Set(read.map((h) => h.hash));
+          const use = k?.used ? undefined : live?.use, hashes = new Set(read.map((h) => h.hash));
           let want = live?.hash ?? null, source = null;
           //  고친 것 = 그 폴더에서 마지막으로 본 내용과도, 계정의 내용과도 다르다. 설치하지 못해 옛 내용이 남은 폴더는 고친 것이 아니다.
           const seen = (h) => k?.seen?.[h.root] ?? k?.hash, differ = read.filter((h) => h.hash !== want);
@@ -255,7 +290,7 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
             if (!await upload(read[0], null)) continue;
           } else if (use === "computer" ? differ.length : edited.length && use !== "account") {
             //  이 컴퓨터에서만 고쳤으면 올린다. 계정도 바뀌었거나 두 폴더의 내용이 서로 다르면 사람이 고른다.
-            const only = versions.size === 1 && edited.every((h) => seen(h) === live.hash);
+            const only = !k?.ask && versions.size === 1 && edited.every((h) => seen(h) === live.hash);
             if (!(only || use === "computer") || !await upload(edited[0] ?? differ[0], live.hash)) { items[id] ??= { s: "diff" }; continue; }
           }
           const need = places.filter((q) => q.key !== "shared" && !teamAt.has(q.key)
@@ -273,12 +308,13 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
               const h = read.find((x) => x.key === q.key);
               //  링크가 가리키는 폴더와 git 으로 받은 폴더는 다른 도구가 관리한다. 사람이 바꾸기로 골랐을 때만 떼고 설치한다.
               if ((h?.link || h?.git) && use !== "account") { if (h.link && (at.has(shared) || stale.some((x) => same(x.dir, h.dir)))) continue; items[id] = { s: "diff", why: h.link ? "link" : "git" }; failed = true; continue; }
-              if (put(q, id, source)) { at.add(q.root); changed = true; } else failed = true;
+              if (put(q, id, source, !!h && unsaved(h.dir, h.root))) { at.add(q.root); changed = true; } else failed = true;
             }
             for (const h of read) if (h.link && readSkill(h.dir).hash === want) at.add(h.root);
           }
           const last = { ...k?.seen }; for (const h of read) last[h.root] = h.hash; for (const root of at) last[root] = want;
-          st.skills[id] = { hash: failed ? k?.hash : want, seen: last, at: [...new Set([...at, ...read.map((h) => h.root)])], known: [...new Set([...(k?.known ?? []), ...at])], t: now() };
+          st.skills[id] = { hash: failed ? k?.hash : want, seen: last, at: [...new Set([...at, ...read.map((h) => h.root)])], known: [...new Set([...(k?.known ?? []), ...at])], t: now(),
+            ...(k?.back ? { back: true } : {}), ...(live?.use === "account" && !failed ? { used: true } : {}) };
           if (!failed) items[id] = { s: "ok" }; else items[id] ??= { s: "blocked", why: "write" };
         } catch { items[id] = { s: "blocked", why: "write" }; }
       }
@@ -288,13 +324,18 @@ export function mySkills({ HOME, home, hostEffects, machineId, host, env = proce
       for (const id of Object.keys(st.skills)) if (!mine.has(id) && !local.has(id)) delete st.skills[id];
       //  달라진 것이 있거나 하루가 지났을 때만 알린다.
       const key = sha(JSON.stringify([items, host]));
-      if (removed.length || restored.length || st.sent !== key || now() - (st.sent_at ?? 0) > 86_400_000) {
+      const used = Object.keys(st.skills).filter((id) => st.skills[id].used);
+      if (removed.length || restored.length || used.length || st.sent !== key || now() - (st.sent_at ?? 0) > 86_400_000) {
         //  알리는 동안 끊겨도 폴더에 한 일은 남게 먼저 적는다. 지운 것은 알린 다음에 적는다. 못 알렸으면 다음에 다시 판정한다.
         const gone = removed.map(([id]) => [id, st.skills[id]]);
         for (const [id, k] of removed) st.skills[id] = k;
         saveState(disk);
-        const r = await api("/api/ui/me/skills/state", Math.max(REPORT_MS, Math.min(3000, deadline - now())), { machine_id: machineId, host, items, removed: removed.map(([id]) => id), restored });
-        if (r.status === 200) { st.sent = key; st.sent_at = now(); for (const [id, v] of gone) st.skills[id] = v; }
+        const r = await api("/api/ui/me/skills/state", Math.max(REPORT_MS, Math.min(3000, deadline - now())), { machine_id: machineId, host, items, removed: removed.map(([id]) => id), restored, used });
+        if (r.status === 200) {
+          st.sent = key; st.sent_at = now(); for (const [id, v] of gone) st.skills[id] = v;
+          for (const id of used) delete st.skills[id].used;
+          for (const id of restored) { if (st.skills[id]?.off) delete st.skills[id]; else delete st.skills[id]?.back; }
+        }
       }
       saveState(disk);
       sweepTrash();

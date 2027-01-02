@@ -66,7 +66,7 @@ export const meSkillsCapabilities: Capability[] = [
     }),
 
   restRead("me_skills_state", "내 스킬 설치 상태(세션훅)",
-    "세션훅이 이 컴퓨터의 설치 상태를 알린다. removed = 사람이 이 컴퓨터에서 폴더를 지운 스킬, restored = 꺼 둔 뒤 사람이 다시 받은 스킬.",
+    "세션훅이 이 컴퓨터의 설치 상태를 알린다. removed = 사람이 이 컴퓨터에서 폴더를 지운 스킬, restored = 꺼 둔 뒤 사람이 다시 받은 스킬, used = 고른 대로 바꾼 스킬.",
     [{ method: "POST", paths: ["/api/ui/me/skills/state"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const member = me(user), mid = machine(input.machine_id);
@@ -80,7 +80,7 @@ export const meSkillsCapabilities: Capability[] = [
       }
       for (const id of ids(input.removed)) await store.setSkillMachineOff(member, id, mid, true);
       for (const id of ids(input.restored)) { await store.setSkillMachineOff(member, id, mid, false); await store.setSkillEnabled(member, id, true); }
-      await store.clearSkillResolve(member, mid, Object.keys(items).filter((id) => items[id].s === "ok"));   // 고른 대로 맞췄다
+      await store.clearSkillResolve(member, mid, [...Object.keys(items).filter((id) => items[id].s === "ok"), ...ids(input.used)]);   // 고른 대로 맞췄다
       await store.saveSkillDevice(member, mid, str(input.host ?? "", "host", 200).trim() || null, items);
       return { ok: true };
     }),

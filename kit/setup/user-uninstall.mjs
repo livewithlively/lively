@@ -398,7 +398,10 @@ function uninstallHarnessAssets(harness) {
 //  짝: kit/hooks/my-skills.mjs holdDir. 같은 이름이 이미 있으면 덮지 않는다. purge(복구할 수 없게 지움)면 되돌리지 못한 것을 ~/lively-skills-backup 에 남긴다.
 export function restoreHeldSkills(base, dry = false, purge = false) {
   let back = 0;
-  const top = join(base, "skills-off");
+  const top = join(base, "skills-off"), keep = join(dirname(base), "lively-skills-backup");
+  const save = (from, name) => { mkdirSync(keep, { recursive: true }); cpSync(from, join(keep, name), { recursive: true, verbatimSymlinks: true }); };
+  //  계정에 저장된 적이 없어 여기에만 있는 내용(my-skills.mjs 가 keep- 로 적는다).
+  if (purge && !dry) { let kept = []; try { kept = readdirSync(join(base, "skills-trash")); } catch { /* 없음 */ } for (const n of kept) if (n.startsWith("keep-")) save(join(base, "skills-trash", n), n.slice(5)); }
   let dirs = []; try { dirs = readdirSync(top); } catch { return 0; }
   for (const d of dirs) {
     let root = ""; try { root = readFileSync(join(top, d, ".root"), "utf8").trim(); } catch { continue; }
@@ -409,7 +412,7 @@ export function restoreHeldSkills(base, dry = false, purge = false) {
       let done = !existsSync(join(root, id));
       if (done && !dry) { try { mkdirSync(root, { recursive: true }); renameSync(held, join(root, id)); } catch { done = false; } }
       if (done) back++;
-      else if (purge && !dry) { const keep = join(dirname(base), "lively-skills-backup"); mkdirSync(keep, { recursive: true }); cpSync(held, join(keep, `${id}-${d}`), { recursive: true, verbatimSymlinks: true }); }
+      else if (purge && !dry) save(held, `${id}-${d}`);
     }
   }
   return back;

@@ -155,6 +155,11 @@ try {
     const st = async () => (await pool(B)).state; assert.equal(await st(), "name");
     await call("me_skill_take", B, { id: T, owner: A }); assert.equal(await st(), "taken");
   });
+  await t("S17 적용했다고 알리면 상태가 달라도 고른 것을 비운다", async () => {
+    await call("me_skill_update", A, { id: T, machine_id: "m1", use: "account" }); await call("me_skills_state", A, { machine_id: "m1", items: { [T]: { s: "diff" } }, removed: [], restored: [] });
+    assert.equal((await plan(A, "m1")).use, "account");
+    await call("me_skills_state", A, { machine_id: "m1", items: { [T]: { s: "diff" } }, removed: [], restored: [], used: [T] }); assert.equal((await plan(A, "m1")).use, undefined);
+  });
   await t("S16 구성원을 지우면 그 사람의 스킬도 지우고, 나간 사람의 공유는 받을 수 없다", async () => {
     await itemsPool.query(`UPDATE org_member SET state = 'inactive' WHERE id = $1`, [A]);
     assert.equal(await fails(call("me_skill_take", B, { id: T, owner: A })), 404);

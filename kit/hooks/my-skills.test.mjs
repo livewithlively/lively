@@ -51,6 +51,7 @@ const server = createServer((req, res) => {
       for (const id of body.removed) (a.skills[id].off ??= []).push(body.machine_id);
       for (const id of body.restored) { a.skills[id].off = []; a.skills[id].on = true; }
       for (const [id, v] of Object.entries(body.items)) if (v.s === "ok" && a.skills[id]) delete a.skills[id].use;
+      for (const id of body.used ?? []) delete a.skills[id]?.use;
       return send(200, { ok: true });
     }
     return send(200, {});
@@ -304,6 +305,69 @@ const cases = {
     eq("M26", [a.read(".claude", "x"), a.read(".claude", "x", ".git/HEAD"), acct("won").devices[a.id].x], [md("v1"), "ref", { s: "diff", why: "git" }]);
     won().x.use = "computer"; await a.open();
     eq("M26b 이 컴퓨터의 내용으로", [Buffer.from(won().x.files[0].data, "base64").toString(), a.read(".codex", "x"), a.read(".claude", "x", ".git/HEAD")], [md("v1"), md("v1"), "ref"]);
+  },
+  async "M27"() {   // 설정 폴더가 둘이면 다른 폴더에 남은 사본은 다시 받은 것이 아니다
+    const a = pc("won", [".claude", ".codex", "p2/skills"]), p2 = { CLAUDE_CONFIG_DIR: join(a.home, "p2") };
+    a.put(".claude", "x", LAYOUT); await a.open(); await a.open("claude", p2);
+    won().x.on = false; await a.open(); await a.open("claude", p2); await a.open();
+    eq("M27 끈 것은 두 폴더에서 모두 빠진다", [won().x.on, a.seen(".claude"), a.seen("p2"), a.seen(".codex")], [false, [], [], []]);
+    won().x.on = true; await a.open(); await a.open("claude", p2);
+    eq("M27b 켜면 모두 돌아온다", [a.seen(".claude"), a.seen("p2"), a.seen(".codex")], [["x"], ["x"], ["x"]]);
+    await a.open(); a.rm(".claude", "x"); a.rm(".codex", "x"); await a.open(); await a.open("claude", p2); await a.open();
+    eq("M27c 이 컴퓨터에서 지운 것도 되살아나지 않는다", [won().x.off, a.seen(".claude"), a.seen("p2"), a.seen(".codex")], [[a.id], [], [], []]);
+    a.put("p2", "x", LAYOUT); await a.open("claude", p2);
+    eq("M27d 그 폴더에 다시 받으면 다시 쓴다", [won().x.off, a.seen("p2")], [[], ["x"]]);
+  },
+  async "M28"() {   // 계정에서 지운 것도 다른 설정 폴더의 사본 때문에 되살아나지 않는다(컴퓨터의 시계가 1분 빠르다)
+    const a = pc("won", [".claude", "p2/skills"]), p2 = { CLAUDE_CONFIG_DIR: join(a.home, "p2") };
+    a.put(".claude", "x", LAYOUT); await a.open(); await a.open("claude", p2);
+    won().x = { hash: won().x.hash, deleted_at: new Date(Date.now() - 60_000).toISOString() };
+    await a.open(); await a.open("claude", p2); await a.open();
+    eq("M28", [!!won().x.deleted_at, a.seen(".claude"), a.seen("p2")], [true, [], []]);
+  },
+  async "M29"() {   // 꺼 둔 것을 다시 받았는데 알리지 못해도 그 폴더를 치우지 않는다
+    const a = pc(); a.put(".claude", "x", LAYOUT); await a.open(); won().x.off = [a.id]; await a.open();
+    a.put(".claude", "x", { "SKILL.md": md("new") }); down = /skills\/state/; await a.open(); await a.open(); down = null; await a.open();
+    eq("M29", [won().x.off, a.read(".claude", "x"), a.read(".codex", "x")], [[], md("new"), md("new")]);
+    won().x.on = false; await a.open(); await a.open();
+    eq("M29b 그 뒤에 끄면 꺼진다", [won().x.on, a.seen(".claude"), a.seen(".codex")], [false, [], []]);
+  },
+  async "M30"() {   // «저장된 내용으로» 는 한 번만 적용한다
+    const a = pc(), b = pc(); a.put(".claude", "x", LAYOUT); await a.open(); await b.open();
+    a.put(".claude", "x", { "SKILL.md": md("A") }); b.put(".claude", "x", { "SKILL.md": md("B") }); await a.open(); await b.open();
+    won().x.use = "account"; down = /skills\/state/; await b.open(); down = null; eq("M30 배선", [b.read(".claude", "x"), won().x.use], [md("A"), "account"]);
+    b.put(".claude", "x", { "SKILL.md": md("B2") }); await b.open();
+    eq("M30b 그 뒤에 고친 것은 올라간다", [b.read(".claude", "x"), b.read(".codex", "x"), won().x.use ?? null], [md("B2"), md("B2"), null]);
+    await a.open(); a.put(".claude", "x", { "SKILL.md": md("A3") }); b.put(".claude", "x", { "SKILL.md": md("B3") }); await a.open(); await b.open();
+    eq("M30c", acct("won").devices[b.id].x?.s, "diff"); won().x.use = "account"; await b.open();
+    eq("M30d 다시 고르면 다시 적용한다", b.read(".claude", "x"), md("A3"));
+  },
+  async "M31"() {   // 다른 사람이 같은 이름으로 바꿔 놓은 폴더는 내 계정에 올리지도, 치우지도 않는다
+    const a = pc("won"), to = (w) => writeFileSync(join(a.lv, "token"), w); a.put(".claude", "x", LAYOUT); await a.open(); const v1 = won().x.hash;
+    to("yoon"); await a.open(); a.put(".claude", "x", { "SKILL.md": md("yoon") }); await a.open(); to("won"); await a.open(); await a.open();
+    eq("M31", [won().x.hash === v1, a.read(".claude", "x"), acct("won").devices[a.id].x?.s], [true, md("yoon"), "diff"]);
+    won().x.use = "computer"; await a.open(); eq("M31b 사람이 고르면 올린다", Buffer.from(won().x.files[0].data, "base64").toString(), md("yoon"));
+    const b = pc("won"), tb = (w) => writeFileSync(join(b.lv, "token"), w); b.put(".claude", "z", LAYOUT); await b.open(); won().z.on = false; await b.open();
+    tb("yoon"); await b.open(); b.put(".claude", "z", { "SKILL.md": md("yoon z") }); await b.open(); tb("won"); await b.open(); await b.open();
+    eq("M31c 꺼 둔 것의 자리에 다른 사람이 받은 것", [won().z.on, b.read(".claude", "z"), Object.keys(acct("yoon").skills)], [false, md("yoon z"), ["z"]]);
+    b.rm(".claude", "z"); rmSync(b.at(".codex", "z"), { recursive: true, force: true }); won().z.on = true; await b.open(); eq("M31d 그 폴더가 없어지면 다시 맞춘다", b.read(".claude", "z"), LAYOUT["SKILL.md"]);
+  },
+  async "M32"() {   // 새 내용으로 바꿔도 내려받아 둔 node_modules 는 남는다
+    const a = pc(), b = pc(); a.put(".claude", "x", { ...LAYOUT, "s/run.js": "1" }); await a.open(); await b.open();
+    b.put(".claude", "x", { "node_modules/d/i.js": "1", "s/node_modules/e.js": "2" });
+    a.put(".claude", "x", { "SKILL.md": md("v2") }); await a.open(); await b.open();
+    eq("M32", [b.read(".claude", "x"), b.read(".claude", "x", "node_modules/d/i.js"), b.read(".claude", "x", "s/node_modules/e.js"), won().x.files.length], [md("v2"), "1", "2", 4]);
+  },
+  async "M33"() {   // 올리지 못한 수정은 지우거나 바꿀 때 기한 없이 보관하고, 완전히 제거해도 남긴다
+    const a = pc(), b = pc(); a.put(".claude", "x", LAYOUT); await a.open(); await b.open();
+    a.put(".claude", "x", { "SKILL.md": md("A") }); b.put(".claude", "x", { "SKILL.md": md("B") }); await a.open(); await b.open();
+    won().x.use = "account"; await b.open();
+    const keep = () => readdirSync(join(b.lv, "skills-trash")).filter((n) => n.startsWith("keep-")).map((n) => readFileSync(join(b.lv, "skills-trash", n, "SKILL.md"), "utf8"));
+    eq("M33", keep(), [md("B")]);
+    a.put(".claude", "x", { "SKILL.md": md("A2") }); b.put(".claude", "x", { "SKILL.md": md("B2") }); await a.open(); await b.open();
+    won().x.deleted_at = new Date(Date.now() + 5000).toISOString(); await b.open();
+    eq("M33b", [b.seen(".claude"), keep().sort()], [[], [md("B"), md("B2")]]);
+    restoreHeldSkills(b.lv, false, true); eq("M33c", readdirSync(join(b.home, "lively-skills-backup")).length, 2);
   },
 };
 try {
