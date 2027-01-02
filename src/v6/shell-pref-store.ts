@@ -57,6 +57,8 @@ export const SHELL_PREF_STORES: Readonly<Record<string, ShellPrefKind>> = {
   //   「뺀 앱」 묶음에서 다시 넣는다. 사람의 결정이라 계정에 묶인다 — 노트북에서 뺀 앱이 데스크톱에서 다시 서 있으면 그게 더 이상하다.
   //   새로 뺀 것을 뒤에 붙이므로 넘치면 뒤(새것)를 남긴다(KEEP_FRONT 아님).
   lively_v2_pad_hidden: "list",
+  //  #6919 터미널에서 긴 글을 붙여넣을 때 나오는 안내('off' = 다시 보지 않기를 눌렀다 · 없으면 보여 준다). 선언은 web/standalone/terminal.ts.
+  lively_paste_tip: "str",
 };
 
 /**

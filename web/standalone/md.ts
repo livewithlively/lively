@@ -11,7 +11,7 @@ export function el(tag, attrs?, ...children): any {
     for (const [k, v] of Object.entries(attrs)) {
       if (v == null) continue;
       if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
+      else if (k === 'text' || k === 'glyph') n.textContent = v;   // glyph 는 앱(web/lib/dom.ts)에서 선 아이콘이 된다. 이 번들은 그림이 없어 글자로 보인다(#6920 뒤로 비어 있었다)
       else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
       else n.setAttribute(k, v);
     }
